@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.18.4
+// @version      4.18.6
 // @description  Ink Leitor: leitura automática, OCR/TTS, preparo inteligente, fila de capítulos, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.18.4';
+    const VERSION = '4.18.6';
 
     /* 4.13.10: programa de PC — "Atualizar" sem fechar o programa.
        O botão Atualizar guarda o arquivo novo no navegador do programa e recarrega a página;
@@ -1273,7 +1273,9 @@
     const Prep = (() => {
         let on = false, resumingRead = false, stText = '', progressTimer = 0, runStarted = 0, activePage = 0, lastSummary = null;
         let runtime = { total: 0, done: 0, times: [], simulated: false };
-        const RX = /^(?:(\d+)\s*\/\s*(\d+)\s*[·•|-]\s*)?(\d+)\s*\/\s*(\d+)$/;
+        // O contador pode aparecer como "1/6 · 7/38", "7/38", "Página 7 de 38"
+        // ou dentro do texto/aria-label de um controle composto do leitor.
+        const RX = /^(?:(\d+)\s*\/\s*(\d+)\s*[·•|–—-]\s*)?(?:(?:p(?:á|a)g(?:ina)?|page)\.?\s*:?\s*)?(\d+)\s*(?:\/|de)\s*(\d+)(?:\s*(?:p(?:á|a)g(?:ina)?s?|pages?))?$/i;
         const STOP = new Error('parado'), TINTA = new Error('tintas');
         const check = () => { if (!on && !resumingRead) throw STOP; };
         const visible = e => {
@@ -1288,18 +1290,148 @@
         };
         const mine = e => !!(e && e.closest && e.closest('#ink-panel,#ink-news,#ink-auto-row,[data-ink-freeze]'));
 
-        // contador do site, lido na hora: "4/24" ou "1/6 · 4/24"
-        let ctrEl = null;
+        // Estado do congelamento da barra. O contador precisa ser localizado ANTES
+        // de congelarmos os controles; a barra pode estar recolhida (opacity: 0), mas
+        // continuar presente no DOM e ter texto/aria-label acessível.
+        let ghost = null, frozenBar = null, freezeTimer = 0, snap = null;
+
+        let ctrEl = null, lastCounterSearch = 0, counterSearchCache = null;
+        const parseCounter = raw => {
+            const value = String(raw || '').replace(/\s+/g, ' ').trim();
+            if (!value) return null;
+            let m = RX.exec(value);
+            if (m) {
+                const p = Number(m[3]), pt = Number(m[4]);
+                if (Number.isInteger(p) && Number.isInteger(pt) && p >= 1 && pt >= p && pt <= 100000)
+                    return { b: m[1] ? Number(m[1]) : null, bt: m[2] ? Number(m[2]) : null, p, pt };
+            }
+            // Alguns temas acrescentam rótulos/percentual ao lado do contador.
+            // Quando há dois pares (bolhas e páginas), o último par é o das páginas.
+            const pairs = [...value.matchAll(/(\d+)\s*\/\s*(\d+)/g)];
+            if (pairs.length) {
+                const q = pairs[pairs.length - 1];
+                const p = Number(q[1]), pt = Number(q[2]);
+                if (Number.isInteger(p) && Number.isInteger(pt) && p >= 1 && pt >= p && pt <= 100000)
+                    return { b: null, bt: null, p, pt };
+            }
+            // Texto acessível usado por alguns leitores: "Página 7 de 38" / "7 de 38 páginas".
+            m = /(?:p(?:á|a)g(?:ina)?\.?\s*)?(\d+)\s+de\s+(\d+)(?:\s*p(?:á|a)g(?:ina)?s?)?/i.exec(value);
+            if (m) {
+                const p = Number(m[1]), pt = Number(m[2]);
+                if (Number.isInteger(p) && Number.isInteger(pt) && p >= 1 && pt >= p && pt <= 100000)
+                    return { b: null, bt: null, p, pt };
+            }
+            return null;
+        };
+        const readCounterElement = e => {
+            if (!e || !e.isConnected) return null;
+            const attrs = ['aria-label', 'title', 'data-page', 'data-current-page', 'data-page-number'];
+            const texts = [txt(e)];
+            for (const name of attrs) { const v = e.getAttribute && e.getAttribute(name); if (v) texts.push(v); }
+            if ('value' in e && e.value != null && String(e.value).trim()) texts.push(String(e.value));
+            const now = e.getAttribute && (e.getAttribute('aria-valuenow') || e.getAttribute('data-current-page'));
+            const max = e.getAttribute && (e.getAttribute('aria-valuemax') || e.getAttribute('data-total-pages'));
+            if (now != null && max != null) {
+                const p = Number(now), pt = Number(max);
+                if (Number.isInteger(p) && Number.isInteger(pt) && p >= 1 && pt >= p && pt <= 100000)
+                    return { b: null, bt: null, p, pt };
+            }
+            for (const t of texts) { const c = parseCounter(t); if (c) return c; }
+            return null;
+        };
+        const hasBox = e => {
+            if (!e || !e.isConnected) return false;
+            const r = e.getBoundingClientRect();
+            return r.width > 0 && r.height > 0;
+        };
+        const readerContext = e => {
+            for (let p = e, depth = 0; p && p !== document.body && depth < 7; p = p.parentElement, depth++) {
+                const cls = typeof p.className === 'string' ? p.className : '';
+                const sig = `${p.id || ''} ${cls} ${p.getAttribute('role') || ''} ${p.getAttribute('aria-label') || ''}`;
+                if (/(reader|leitor|control|toolbar|page|pagination|counter|progress|navigation|navega|barra)/i.test(sig)) return true;
+                if (p.querySelector && p.querySelector('input[type="range"],[role="slider"]')) return true;
+                const buttons = p.querySelectorAll ? p.querySelectorAll('button,[role="button"]') : [];
+                if (buttons.length >= 1 && buttons.length <= 10) return true;
+            }
+            return false;
+        };
+        function findCounterElement() {
+            const candidates = new Map();
+            const add = e => {
+                if (!e || mine(e) || candidates.has(e)) return;
+                const value = readCounterElement(e);
+                if (!value) return;
+                const visibleNow = visible(e), box = hasBox(e), context = readerContext(e);
+                const r = box ? e.getBoundingClientRect() : null;
+                // Evita números que façam parte do texto da HQ: aceita elementos visíveis
+                // pequenos ou elementos recolhidos que pertençam à barra/controles do leitor.
+                if (!context && !(visibleNow && r && r.width <= 320 && r.height <= 100)) return;
+                let score = (visibleNow ? 100 : 0) + (box ? 35 : 0) + (context ? 65 : 0);
+                if (e.childElementCount === 0) score += 12;
+                if (r && r.width <= 180 && r.height <= 60) score += 12;
+                const tag = `${e.id || ''} ${typeof e.className === 'string' ? e.className : ''} ${e.getAttribute('aria-label') || ''} ${e.title || ''}`;
+                if (/(page|p[aá]g|counter|progress|control|toolbar|leitor|reader)/i.test(tag)) score += 25;
+                candidates.set(e, { value, score });
+            };
+
+            // Primeiro os elementos comuns, incluindo barras recolhidas que ainda têm layout.
+            for (const e of $$('body *')) {
+                if (e.childElementCount <= 6 || e.hasAttribute('aria-label') || e.hasAttribute('title') ||
+                    e.hasAttribute('data-current-page') || e.hasAttribute('data-page-number')) add(e);
+            }
+            // O contador às vezes é um nó de texto direto dentro de uma barra com vários
+            // botões; o seletor antigo descartava esse pai por ter muitos filhos.
+            try {
+                const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+                let node;
+                while ((node = walker.nextNode())) {
+                    if (!parseCounter(node.nodeValue)) continue;
+                    add(node.parentElement);
+                }
+            } catch (e) { }
+
+            let best = null, bestScore = -1;
+            for (const [el, item] of candidates) {
+                if (item.score > bestScore) { best = el; bestScore = item.score; }
+            }
+            return best;
+        }
         function counter() {
-            const read = e => { const m = e && e.isConnected && RX.exec(txt(e)); return m && +m[3] >= 1 && +m[3] <= +m[4] ? { b: m[1] ? +m[1] : null, bt: m[2] ? +m[2] : null, p: +m[3], pt: +m[4] } : null; };
-            const c = read(ctrEl);
-            if (c && visible(ctrEl)) return c;
-            ctrEl = $$('body *').find(e => e.childElementCount <= 3 && !mine(e) && read(e) && visible(e)) || null;
-            return read(ctrEl);
+            // Depois de localizado, aceita o elemento mesmo se o leitor esconder os controles
+            // por opacity/visibilidade: o texto continua sendo atualizado pelo próprio site.
+            const cached = readCounterElement(ctrEl);
+            const insideFrozenBar = !!(ctrEl && frozenBar && frozenBar.el &&
+                (frozenBar.el === ctrEl || frozenBar.el.contains(ctrEl)));
+            if (cached && (visible(ctrEl) || hasBox(ctrEl) || insideFrozenBar || ctrEl.isConnected)) {
+                counterSearchCache = cached;
+                return cached;
+            }
+            // Não reaproveita o resultado anterior quando o React substituiu o controlador.
+            if (ctrEl && !ctrEl.isConnected) ctrEl = null;
+            counterSearchCache = null;
+
+            // Não percorre o DOM inteiro a cada iteração do waitFor (que consulta a cada 16 ms).
+            const now = Date.now();
+            if (now - lastCounterSearch < 220) return null;
+            lastCounterSearch = now;
+            ctrEl = findCounterElement();
+            counterSearchCache = readCounterElement(ctrEl);
+            return counterSearchCache;
+        }
+        function wakeReaderControls() {
+            // Passa o ponteiro pela área do leitor para revelar barras que aparecem por hover.
+            // Não clica nem envia toque: não avança a página acidentalmente.
+            try {
+                const x = Math.max(1, Math.min(innerWidth - 2, innerWidth * 0.5));
+                const y = Math.max(1, Math.min(innerHeight - 2, innerHeight * 0.5));
+                const target = document.elementFromPoint(x, y) || document.body;
+                const common = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, view: window };
+                target.dispatchEvent(new PointerEvent('pointermove', { ...common, pointerId: 1, pointerType: 'mouse', isPrimary: true, buttons: 0 }));
+                target.dispatchEvent(new MouseEvent('mousemove', common));
+            } catch (e) { }
         }
         // 4.13.8: a barra de páginas do site (ex.: 109/178) fica parada enquanto o preparo roda.
         // Põe uma cópia parada por cima e esconde a original (que continua no lugar e continua sendo lida pelo script).
-        let ghost = null, frozenBar = null, freezeTimer = 0, snap = null;
         // 4.13.15: avisa quando o site mostra "as Tintas de hoje já caíram" (só olha o que aparece DEPOIS de começar)
         const RX_TINTA = /tintas?\s+de\s+hoje\s+j[aá]\s+ca[ií]ram/i;
         let tintaOut = false, tintaObs = null;
@@ -1753,7 +1885,8 @@
             stText = ''; setText($('ink-prep-st'), '');
             try {
                 paint();
-                freezeBar();
+                // A barra só é congelada depois que o contador real foi encontrado.
+                // Antes, o clone podia ocultar/remover o único sinal usado para localizar a página.
                 watchTinta();
                 startProgress();
             } catch (setupError) {
@@ -1784,7 +1917,15 @@
                 saveCfg();
             };
             try {
-                if (!await waitFor(counter, 5000)) throw new Error('não achei o contador de páginas (mostre os controles da leitura)');
+                let wakeAt = Date.now() + 700;
+                const initialCounter = await waitFor(() => {
+                    const c = counter();
+                    if (c) return c;
+                    if (Date.now() >= wakeAt) { wakeAt = Infinity; wakeReaderControls(); }
+                    return null;
+                }, 9000);
+                if (!initialCounter) throw new Error('não encontrei o contador de páginas. Os controles do leitor podem estar recolhidos; toque uma vez na página (fora do painel Ink) para mostrá-los e tente novamente.');
+                freezeBar();
                 await setZoom(false);
                 // com o zoom desligado o botão MANGÁ do site aparece: usa ele
                 const found = await waitFor(siteMode, 2000);
@@ -3802,6 +3943,17 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.18.6", "d": "2026-11-28", "t": [
+            "A detecção do contador agora aceita contador simples, contador combinado, rótulos de página e atributos acessíveis do leitor",
+            "A busca também examina nós de texto dentro de barras com vários botões e reduz varreduras repetidas do DOM",
+            "O congelamento visual da barra só começa depois que o contador é localizado, evitando esconder o próprio controle usado pelo preparo",
+            "O leitor recebe um evento de movimento não clicável para revelar controles por hover, sem avançar a página"
+        ] },
+        { "v": "4.18.5", "d": "2026-11-28", "t": [
+            "Corrigido o contador de páginas que deixava de ser reconhecido quando o preparo congelava a barra do leitor",
+            "O contador original continua legível internamente mesmo com a barra transparente; se o site recriar a barra, a busca é refeita",
+            "Mantido o congelamento visual da barra para evitar que ela se mova durante o preparo"
+        ] },
         { "v": "4.18.4", "d": "2026-11-28", "t": [
             "Preparar capítulo agora processa cada página uma única vez, sem a pré-varredura duplicada que atrasava o início",
             "A detecção aceita o contador da página mesmo quando o site não mostra o contador separado de balões",
