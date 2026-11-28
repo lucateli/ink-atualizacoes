@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.20.2
+// @version      4.20.3
 // @description  Ink Leitor: leitura automática, OCR/TTS, preparo inteligente, fila de capítulos, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.20.2';
+    const VERSION = '4.20.3';
 
     /* 4.13.10: programa de PC — "Atualizar" sem fechar o programa.
        O botão Atualizar guarda o arquivo novo no navegador do programa e recarrega a página;
@@ -2008,6 +2008,21 @@
             return hasTrack && hasRescan && hasSave && BubbleSorter.getTiles().length === 0;
         }
 
+        // Ritmo próprio do Preparar capítulo. A etapa de arraste já usa o PACE extra lento;
+        // estas pausas adicionais dão tempo para o leitor redesenhar, salvar e avançar a página.
+        const PREP_TIMING = Object.freeze({
+            beforeOrganizer: 900,
+            afterModal: 1100,
+            tilesStable: 850,
+            beforeSave: 1200,
+            afterSave: 1100,
+            betweenPages: 2600,
+            afterPageTurn: 1400,
+            afterSkippedPage: 1000,
+            afterFailure: 1800,
+            startup: 900
+        });
+
         // Devolve 'ok', 'vazia' apenas quando o próprio organizador confirma a página vazia.
         // Falhas de contador/varredura/tiles são erros, nunca são tratadas como página sem balões.
         async function doPage(page, say, options = {}) {
@@ -2015,6 +2030,7 @@
             say(`Pág ${page}: esperando a varredura do site…`);
             const c = await waitScan(page);
             if (!c) throw new Error(`não confirmei a página ${page}; preparo interrompido para não pular conteúdo`);
+            await sleep(PREP_TIMING.beforeOrganizer);
             let gear = await waitFor(gearBtn, 1800);
             if (!gear) {
                 wakeReaderControls();
@@ -2023,12 +2039,14 @@
             if (!gear) throw new Error(`não achei a engrenagem das bolhas na página ${page}; mostre os controles da leitura. ${lastCounterDiagnostic}`);
             gear.click();
             if (!await waitFor(() => BubbleSorter.findModal(), 6000)) throw new Error(`a engrenagem não abriu Arrumar as bolhas na página ${page}`);
+            // Não começa a mexer assim que o modal aparece: aguarda animação e miniaturas.
+            await sleep(PREP_TIMING.afterModal);
             let last = -1, since = 0;
             const tilesReady = await waitFor(() => {
                 const n = BubbleSorter.getTiles().length;
                 if (n !== last) { last = n; since = Date.now(); }
-                return n > 0 && Date.now() - since >= 160 ? n : null;
-            }, 10000);
+                return n > 0 && Date.now() - since >= PREP_TIMING.tilesStable ? n : null;
+            }, 14000);
             if (!tilesReady) {
                 const modal = BubbleSorter.findModal();
                 if (sorterConfirmsEmpty(modal)) {
@@ -2042,13 +2060,17 @@
             if (options.simulate) {
                 const info = BubbleSorter.inspect(cfg.manga ? 'manga' : 'hq');
                 await closeModal(/^cancelar$/i);
+                await sleep(650);
                 if (!info) throw new Error('não consegui calcular a ordem para simular esta página');
                 return { result: 'simulado', moves: info.moves, total: info.total, before };
             }
             const ok = await BubbleSorter.arrange(cfg.manga ? 'manga' : 'hq', m => say(`Pág ${page}: ${m}`));
             check();
-            if (!ok) { await closeModal(/^cancelar$/i); return { result: 'falhou', before }; }
+            if (!ok) { await closeModal(/^cancelar$/i); await sleep(700); return { result: 'falhou', before }; }
+            // A ordem já foi calculada e arrastada; dá tempo para a interface estabilizar antes do Salvar.
+            await sleep(PREP_TIMING.beforeSave);
             await closeModal(/^salvar$/i);
+            await sleep(PREP_TIMING.afterSave);
             return { result: 'ok', before };
         }
 
@@ -2300,6 +2322,7 @@
                 // inteiro fazia o mesmo percurso duas vezes e podia aparentar travamento.
                 page = first;
                 if (first <= total) await goTo(first, report);
+                await sleep(PREP_TIMING.startup);
                 await keep(first);
                 for (page = first; page <= total; page++) {
                     if (location.pathname !== path) throw new Error('o capítulo mudou');
@@ -2308,7 +2331,11 @@
                         skipped++; runtime.done++; progressPaint();
                         report(`↷ Página ${page} de ${total} já salva · pulando`);
                         await keep(page + 1);
-                        if (page < total) await step(1);
+                        if (page < total) {
+                            await sleep(PREP_TIMING.afterSkippedPage);
+                            await step(1);
+                            await sleep(PREP_TIMING.afterPageTurn);
+                        }
                         continue;
                     }
                     report(`${simulation ? '🧪 Simulando' : '🧰 Preparando'} página ${page} de ${total} (${Math.round((page - 1) / total * 100)}%) · ${manga ? 'mangá' : 'HQ'}`);
@@ -2340,7 +2367,11 @@
                             await keep(page + 1);
                         }
                         report(`⚠ Página ${page} falhou (${pageFailure}). Vou tentar a próxima.`);
-                        if (page < total) await step(1);
+                        if (page < total) {
+                            await sleep(PREP_TIMING.afterFailure);
+                            await step(1);
+                            await sleep(PREP_TIMING.afterPageTurn);
+                        }
                         continue;
                     }
                     const result = typeof r === 'string' ? r : r.result;
@@ -2361,8 +2392,11 @@
                     }
                     if (!simulation && cfg.tintaStop && tintaOut) throw TINTA;
                     if (page < total) {
-                        if (!simulation && cfg.prepAutoPace) await sleep(Math.max(25, Math.min(180, Math.round(elapsed / 65))));
+                        // A pausa anterior era de no máximo 180 ms; isso fazia o capítulo avançar
+                        // antes de o Ink terminar animações e atualizar os controles.
+                        await sleep(cfg.prepAutoPace !== false ? PREP_TIMING.betweenPages : 900);
                         await step(1);
+                        await sleep(cfg.prepAutoPace !== false ? PREP_TIMING.afterPageTurn : 700);
                     }
                 }
                 await setZoom(false);
@@ -4304,6 +4338,14 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.20.3", "d": "2026-11-28", "t": [
+            "Preparar capítulo agora aguarda 900 ms após localizar a página antes de abrir o organizador",
+            "Espera 1,1 s após abrir Arrumar as bolhas e exige 850 ms de estabilidade das miniaturas",
+            "Aguarda 1,2 s antes de salvar e 1,1 s depois do fechamento do organizador",
+            "A pausa entre páginas foi aumentada de no máximo 180 ms para 2,6 s, seguida de 1,4 s após a troca",
+            "Páginas puladas e páginas com falha também recebem intervalos seguros antes de avançar",
+            "O arraste extra lento da versão anterior foi mantido e continua sendo usado no preparo do capítulo"
+        ] },
         { "v": "4.20.2", "d": "2026-11-28", "t": [
             "Auto Mangá/HQ e Preparar capítulo agora usam por padrão o ritmo extra lento de arraste",
             "Aumentado o tempo de pressão, a quantidade de passos e o intervalo entre movimentos do ponteiro",
