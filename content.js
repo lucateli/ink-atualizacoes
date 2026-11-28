@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.20.3
+// @version      4.20.4
 // @description  Ink Leitor: leitura automática, OCR/TTS, preparo inteligente, fila de capítulos, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.20.3';
+    const VERSION = '4.20.4';
 
     /* 4.13.10: programa de PC — "Atualizar" sem fechar o programa.
        O botão Atualizar guarda o arquivo novo no navegador do programa e recarrega a página;
@@ -1112,20 +1112,21 @@
             buttons: type === 'pointerup' ? 0 : 1
         });
 
-        /* Ritmos do arraste priorizando a confirmação do site.
-           hold = pausa depois de pressionar; steps/gap = percurso gradual do ponteiro;
-           pre = tempo para o site reconhecer a soltura; wait/settle = confirmação da troca.
-           A velocidade NÃO acelera depois de alguns acertos: cada página pode responder diferente. */
+        /* Três ritmos de arraste calibrados para equilibrar velocidade e confirmação do Ink.
+           hold = pausa após pressionar; steps/gap = percurso gradual do ponteiro;
+           pre = tempo para reconhecer a soltura; wait/settle = confirmação da nova posição.
+           O modo adaptativo começa em Lento, sobe de nível quando um gesto falha e
+           retorna gradualmente a um nível mais rápido após uma sequência de acertos. */
         const PACE = [
-            // Ritmo moderado (mantido como reserva caso seja necessário ajustar futuramente).
-            { hold: 350, steps: 14, gap: 45, pre: 400, wait: 4500, settle: 650 },
-            // Ritmo lento: dá tempo para o Ink reconhecer o início, o percurso e a soltura.
-            { hold: 450, steps: 18, gap: 55, pre: 500, wait: 5500, settle: 850 },
-            // Ritmo extra lento: padrão usado tanto no Auto Mangá/HQ quanto em Preparar capítulo.
-            { hold: 550, steps: 22, gap: 65, pre: 650, wait: 6500, settle: 1100 }
+            // Moderado: páginas responsivas, com gesto curto e confirmação suficiente.
+            { name: 'moderado', hold: 280, steps: 12, gap: 32, pre: 300, wait: 3500, settle: 450 },
+            // Lento: equilíbrio padrão para a maioria das páginas.
+            { name: 'lento', hold: 380, steps: 16, gap: 40, pre: 400, wait: 4500, settle: 650 },
+            // Extra lento: recuperação para páginas em que o Ink demora a registrar o arraste.
+            { name: 'extra lento', hold: 500, steps: 20, gap: 50, pre: 520, wait: 5500, settle: 850 }
         ];
-        // Começa e permanece no ritmo extra lento. Não acelera automaticamente durante uma sessão.
-        let slow = 2, jumpBad = true;
+        // Começa no ritmo lento; os mesmos ajustes valem para Auto Mangá/HQ, preparo e desfazer.
+        let paceLevel = 1, paceSuccesses = 0, jumpBad = true;
 
         async function dragBy(el, dx, P) {
             const r = el.getBoundingClientRect();
@@ -1183,7 +1184,7 @@
                 if (from < 0) return -1;
                 if (from === target) return from;
                 const dir = target < from ? -1 : 1;
-                const lvl = Math.min(2, tryN + slow), P = PACE[lvl];
+                const lvl = Math.min(2, tryN + paceLevel), P = PACE[lvl];
 
                 el.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' });
                 // Pausa antes do gesto para o layout/miniatura assentarem.
@@ -1201,7 +1202,20 @@
                 await dragBy(el, dx, P);
                 const now = await waitMoved(el, actualFrom, P);
                 if (now === to) {
-                    if (lvl > slow) slow = lvl;
+                    if (lvl > paceLevel) {
+                        // A tentativa precisou de um ritmo mais lento: mantém esse nível por ora.
+                        paceLevel = lvl;
+                        paceSuccesses = 0;
+                    } else {
+                        paceSuccesses++;
+                        // Depois de 12 gestos confirmados, testa um nível mais rápido.
+                        // Se o Ink não acompanhar, a próxima tentativa volta a desacelerar.
+                        if (paceSuccesses >= 12 && paceLevel > 0) {
+                            paceLevel--;
+                            paceSuccesses = 0;
+                            console.info(`[Ink] ritmo adaptativo: ${PACE[paceLevel].name}`);
+                        }
+                    }
                     return now;
                 }
                 if (now >= 0 && now !== actualFrom) {
@@ -1209,8 +1223,9 @@
                     await sleep(700 + tryN * 500);
                     return now;
                 }
-                // Se o site não registrou o gesto, aguarda mais antes de tentar novamente.
-                await sleep(900 + tryN * 600);
+                // O gesto não foi confirmado: zera a sequência e tenta no próximo nível mais lento.
+                paceSuccesses = 0;
+                await sleep(700 + tryN * 500);
             }
             const finalIndex = curOrder().indexOf(el);
             console.warn('[Ink] arraste não confirmado; alvo', target + 1, 'posição atual', finalIndex + 1);
@@ -4338,6 +4353,13 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.20.4", "d": "2026-11-28", "t": [
+            "Os três ritmos de arraste agora são realmente utilizados: moderado, lento e extra lento",
+            "Auto Mangá/HQ, Preparar capítulo e Desfazer começam no ritmo lento equilibrado",
+            "Quando o Ink não confirma um arraste, a próxima tentativa usa um ritmo mais lento",
+            "Após 12 movimentos confirmados, o sistema testa gradualmente um ritmo mais rápido",
+            "Reduzidos os tempos dos gestos sem retirar a confirmação de posição e a espera de estabilização"
+        ] },
         { "v": "4.20.3", "d": "2026-11-28", "t": [
             "Preparar capítulo agora aguarda 900 ms após localizar a página antes de abrir o organizador",
             "Espera 1,1 s após abrir Arrumar as bolhas e exige 850 ms de estabilidade das miniaturas",
