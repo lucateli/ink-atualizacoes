@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.18.3
+// @version      4.18.4
 // @description  Ink Leitor: leitura automática, OCR/TTS, preparo inteligente, fila de capítulos, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.18.3';
+    const VERSION = '4.18.4';
 
     /* 4.13.10: programa de PC — "Atualizar" sem fechar o programa.
        O botão Atualizar guarda o arquivo novo no navegador do programa e recarrega a página;
@@ -1276,8 +1276,17 @@
         const RX = /^(?:(\d+)\s*\/\s*(\d+)\s*[·•|-]\s*)?(\d+)\s*\/\s*(\d+)$/;
         const STOP = new Error('parado'), TINTA = new Error('tintas');
         const check = () => { if (!on && !resumingRead) throw STOP; };
-        const visible = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-        const mine = e => e.closest('#ink-panel,#ink-news,#ink-auto-row,[data-ink-freeze]');
+        const visible = e => {
+            if (!e || !e.isConnected || e.hidden) return false;
+            const r = e.getBoundingClientRect();
+            if (!(r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth)) return false;
+            for (let p = e; p && p.nodeType === 1; p = p.parentElement) {
+                let cs; try { cs = getComputedStyle(p); } catch (x) { return false; }
+                if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse' || Number(cs.opacity) <= 0.01) return false;
+            }
+            return true;
+        };
+        const mine = e => !!(e && e.closest && e.closest('#ink-panel,#ink-news,#ink-auto-row,[data-ink-freeze]'));
 
         // contador do site, lido na hora: "4/24" ou "1/6 · 4/24"
         let ctrEl = null;
@@ -1438,8 +1447,11 @@
 
                 const now = Date.now(), elapsed = now - t0;
                 const x = counter();
-                const ok = !!x && x.p === page && x.b != null;
-                const sig = ok ? `${x.p}|${x.b}|${x.bt}|${x.pt}` : '';
+                // Algumas páginas/temas mostram apenas página/total (ex.: 7/21), sem
+                // o contador adicional de balões. A confirmação do contador da página
+                // mais a engrenagem visível permite abrir o ordenador e verificar os tiles.
+                const ok = !!x && x.p === page;
+                const sig = ok ? `${x.p}|${x.b == null ? '-' : x.b}|${x.bt == null ? '-' : x.bt}|${x.pt}` : '';
 
                 if (sig && sig === lastSig) {
                     if (!stableAt) stableAt = now;
@@ -1482,10 +1494,10 @@
                     if (counterStable && controlsReady && !seenScan && elapsed >= 4500) return x;
                 }
 
-                // Sem contador de bolhas, dá tempo para o site terminar de montar a página
-                // antes de concluir que ela não contém balões.
-                if (!ok && elapsed >= 6000) return null;
-                if (elapsed >= 35000) {
+                // Sem contador de página confirmado, dá tempo para o site montar a tela.
+                // A ausência do contador de balões, sozinha, não significa página vazia.
+                if (!ok && elapsed >= 8000) return null;
+                if (elapsed >= 20000) {
                     return counterStable && controlsReady ? x : null;
                 }
                 await sleep(100);
@@ -1582,11 +1594,16 @@
             gear.click();
             if (!await waitFor(() => BubbleSorter.findModal(), 5000)) throw new Error('a engrenagem não abriu Arrumar as bolhas');
             let last = -1, since = 0;
-            await waitFor(() => {
+            const tilesReady = await waitFor(() => {
                 const n = BubbleSorter.getTiles().length;
                 if (n !== last) { last = n; since = Date.now(); }
-                return n > 0 && Date.now() - since > 16;
-            }, 8000);
+                return n > 0 && Date.now() - since >= 80 ? n : null;
+            }, 6000);
+            if (!tilesReady) {
+                await closeModal(/^cancelar$/i);
+                say(`Pág ${page}: nenhum balão detectado; pulando página`);
+                return 'vazia';
+            }
             const before = BubbleSorter.snapshot();
             if (options.simulate) {
                 const info = BubbleSorter.inspect(cfg.manga ? 'manga' : 'hq');
@@ -1781,32 +1798,10 @@
                 const rec = cfg.prepDone && cfg.prepDone[path];
                 if (!simulation && rec && rec.total === total && Array.isArray(rec.pages) && rec.pages.length < total) skip = new Set(rec.pages);
                 if (skip.size && !simulation) report(`↷ ${skip.size} páginas já salvas serão puladas`);
-                // 4.18.0: pré-varredura do capítulo inteiro antes de organizar qualquer bolha.
-                // Percorre todas as páginas com Bubble Zoom ligado, espera cada varredura do site
-                // e registra quais páginas tiveram contador/controles confirmados. Depois volta
-                // ao ponto inicial e executa o preparo normal, página por página.
-                const preScanReady = new Set();
-                const preScanUnknown = [];
-                page = 0;
-                if (total > 0) {
-                    await goTo(1, report);
-                    await setZoom(true);
-                    for (let scanPage = 1; scanPage <= total; scanPage++) {
-                        check();
-                        if (location.pathname !== path) throw new Error('o capítulo mudou durante a varredura completa');
-                        activePage = scanPage;
-                        report(`🔎 Varredura completa: página ${scanPage} de ${total} · ${Math.round(scanPage / total * 100)}%`);
-                        const scanResult = await waitScan(scanPage);
-                        if (scanResult) preScanReady.add(scanPage);
-                        else preScanUnknown.push(scanPage);
-                        if (scanPage < total) await step(1);
-                    }
-                    await setZoom(false);
-                    await goTo(first, report);
-                    report(`✓ Varredura inicial concluída: ${preScanReady.size}/${total} páginas confirmadas`
-                        + (preScanUnknown.length ? ` · sem confirmação: ${preScanUnknown.join(', ')}` : '')
-                        + ' · iniciando preparação');
-                }
+                // 4.18.4: prepara cada página em uma única passagem.
+                // A própria doPage liga o Bubble Zoom, aguarda o fim da varredura,
+                // abre o ordenador e salva antes de avançar. A pré-varredura do capítulo
+                // inteiro fazia o mesmo percurso duas vezes e podia aparentar travamento.
                 page = first;
                 if (first <= total) await goTo(first, report);
                 keep(first);
@@ -3807,6 +3802,11 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.18.4", "d": "2026-11-28", "t": [
+            "Preparar capítulo agora processa cada página uma única vez, sem a pré-varredura duplicada que atrasava o início",
+            "A detecção aceita o contador da página mesmo quando o site não mostra o contador separado de balões",
+            "Páginas em que o ordenador abre sem tiles são registradas como vazias, não como falhas"
+        ] },
         { "v": "4.18.3", "d": "2026-11-28", "t": [
             "Toques, cliques, arrastes e rolagens dentro do painel do Ink não pausam mais a leitura automática",
             "A leitura inicia sem herdar a pausa do toque ou atalho usado para acioná-la; interações na página continuam pausando normalmente",
