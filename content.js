@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.18.1
+// @version      4.18.3
 // @description  Ink Leitor: leitura automática, OCR/TTS, preparo inteligente, fila de capítulos, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.18.1';
+    const VERSION = '4.18.3';
 
     /* 4.13.10: programa de PC — "Atualizar" sem fechar o programa.
        O botão Atualizar guarda o arquivo novo no navegador do programa e recarrega a página;
@@ -149,16 +149,122 @@
         prepNotify: true, prepNotifications: false, prepAutoPace: true, prepScanAlt: false,
         readHistory: {}, bookmarks: [], readLater: [], dailyGoal: 10,
     };
-    const cfg = { ...DEFAULTS };
-    try { Object.assign(cfg, JSON.parse(localStorage.getItem(CFG_KEY) || '{}')); } catch (e) { }
-    if (!cfg.works || typeof cfg.works !== 'object' || Array.isArray(cfg.works)) cfg.works = {};
-    if (!cfg.stats || typeof cfg.stats !== 'object' || Array.isArray(cfg.stats) || !cfg.stats.days || typeof cfg.stats.days !== 'object') cfg.stats = { days: {} };
-    if (!cfg.prepDone || typeof cfg.prepDone !== 'object' || Array.isArray(cfg.prepDone)) cfg.prepDone = {};
-    if (!Array.isArray(cfg.favs)) cfg.favs = [];
-    cfg.prepQueueSim = !!cfg.prepQueueSim;
-    ['prepMetrics','prepReports','prepSimReports','prepUndo','readHistory'].forEach(k => { if (!cfg[k] || typeof cfg[k] !== 'object' || Array.isArray(cfg[k])) cfg[k] = {}; });
-    ['prepQueue','bookmarks','readLater'].forEach(k => { if (!Array.isArray(cfg[k])) cfg[k] = []; });
-    cfg.dailyGoal = Math.max(1, Math.min(300, Number(cfg.dailyGoal) || 10));
+    // A cópia profunda evita que alterações em cfg modifiquem os objetos de DEFAULTS.
+    const cfg = JSON.parse(JSON.stringify(DEFAULTS));
+    const isRecord = value => !!value && typeof value === 'object' && !Array.isArray(value);
+    const toBool = (value, fallback = false) => {
+        if (typeof value === 'boolean') return value;
+        if (typeof value === 'number') return value !== 0;
+        if (typeof value === 'string') return /^(?:true|1|yes|sim|on)$/i.test(value.trim());
+        return fallback;
+    };
+    function normalizeConfig() {
+        const boolKeys = [
+            'auto','voice','tintaStop','manga','girl','eye','min','perWork','eyeAuto','media',
+            'skipJunk','full','skipIntro','prepSimMode','prepQueueAuto','prepQueueSim',
+            'prepNotify','prepNotifications','prepAutoPace','prepScanAlt','ytShow','duck'
+        ];
+        boolKeys.forEach(key => { cfg[key] = toBool(cfg[key], DEFAULTS[key]); });
+        cfg.perf = cfg.perf == null ? null : toBool(cfg.perf, IS_MOBILE);
+
+        const setNumber = (key, min, max, integer = false) => {
+            const n = Number(cfg[key]);
+            const fallback = Number(DEFAULTS[key]);
+            const value = Number.isFinite(n) ? n : (Number.isFinite(fallback) ? fallback : min);
+            const bounded = Math.max(min, Math.min(max, value));
+            cfg[key] = integer ? Math.round(bounded) : bounded;
+        };
+        setNumber('speed', 0.5, 6);
+        setNumber('vrate', 0.7, 2);
+        setNumber('musicVol', 0, 1);
+        setNumber('eyeLvl', 0.05, 0.6);
+        setNumber('eyeFrom', 0, 23, true);
+        setNumber('eyeTo', 0, 23, true);
+        setNumber('anx', 0, 2, true);
+        setNumber('metaGoal', 1, 300, true);
+        setNumber('dailyGoal', 1, 300, true);
+        setNumber('sleepMin', 0, 1440, true);
+        setNumber('sleepCaps', 0, 1000, true);
+
+        const stringKeys = [
+            'dict','vname','method','methodM','skin','tab','musicUrl','musicKey','ytUrl','seenVer','updSkip'
+        ];
+        stringKeys.forEach(key => {
+            if (typeof cfg[key] !== 'string') cfg[key] = typeof DEFAULTS[key] === 'string' ? DEFAULTS[key] : '';
+        });
+        if (!['gato','lobo'].includes(cfg.skin)) cfg.skin = DEFAULTS.skin;
+        if (!['por','por+eng','eng','jpn'].includes(cfg.ocrLang)) cfg.ocrLang = DEFAULTS.ocrLang;
+
+        const objectKeys = [
+            'works','prepDone','prepMetrics','prepReports','prepSimReports','prepUndo','readHistory'
+        ];
+        objectKeys.forEach(key => { if (!isRecord(cfg[key])) cfg[key] = {}; });
+        if (!isRecord(cfg.stats) || !isRecord(cfg.stats.days)) cfg.stats = { days: {} };
+
+        const arrayKeys = ['favs','prepQueue','bookmarks','readLater'];
+        arrayKeys.forEach(key => { if (!Array.isArray(cfg[key])) cfg[key] = []; });
+        const normalizeSavedItems = items => items
+            .filter(item => isRecord(item) && typeof item.path === 'string' && item.path.startsWith('/') && !item.path.startsWith('//'))
+            .map(item => ({
+                ...item,
+                label: typeof item.label === 'string' ? item.label.slice(0, 140) : item.path,
+                note: typeof item.note === 'string' ? item.note.slice(0, 100) : ''
+            }));
+        cfg.favs = normalizeSavedItems(cfg.favs).slice(0, 50);
+        cfg.bookmarks = normalizeSavedItems(cfg.bookmarks).slice(0, 200);
+        cfg.readLater = normalizeSavedItems(cfg.readLater).slice(0, 200);
+        cfg.prepQueue = cfg.prepQueue
+            .filter(item => isRecord(item) && typeof item.path === 'string' && item.path.startsWith('/ler/'))
+            .map(item => ({
+                ...item,
+                title: typeof item.title === 'string' ? item.title.slice(0, 100) : item.path,
+                status: ['pending','review','ok'].includes(item.status) ? item.status : 'pending'
+            }));
+        for (const [key, items] of Object.entries(cfg.readHistory)) {
+            if (!Array.isArray(items)) { delete cfg.readHistory[key]; continue; }
+            cfg.readHistory[key] = normalizeSavedItems(items).slice(0, 40);
+        }
+
+        if (cfg.prep != null) {
+            if (!isRecord(cfg.prep) || typeof cfg.prep.path !== 'string' || !cfg.prep.path.startsWith('/ler/')) {
+                cfg.prep = null;
+            } else {
+                const total = Number(cfg.prep.total), next = Number(cfg.prep.next);
+                if (!Number.isFinite(total) || total < 1 || !Number.isFinite(next)) cfg.prep = null;
+                else {
+                    cfg.prep.total = Math.max(1, Math.floor(total));
+                    cfg.prep.next = Math.max(1, Math.min(cfg.prep.total + 1, Math.floor(next)));
+                    cfg.prep.manga = toBool(cfg.prep.manga, false);
+                    ['saved','empty','failed'].forEach(key => {
+                        cfg.prep[key] = Array.isArray(cfg.prep[key])
+                            ? cfg.prep[key].map(Number).filter(n => Number.isInteger(n) && n >= 1 && n <= cfg.prep.total)
+                            : [];
+                    });
+                    ['undoPages','pageTimes','pageErrors'].forEach(key => {
+                        if (!isRecord(cfg.prep[key])) cfg.prep[key] = {};
+                    });
+                }
+            }
+        }
+
+        if (cfg.last != null && (!isRecord(cfg.last) || typeof cfg.last.path !== 'string' || !cfg.last.path.startsWith('/') || cfg.last.path.startsWith('//'))) cfg.last = null;
+        if (cfg.pos != null) {
+            const x = Number(cfg.pos.x), y = Number(cfg.pos.y);
+            cfg.pos = isRecord(cfg.pos) && Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
+        }
+    }
+    function mergeConfig(source, reset = false) {
+        if (reset) Object.assign(cfg, JSON.parse(JSON.stringify(DEFAULTS)));
+        if (isRecord(source)) {
+            // Só aceita propriedades conhecidas. Evita dados extras e a chave especial __proto__.
+            for (const key of Object.keys(DEFAULTS)) {
+                if (Object.prototype.hasOwnProperty.call(source, key)) cfg[key] = source[key];
+            }
+        }
+        normalizeConfig();
+    }
+    try { mergeConfig(JSON.parse(localStorage.getItem(CFG_KEY) || '{}')); }
+    catch (e) { normalizeConfig(); }
 
     let _saveT;
     const saveCfg = () => { clearTimeout(_saveT); _saveT = setTimeout(() => { try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch (e) { } }, 150); };
@@ -857,7 +963,7 @@
         async function waitMoved(el, from, P) {
             const t0 = performance.now();
             while (performance.now() - t0 < P.wait) {
-                await sleep(1);
+                await sleep(8);
                 if (curOrder().indexOf(el) !== from) {
                     await sleep(P.settle);
                     const now = curOrder().indexOf(el);
@@ -1291,7 +1397,7 @@
                 const v = fn();
                 if (v) return v;
                 if (Date.now() - t0 >= ms) return null;
-                await sleep(2);
+                await sleep(16);
             }
         }
 
@@ -1382,7 +1488,7 @@
                 if (elapsed >= 35000) {
                     return counterStable && controlsReady ? x : null;
                 }
-                await sleep(80);
+                await sleep(100);
             }
         }
 
@@ -1628,10 +1734,22 @@
             runStarted = Date.now(); activePage = 0;
             runtime = { total: 0, done: 0, times: [], simulated: simulation };
             stText = ''; setText($('ink-prep-st'), '');
-            paint();
-            freezeBar();
-            watchTinta();
-            startProgress();
+            try {
+                paint();
+                freezeBar();
+                watchTinta();
+                startProgress();
+            } catch (setupError) {
+                logErr('prep-setup', setupError);
+                on = false;
+                try { if (progressTimer) clearInterval(progressTimer); } catch (e) { }
+                progressTimer = 0;
+                try { unfreezeBar(); } catch (e) { }
+                try { stopTinta(); } catch (e) { }
+                report('⚠ Não consegui iniciar o preparo: ' + (setupError.message || setupError));
+                paint();
+                return;
+            }
             const path = location.pathname;
             const saved = from ? [...(from.saved || [])] : [], empty = from ? [...(from.empty || [])] : [], failed = from ? [...(from.failed || [])] : [];
             const undoPages = from && from.undoPages ? { ...from.undoPages } : {};
@@ -1777,11 +1895,17 @@
                 if (e !== STOP) console.warn('[Ink] preparo:', e);
             }
             // se parou com a tela das bolhas aberta, fecha sem salvar a página incompleta
-            const m = cfg.prep && BubbleSorter.findModal();
-            if (m) { const c = modalBtn(m, /^cancelar$/i); if (c) c.click(); }
-            on = false;
-            if (progressTimer) { clearInterval(progressTimer); progressTimer = 0; }
-            unfreezeBar(); stopTinta(); paint();
+            try {
+                const m = cfg.prep && BubbleSorter.findModal();
+                if (m) { const c = modalBtn(m, /^cancelar$/i); if (c) c.click(); }
+            } catch (cleanupError) { logErr('prep-cleanup', cleanupError); }
+            finally {
+                on = false;
+                if (progressTimer) { clearInterval(progressTimer); progressTimer = 0; }
+                try { unfreezeBar(); } catch (e) { logErr('prep-unfreeze', e); }
+                try { stopTinta(); } catch (e) { logErr('prep-stop-tinta', e); }
+                paint();
+            }
             const durationMs = runStarted ? Date.now() - runStarted : 0;
             const summary = {
                 path, title: (() => { try { return sessionStorage.getItem('ink_work_title') || document.title; } catch (e) { return document.title; } })(),
@@ -2152,8 +2276,33 @@
      * ================================================================== */
     let running = false, runId = 0, lastUser = 0;
     const alive = id => running && id === runId;
+
+    // Interagir com os controles do Ink não deve pausar o leitor.
+    // Isso inclui toques, arrastes e rolagens dentro do painel (inclusive seus filhos).
+    const INK_UI_ACTIVITY_IGNORE = '#ink-panel,#ink-news,#ink-eye-el,#ink-dbg,#ink-auto-row';
+    function isInkUiActivity(e) {
+        if (!e) return false;
+        let path = [];
+        try {
+            if (typeof e.composedPath === 'function') path = e.composedPath();
+        } catch (x) { }
+        if (!path.length) {
+            let node = e.target;
+            while (node) {
+                path.push(node);
+                node = node.parentNode || node.host || null;
+            }
+        }
+        for (const node of path) {
+            if (!node || node.nodeType !== 1 || typeof node.matches !== 'function') continue;
+            try { if (node.matches(INK_UI_ACTIVITY_IGNORE)) return true; } catch (x) { }
+        }
+        return false;
+    }
+
     const noteUserActivity = e => {
-        if (e && e.isTrusted === false) return; // ignora teclas/rolagens sintéticas do próprio leitor
+        if (e && e.isTrusted === false) return; // ignora eventos sintéticos do próprio leitor
+        if (isInkUiActivity(e)) return;         // painel e controles do Ink não contam como toque na página
         lastUser = Date.now();
     };
     document.addEventListener('pointerdown', noteUserActivity, { capture: true, passive: true });
@@ -2460,6 +2609,9 @@
 
     async function mainLoop() {
         const id = ++runId;
+        // Iniciar a leitura é uma ação explícita do usuário; não herda uma pausa
+        // causada pelo evento de toque/atalho que acionou este próprio comando.
+        lastUser = 0;
         running = true;
         smoothOff = false; // uma falha anterior não pode desativar a rolagem nas próximas leituras
         smoothRetryAt = 0;
@@ -2648,7 +2800,7 @@
     /* ================================================================== *
      * 10. OCR  (a captura de tela depende da extensão/app: window.postMessage inkCap)
      * ================================================================== */
-    const OCR = { worker: null, promise: null, lang: '' };
+    const OCR = { worker: null, promise: null, lang: '', generation: 0 };
     const ocrBase = () => {
         let b = window.__inkOcrBase || (document.documentElement.dataset && document.documentElement.dataset.inkOcr) || '';
         if (!b) { try { if (chrome && chrome.runtime && chrome.runtime.getURL) b = chrome.runtime.getURL('ocr'); } catch (e) { } }
@@ -2656,26 +2808,49 @@
     };
     function ocrWorker() {
         const lang = cfg.ocrLang || 'por';
-        if (OCR.lang && OCR.lang !== lang) {          // trocou o idioma: descarta o worker antigo
-            const old = OCR.worker; OCR.worker = null; OCR.promise = null;
+        if (OCR.lang !== lang) {
+            const old = OCR.worker;
+            OCR.worker = null;
+            OCR.promise = null;
+            OCR.lang = lang;
+            OCR.generation++;
             if (old) { try { old.terminate(); } catch (e) { } }
         }
         if (OCR.worker) return Promise.resolve(OCR.worker);
         if (OCR.promise) return OCR.promise;
-        OCR.lang = lang;
-        OCR.promise = (async () => {
+
+        const generation = OCR.generation;
+        const requestedLang = lang;
+        const promise = (async () => {
             if (typeof Tesseract === 'undefined') throw new Error('Tesseract não carregou (precisa da extensão).');
             setStatus('⏳ Carregando OCR…');
             const base = ocrBase();
             const opts = { logger: () => { }, errorHandler: e => console.warn('[Ink-OCR]', e) };
             if (base) { opts.workerPath = base + '/worker.min.js'; opts.corePath = base; opts.langPath = base; opts.gzip = true; }
-            const w = await Tesseract.createWorker(lang, 1, opts);
-            await w.setParameters({ tessedit_pageseg_mode: '11', preserve_interword_spaces: '1', user_defined_dpi: '300' });
-            OCR.worker = w;
-            return w;
+            const worker = await Tesseract.createWorker(requestedLang, 1, opts);
+
+            // Uma carga antiga pode terminar depois de o usuário trocar o idioma.
+            if (generation !== OCR.generation || requestedLang !== (cfg.ocrLang || 'por')) {
+                try { await worker.terminate(); } catch (e) { }
+                return ocrWorker();
+            }
+            await worker.setParameters({ tessedit_pageseg_mode: '11', preserve_interword_spaces: '1', user_defined_dpi: '300' });
+            if (generation !== OCR.generation || requestedLang !== (cfg.ocrLang || 'por')) {
+                try { await worker.terminate(); } catch (e) { }
+                return ocrWorker();
+            }
+            OCR.worker = worker;
+            return worker;
         })();
-        OCR.promise.catch(() => { OCR.promise = null; OCR.lang = ''; });
-        return OCR.promise;
+
+        OCR.promise = promise;
+        promise.catch(() => {
+            if (OCR.generation === generation && OCR.promise === promise) {
+                OCR.promise = null;
+                OCR.lang = '';
+            }
+        });
+        return promise;
     }
 
     let capSeq = 0;
@@ -2784,7 +2959,11 @@
         } finally {
             hidden.forEach(({ el, vis }) => { el.style.visibility = vis; });
         }
+        if (typeof shot !== 'string' || !shot) throw new Error('captura retornou uma imagem vazia');
         const img = new Image(); img.src = shot; await img.decode();
+        if (!(img.naturalWidth > 0 && img.naturalHeight > 0 && innerWidth > 0 && innerHeight > 0)) {
+            throw new Error('a imagem capturada tem dimensões inválidas');
+        }
         const kx = img.naturalWidth / innerWidth, ky = img.naturalHeight / innerHeight;
         let x0 = 0, y0 = 0, x1 = innerWidth, y1 = innerHeight;
         if (pe) {
@@ -2792,11 +2971,13 @@
             x0 = Math.max(r.left, 0); y0 = Math.max(r.top, 0); x1 = Math.min(r.right, innerWidth); y1 = Math.min(r.bottom, innerHeight);
         }
         const sx = x0 * kx, sy = y0 * ky, sw = (x1 - x0) * kx, sh = (y1 - y0) * ky;
+        if (!(sw > 0 && sh > 0 && Number.isFinite(sw) && Number.isFinite(sh))) return '';
         const sc = Math.min(4, Math.max(2, 2000 / sw));
         const pad = 16;
         const c = document.createElement('canvas');
         c.width = Math.round(sw * sc) + pad * 2; c.height = Math.round(sh * sc) + pad * 2;
         const g = c.getContext('2d');
+        if (!g || !c.width || !c.height) throw new Error('não consegui preparar a imagem para o OCR');
         g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
         g.imageSmoothingQuality = 'high';
         g.drawImage(img, sx, sy, sw, sh, pad, pad, sw * sc, sh * sc);
@@ -3494,16 +3675,8 @@
         const ta = $('ink-bk'); if (!ta) return;
         try {
             const j = JSON.parse(ta.value.trim());
-            if (!j || j.app !== 'ink-leitor' || !j.cfg || typeof j.cfg !== 'object') throw new Error('não parece um backup do Ink');
-            Object.assign(cfg, DEFAULTS, j.cfg);
-            if (!cfg.works || typeof cfg.works !== 'object' || Array.isArray(cfg.works)) cfg.works = {};
-            if (!cfg.stats || typeof cfg.stats !== 'object' || Array.isArray(cfg.stats) || !cfg.stats.days || typeof cfg.stats.days !== 'object') cfg.stats = { days: {} };
-            if (!cfg.prepDone || typeof cfg.prepDone !== 'object' || Array.isArray(cfg.prepDone)) cfg.prepDone = {};
-            if (!Array.isArray(cfg.favs)) cfg.favs = [];
-            cfg.prepQueueSim = !!cfg.prepQueueSim;
-            ['prepMetrics','prepReports','prepSimReports','prepUndo','readHistory'].forEach(k => { if (!cfg[k] || typeof cfg[k] !== 'object' || Array.isArray(cfg[k])) cfg[k] = {}; });
-            ['prepQueue','bookmarks','readLater'].forEach(k => { if (!Array.isArray(cfg[k])) cfg[k] = []; });
-            cfg.dailyGoal = Math.max(1, Math.min(300, Number(cfg.dailyGoal) || 10));
+            if (!j || j.app !== 'ink-leitor' || !isRecord(j.cfg)) throw new Error('não parece um backup do Ink');
+            mergeConfig(j.cfg, true);
             if (Array.isArray(j.music)) { try { localStorage.setItem('ink_music_list', JSON.stringify(j.music)); } catch (e) { } }
             if (j.order && typeof j.order === 'object') { try { localStorage.setItem('ink_ord_cfg', JSON.stringify(j.order)); } catch (e) { } }
             try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch (e) { }
@@ -3634,6 +3807,18 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.18.3", "d": "2026-11-28", "t": [
+            "Toques, cliques, arrastes e rolagens dentro do painel do Ink não pausam mais a leitura automática",
+            "A leitura inicia sem herdar a pausa do toque ou atalho usado para acioná-la; interações na página continuam pausando normalmente",
+            "O botão Pausar e os atalhos de controle continuam funcionando"
+        ] },
+        { "v": "4.18.2", "d": "2026-11-28", "t": [
+            "Configurações e backups agora passam pela mesma validação, aceitando apenas campos conhecidos e corrigindo valores inválidos",
+            "Reduzido o polling agressivo durante arrastes e esperas do preparo para diminuir o uso de CPU",
+            "Corrigida uma condição de corrida na criação do worker OCR quando o idioma é alterado durante o carregamento",
+            "Adicionadas verificações para capturas e imagens inválidas antes de executar o OCR",
+            "Falhas na inicialização e na limpeza do preparo agora encerram o estado de execução com mais segurança"
+        ] },
         { "v": "4.16.1", "d": "2026-11-27", "t": [
             "Preparar capítulo agora espera a linha vermelha de varredura do site terminar antes de continuar a página",
             "Só depois que a varredura acaba e os balões aparecem é que o preparo abre o Arrumar as bolhas; páginas sem balões continuam sendo puladas sem travar",
