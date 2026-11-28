@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.20.1
+// @version      4.20.2
 // @description  Ink Leitor: leitura automática, OCR/TTS, preparo inteligente, fila de capítulos, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.20.1';
+    const VERSION = '4.20.2';
 
     /* 4.13.10: programa de PC — "Atualizar" sem fechar o programa.
        O botão Atualizar guarda o arquivo novo no navegador do programa e recarrega a página;
@@ -1117,12 +1117,15 @@
            pre = tempo para o site reconhecer a soltura; wait/settle = confirmação da troca.
            A velocidade NÃO acelera depois de alguns acertos: cada página pode responder diferente. */
         const PACE = [
-            { hold: 100, steps: 8, gap: 18, pre: 100, wait: 1800, settle: 260 },
-            { hold: 160, steps: 10, gap: 24, pre: 140, wait: 2300, settle: 360 },
-            { hold: 240, steps: 12, gap: 30, pre: 180, wait: 2900, settle: 480 }
+            // Ritmo moderado (mantido como reserva caso seja necessário ajustar futuramente).
+            { hold: 350, steps: 14, gap: 45, pre: 400, wait: 4500, settle: 650 },
+            // Ritmo lento: dá tempo para o Ink reconhecer o início, o percurso e a soltura.
+            { hold: 450, steps: 18, gap: 55, pre: 500, wait: 5500, settle: 850 },
+            // Ritmo extra lento: padrão usado tanto no Auto Mangá/HQ quanto em Preparar capítulo.
+            { hold: 550, steps: 22, gap: 65, pre: 650, wait: 6500, settle: 1100 }
         ];
-        // Começa em ritmo controlado. Em caso de falha, sobe de nível e nunca volta ao arraste ultrarrápido.
-        let slow = 0, jumpBad = true;
+        // Começa e permanece no ritmo extra lento. Não acelera automaticamente durante uma sessão.
+        let slow = 2, jumpBad = true;
 
         async function dragBy(el, dx, P) {
             const r = el.getBoundingClientRect();
@@ -1183,7 +1186,8 @@
                 const lvl = Math.min(2, tryN + slow), P = PACE[lvl];
 
                 el.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' });
-                await sleep(70 + tryN * 80);
+                // Pausa antes do gesto para o layout/miniatura assentarem.
+                await sleep(180 + tryN * 160);
                 const refreshed = curOrder();
                 const actualFrom = refreshed.indexOf(el);
                 if (actualFrom < 0) return -1;
@@ -1202,10 +1206,11 @@
                 }
                 if (now >= 0 && now !== actualFrom) {
                     // Houve movimento, mas não caiu na casa esperada: recalcula a posição no próximo ciclo.
-                    await sleep(220 + tryN * 180);
+                    await sleep(700 + tryN * 500);
                     return now;
                 }
-                await sleep(220 + tryN * 260);
+                // Se o site não registrou o gesto, aguarda mais antes de tentar novamente.
+                await sleep(900 + tryN * 600);
             }
             const finalIndex = curOrder().indexOf(el);
             console.warn('[Ink] arraste não confirmado; alvo', target + 1, 'posição atual', finalIndex + 1);
@@ -4299,6 +4304,13 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.20.2", "d": "2026-11-28", "t": [
+            "Auto Mangá/HQ e Preparar capítulo agora usam por padrão o ritmo extra lento de arraste",
+            "Aumentado o tempo de pressão, a quantidade de passos e o intervalo entre movimentos do ponteiro",
+            "Aumentadas as esperas para o Ink registrar a soltura e confirmar que a bolha estabilizou na nova posição",
+            "Desativada qualquer aceleração automática: o ritmo permanece lento durante toda a execução",
+            "Aumentado o intervalo entre tentativas quando um arraste não é reconhecido"
+        ] },
         { "v": "4.20.1", "d": "2026-11-28", "t": [
             "Arraste das bolhas desacelerado: mantém o ponteiro pressionado, percorre o caminho em vários passos e aguarda o site registrar cada movimento",
             "A confirmação agora exige que a bolha permaneça na nova posição antes de iniciar o próximo arraste",
