@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.18.6
+// @version      4.19.0
 // @description  Ink Leitor: leitura automática, OCR/TTS, preparo inteligente, fila de capítulos, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.18.6';
+    const VERSION = '4.19.0';
 
     /* 4.13.10: programa de PC — "Atualizar" sem fechar o programa.
        O botão Atualizar guarda o arquivo novo no navegador do programa e recarrega a página;
@@ -1294,27 +1294,27 @@
         // de congelarmos os controles; a barra pode estar recolhida (opacity: 0), mas
         // continuar presente no DOM e ter texto/aria-label acessível.
         let ghost = null, frozenBar = null, freezeTimer = 0, snap = null;
+        const frozenStyles = new Map();
 
         let ctrEl = null, lastCounterSearch = 0, counterSearchCache = null;
+        let lastCounterDiagnostic = 'busca ainda não executada';
         const parseCounter = raw => {
             const value = String(raw || '').replace(/\s+/g, ' ').trim();
-            if (!value) return null;
+            if (!value || value.length > 180) return null;
             let m = RX.exec(value);
             if (m) {
                 const p = Number(m[3]), pt = Number(m[4]);
                 if (Number.isInteger(p) && Number.isInteger(pt) && p >= 1 && pt >= p && pt <= 100000)
                     return { b: m[1] ? Number(m[1]) : null, bt: m[2] ? Number(m[2]) : null, p, pt };
             }
-            // Alguns temas acrescentam rótulos/percentual ao lado do contador.
-            // Quando há dois pares (bolhas e páginas), o último par é o das páginas.
+            // Quando há contador de balões e contador de páginas, o último par é o das páginas.
             const pairs = [...value.matchAll(/(\d+)\s*\/\s*(\d+)/g)];
             if (pairs.length) {
                 const q = pairs[pairs.length - 1];
                 const p = Number(q[1]), pt = Number(q[2]);
                 if (Number.isInteger(p) && Number.isInteger(pt) && p >= 1 && pt >= p && pt <= 100000)
-                    return { b: null, bt: null, p, pt };
+                    return { b: pairs.length > 1 ? Number(pairs[0][1]) : null, bt: pairs.length > 1 ? Number(pairs[0][2]) : null, p, pt };
             }
-            // Texto acessível usado por alguns leitores: "Página 7 de 38" / "7 de 38 páginas".
             m = /(?:p(?:á|a)g(?:ina)?\.?\s*)?(\d+)\s+de\s+(\d+)(?:\s*p(?:á|a)g(?:ina)?s?)?/i.exec(value);
             if (m) {
                 const p = Number(m[1]), pt = Number(m[2]);
@@ -1323,31 +1323,52 @@
             }
             return null;
         };
+        const hasLayout = e => {
+            if (!e || !e.isConnected || e.hidden) return false;
+            const r = e.getBoundingClientRect();
+            if (!(r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight)) return false;
+            for (let p = e; p && p.nodeType === 1; p = p.parentElement) {
+                let cs; try { cs = getComputedStyle(p); } catch (x) { return false; }
+                if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse') return false;
+            }
+            return true;
+        };
         const readCounterElement = e => {
             if (!e || !e.isConnected) return null;
-            const attrs = ['aria-label', 'title', 'data-page', 'data-current-page', 'data-page-number'];
+            const attrs = ['aria-label', 'title', 'data-page', 'data-current-page', 'data-page-number', 'data-total-pages'];
             const texts = [txt(e)];
             for (const name of attrs) { const v = e.getAttribute && e.getAttribute(name); if (v) texts.push(v); }
             if ('value' in e && e.value != null && String(e.value).trim()) texts.push(String(e.value));
+
             const now = e.getAttribute && (e.getAttribute('aria-valuenow') || e.getAttribute('data-current-page'));
             const max = e.getAttribute && (e.getAttribute('aria-valuemax') || e.getAttribute('data-total-pages'));
-            if (now != null && max != null) {
-                const p = Number(now), pt = Number(max);
-                if (Number.isInteger(p) && Number.isInteger(pt) && p >= 1 && pt >= p && pt <= 100000)
-                    return { b: null, bt: null, p, pt };
+            const minRaw = e.getAttribute && (e.getAttribute('aria-valuemin') || e.getAttribute('min'));
+            const tag = `${e.id || ''} ${typeof e.className === 'string' ? e.className : ''} ${e.getAttribute('aria-label') || ''} ${e.title || ''}`;
+            const pageSignal = /(page|p[aá]g|pagination|contador|counter|leitor|reader)/i.test(tag);
+            if (now != null && max != null && (pageSignal || e.hasAttribute('data-page') || e.hasAttribute('data-page-number') || e.hasAttribute('data-total-pages'))) {
+                let current = Number(now), total = Number(max);
+                const min = minRaw == null ? 1 : Number(minRaw);
+                if (Number.isFinite(current) && Number.isFinite(total) && Number.isFinite(min) && total >= current && total > 1) {
+                    if (min === 0) { current += 1; total += 1; }
+                    if (Number.isInteger(current) && Number.isInteger(total) && current >= 1 && total >= current && total <= 100000)
+                        return { b: null, bt: null, p: current, pt: total };
+                }
+            }
+            // Slider nativo só é convertido quando o próprio controle identifica páginas.
+            if (String(e.type || '').toLowerCase() === 'range' && pageSignal) {
+                const value = Number(e.value), min = Number(e.min || 0), maxValue = Number(e.max);
+                if (Number.isFinite(value) && Number.isFinite(min) && Number.isFinite(maxValue) && maxValue > min) {
+                    const p = Math.round(value - min + 1), pt = Math.round(maxValue - min + 1);
+                    if (p >= 1 && pt >= p && pt <= 100000) return { b: null, bt: null, p, pt };
+                }
             }
             for (const t of texts) { const c = parseCounter(t); if (c) return c; }
             return null;
         };
-        const hasBox = e => {
-            if (!e || !e.isConnected) return false;
-            const r = e.getBoundingClientRect();
-            return r.width > 0 && r.height > 0;
-        };
         const readerContext = e => {
-            for (let p = e, depth = 0; p && p !== document.body && depth < 7; p = p.parentElement, depth++) {
+            for (let p = e, depth = 0; p && p !== document.body && depth < 8; p = p.parentElement, depth++) {
                 const cls = typeof p.className === 'string' ? p.className : '';
-                const sig = `${p.id || ''} ${cls} ${p.getAttribute('role') || ''} ${p.getAttribute('aria-label') || ''}`;
+                const sig = `${p.id || ''} ${cls} ${p.getAttribute('role') || ''} ${p.getAttribute('aria-label') || ''} ${p.title || ''}`;
                 if (/(reader|leitor|control|toolbar|page|pagination|counter|progress|navigation|navega|barra)/i.test(sig)) return true;
                 if (p.querySelector && p.querySelector('input[type="range"],[role="slider"]')) return true;
                 const buttons = p.querySelectorAll ? p.querySelectorAll('button,[role="button"]') : [];
@@ -1357,78 +1378,112 @@
         };
         function findCounterElement() {
             const candidates = new Map();
-            const add = e => {
+            const add = (e, source = '') => {
                 if (!e || mine(e) || candidates.has(e)) return;
                 const value = readCounterElement(e);
                 if (!value) return;
-                const visibleNow = visible(e), box = hasBox(e), context = readerContext(e);
-                const r = box ? e.getBoundingClientRect() : null;
-                // Evita números que façam parte do texto da HQ: aceita elementos visíveis
-                // pequenos ou elementos recolhidos que pertençam à barra/controles do leitor.
-                if (!context && !(visibleNow && r && r.width <= 320 && r.height <= 100)) return;
-                let score = (visibleNow ? 100 : 0) + (box ? 35 : 0) + (context ? 65 : 0);
-                if (e.childElementCount === 0) score += 12;
-                if (r && r.width <= 180 && r.height <= 60) score += 12;
+                const layout = hasLayout(e), visibleNow = visible(e), context = readerContext(e);
+                const r = e.getBoundingClientRect ? e.getBoundingClientRect() : null;
+                const slider = e.matches && e.matches('input[type="range"],[role="slider"]');
                 const tag = `${e.id || ''} ${typeof e.className === 'string' ? e.className : ''} ${e.getAttribute('aria-label') || ''} ${e.title || ''}`;
-                if (/(page|p[aá]g|counter|progress|control|toolbar|leitor|reader)/i.test(tag)) score += 25;
-                candidates.set(e, { value, score });
+                const explicit = /(page|p[aá]g|pagination|counter|contador)/i.test(tag) || e.hasAttribute('data-current-page') || e.hasAttribute('data-page-number');
+                // Texto de capítulo só entra se for pequeno/visível ou pertencer ao leitor.
+                if (!context && !explicit && !slider && !(visibleNow && r && r.width <= 260 && r.height <= 72)) return;
+                let score = (visibleNow ? 35 : 0) + (layout ? 15 : 0) + (context ? 50 : 0) + (explicit ? 65 : 0) + (slider ? 25 : 0);
+                if (e.childElementCount === 0) score += 10;
+                if (r && r.width <= 220 && r.height <= 70) score += 8;
+                if (txt(e).length > 90) score -= 25;
+                if (value.b != null) score += 5;
+                candidates.set(e, { value, score, source });
             };
 
-            // Primeiro os elementos comuns, incluindo barras recolhidas que ainda têm layout.
-            for (const e of $$('body *')) {
-                if (e.childElementCount <= 6 || e.hasAttribute('aria-label') || e.hasAttribute('title') ||
-                    e.hasAttribute('data-current-page') || e.hasAttribute('data-page-number')) add(e);
+            // Seletores explícitos: prioriza sliders e atributos acessíveis do controlador.
+            for (const e of $$('input[type="range"],[role="slider"],[data-current-page],[data-page-number],[aria-valuenow],[aria-label*="página" i],[aria-label*="page" i],[title*="página" i],[title*="page" i]')) {
+                add(e, 'atributo/slider');
+                if (e.parentElement) add(e.parentElement, 'pai do controle');
             }
-            // O contador às vezes é um nó de texto direto dentro de uma barra com vários
-            // botões; o seletor antigo descartava esse pai por ter muitos filhos.
+            // Nós pequenos podem conter o contador combinado, inclusive com vários botões no pai.
+            for (const e of $$('body *')) {
+                if (e.childElementCount <= 4 || e.hasAttribute('aria-label') || e.hasAttribute('title') ||
+                    e.hasAttribute('data-current-page') || e.hasAttribute('data-page-number')) add(e, 'texto');
+            }
             try {
                 const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
                 let node;
                 while ((node = walker.nextNode())) {
                     if (!parseCounter(node.nodeValue)) continue;
-                    add(node.parentElement);
+                    add(node.parentElement, 'texto direto');
                 }
             } catch (e) { }
 
-            let best = null, bestScore = -1;
+            let best = null, bestItem = null;
             for (const [el, item] of candidates) {
-                if (item.score > bestScore) { best = el; bestScore = item.score; }
+                if (!bestItem || item.score > bestItem.score) { best = el; bestItem = item; }
+            }
+            if (bestItem) {
+                const c = bestItem.value;
+                const tag = best.id || (typeof best.className === 'string' ? best.className.split(/\s+/).slice(0, 2).join('.') : best.tagName);
+                lastCounterDiagnostic = `encontrado ${tag || best.tagName}: ${c.p}/${c.pt} (fonte: ${bestItem.source}, pontuação ${bestItem.score})`;
             }
             return best;
         }
+        function counterDiagnostics() {
+            const bits = [];
+            try {
+                const selectors = ['input[type="range"]', '[role="slider"]', '[data-current-page]', '[data-page-number]', '[aria-valuenow]', '[aria-label*="page" i]', '[aria-label*="página" i]'];
+                const seen = new Set();
+                for (const sel of selectors) for (const e of $$(sel).slice(0, 8)) {
+                    if (seen.has(e) || mine(e)) continue;
+                    seen.add(e);
+                    const r = e.getBoundingClientRect();
+                    const label = `${e.tagName.toLowerCase()}${e.id ? '#' + e.id : ''}${typeof e.className === 'string' && e.className ? '.' + e.className.toString().trim().split(/\s+/).slice(0, 2).join('.') : ''}`;
+                    const meta = [e.getAttribute('aria-label'), e.title, e.value, e.getAttribute('aria-valuenow'), e.getAttribute('aria-valuemax')].filter(Boolean).join('/').slice(0, 70);
+                    bits.push(`${label} [${Math.round(r.width)}x${Math.round(r.height)}, ${visible(e) ? 'visível' : hasLayout(e) ? 'recolhido' : 'oculto'}] ${meta}`);
+                    if (bits.length >= 10) break;
+                }
+            } catch (e) { }
+            return bits.length ? bits.join(' | ') : 'nenhum slider/atributo de página exposto no DOM';
+        }
         function counter() {
-            // Depois de localizado, aceita o elemento mesmo se o leitor esconder os controles
-            // por opacity/visibilidade: o texto continua sendo atualizado pelo próprio site.
+            const now = Date.now();
             const cached = readCounterElement(ctrEl);
-            const insideFrozenBar = !!(ctrEl && frozenBar && frozenBar.el &&
-                (frozenBar.el === ctrEl || frozenBar.el.contains(ctrEl)));
-            if (cached && (visible(ctrEl) || hasBox(ctrEl) || insideFrozenBar || ctrEl.isConnected)) {
+            if (cached && ctrEl && ctrEl.isConnected && now - lastCounterSearch < 1400) {
                 counterSearchCache = cached;
                 return cached;
             }
-            // Não reaproveita o resultado anterior quando o React substituiu o controlador.
-            if (ctrEl && !ctrEl.isConnected) ctrEl = null;
-            counterSearchCache = null;
-
-            // Não percorre o DOM inteiro a cada iteração do waitFor (que consulta a cada 16 ms).
-            const now = Date.now();
-            if (now - lastCounterSearch < 220) return null;
+            // Revalida periodicamente para acompanhar barras recriadas sem varrer o DOM
+            // em cada iteração do waitFor. Mesmo sem candidato, busca no máximo a cada 450 ms.
+            if (now - lastCounterSearch < 450) return cached || null;
             lastCounterSearch = now;
-            ctrEl = findCounterElement();
-            counterSearchCache = readCounterElement(ctrEl);
-            return counterSearchCache;
+            const found = findCounterElement();
+            const value = readCounterElement(found);
+            if (found && value) {
+                ctrEl = found;
+                counterSearchCache = value;
+                return value;
+            }
+            if (cached && ctrEl && ctrEl.isConnected) {
+                counterSearchCache = cached;
+                return cached;
+            }
+            ctrEl = null;
+            counterSearchCache = null;
+            lastCounterDiagnostic = `não encontrado; elementos de controle: ${counterDiagnostics()}`;
+            return null;
         }
         function wakeReaderControls() {
-            // Passa o ponteiro pela área do leitor para revelar barras que aparecem por hover.
-            // Não clica nem envia toque: não avança a página acidentalmente.
-            try {
-                const x = Math.max(1, Math.min(innerWidth - 2, innerWidth * 0.5));
-                const y = Math.max(1, Math.min(innerHeight - 2, innerHeight * 0.5));
-                const target = document.elementFromPoint(x, y) || document.body;
-                const common = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, view: window };
-                target.dispatchEvent(new PointerEvent('pointermove', { ...common, pointerId: 1, pointerType: 'mouse', isPrimary: true, buttons: 0 }));
-                target.dispatchEvent(new MouseEvent('mousemove', common));
-            } catch (e) { }
+            // Percorre pontos seguros do leitor para revelar barras por hover sem clicar/avançar.
+            const points = [[0.5, 0.5], [0.5, 0.82], [0.92, 0.5], [0.08, 0.5]];
+            for (const [fx, fy] of points) {
+                try {
+                    const x = Math.max(1, Math.min(innerWidth - 2, innerWidth * fx));
+                    const y = Math.max(1, Math.min(innerHeight - 2, innerHeight * fy));
+                    const target = document.elementFromPoint(x, y) || document.body;
+                    const common = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, view: window };
+                    if (window.PointerEvent) target.dispatchEvent(new PointerEvent('pointermove', { ...common, pointerId: 1, pointerType: 'mouse', isPrimary: true, buttons: 0 }));
+                    target.dispatchEvent(new MouseEvent('mousemove', common));
+                } catch (e) { }
+            }
         }
         // 4.13.8: a barra de páginas do site (ex.: 109/178) fica parada enquanto o preparo roda.
         // Põe uma cópia parada por cima e esconde a original (que continua no lugar e continua sendo lida pelo script).
@@ -1489,43 +1544,54 @@
             const g = ghost.getBoundingClientRect();     // se algum pai tiver transform, corrige o desvio
             if (Math.abs(g.left - r.left) > 0.5) st.left = (r.left - (g.left - r.left)) + 'px';
             if (Math.abs(g.top - r.top) > 0.5) st.top = (r.top - (g.top - r.top)) + 'px';
-            if (bar.style.opacity !== '0') bar.style.opacity = '0';
-            if (bar.style.pointerEvents !== 'none') bar.style.pointerEvents = 'none';
+            if (!frozenStyles.has(bar)) {
+                frozenStyles.set(bar, {
+                    opacity: [bar.style.getPropertyValue('opacity'), bar.style.getPropertyPriority('opacity')],
+                    pointerEvents: [bar.style.getPropertyValue('pointer-events'), bar.style.getPropertyPriority('pointer-events')]
+                });
+            }
+            if (bar.style.opacity !== '0') bar.style.setProperty('opacity', '0');
+            if (bar.style.pointerEvents !== 'none') bar.style.setProperty('pointer-events', 'none');
+        }
+        function createGhost(bar) {
+            if (ghost) ghost.remove();
+            snap = null; // nova instância da barra pode ocupar outra posição/tamanho
+            ghost = bar.cloneNode(true);
+            // cloneNode não copia o valor atual de campos (barra deslizante): copia na mão.
+            const oi = bar.querySelectorAll('input'), ci = ghost.querySelectorAll('input');
+            oi.forEach((n, k) => { try { if (ci[k]) ci[k].value = n.value; } catch (x) { } });
+            if (bar.matches('input')) { try { ghost.value = bar.value; } catch (x) { } }
+            ghost.setAttribute('data-ink-freeze', '1');
+            ghost.setAttribute('aria-hidden', 'true');
+            ghost.removeAttribute('id');
+            ghost.querySelectorAll('[id]').forEach(n => n.removeAttribute('id'));
+            ghost.querySelectorAll('input,button,a,[tabindex]').forEach(n => n.setAttribute('tabindex', '-1'));
+            Object.assign(ghost.style, { position: 'fixed', margin: '0', pointerEvents: 'none', zIndex: '2147481000', transform: 'none', transition: 'none', animation: 'none', opacity: '1', visibility: 'visible', right: 'auto', bottom: 'auto' });
+            if (bar.parentElement) bar.parentElement.insertBefore(ghost, bar.nextSibling);
+            frozenBar = { el: bar };
         }
         function freezeTick() {
             if (!on) { unfreezeBar(); return; }
-            if (!ghost) {
-                const bar = findBar();
-                if (!bar) return;
-                ghost = bar.cloneNode(true);
-                // cloneNode não copia o valor atual de campos (barra deslizante): copia na mão
-                const oi = bar.querySelectorAll('input'), ci = ghost.querySelectorAll('input');
-                oi.forEach((n, k) => { try { if (ci[k]) ci[k].value = n.value; } catch (x) { } });
-                if (bar.matches('input')) { try { ghost.value = bar.value; } catch (x) { } }
-                ghost.setAttribute('data-ink-freeze', '1');
-                ghost.setAttribute('aria-hidden', 'true');
-                ghost.removeAttribute('id');
-                ghost.querySelectorAll('[id]').forEach(n => n.removeAttribute('id'));
-                ghost.querySelectorAll('input,button,a,[tabindex]').forEach(n => n.setAttribute('tabindex', '-1'));
-                Object.assign(ghost.style, { position: 'fixed', margin: '0', pointerEvents: 'none', zIndex: '2147481000', transform: 'none', transition: 'none', animation: 'none', opacity: '1', visibility: 'visible', right: 'auto', bottom: 'auto' });
-                frozenBar = { el: bar, op: bar.style.opacity, pe: bar.style.pointerEvents };
-                bar.parentElement.insertBefore(ghost, bar.nextSibling);
-                placeGhost(bar);
-                return;
-            }
-            // o site pode ter redesenhado a barra: acha a nova, esconde ela e põe a cópia parada ao lado
-            if (!frozenBar.el.isConnected || !ghost.isConnected) {
-                const bar = findBar();
-                if (!bar) return;
-                if (frozenBar.el !== bar) { frozenBar = { el: bar, op: bar.style.opacity, pe: bar.style.pointerEvents }; }
-                if (!ghost.isConnected) bar.parentElement.insertBefore(ghost, bar.nextSibling);
-            }
-            placeGhost(frozenBar.el);
+            const bar = findBar();
+            if (!bar || !bar.parentElement) return;
+            // Se o framework recriar a barra, registra a nova instância e mantém todas as
+            // anteriores no mapa para restaurar seus estilos caso sejam reinseridas no DOM.
+            if (!ghost || !ghost.isConnected || !frozenBar || frozenBar.el !== bar) createGhost(bar);
+            else if (ghost.parentElement !== bar.parentElement) bar.parentElement.insertBefore(ghost, bar.nextSibling);
+            placeGhost(bar);
         }
-        function freezeBar() { unfreezeBar(); freezeTimer = setInterval(freezeTick, 120); freezeTick(); }
+        function freezeBar() { unfreezeBar(); freezeTimer = setInterval(freezeTick, 180); freezeTick(); }
         function unfreezeBar() {
             if (freezeTimer) { clearInterval(freezeTimer); freezeTimer = 0; }
-            if (frozenBar && frozenBar.el) { frozenBar.el.style.opacity = frozenBar.op; frozenBar.el.style.pointerEvents = frozenBar.pe; }
+            for (const [el, saved] of frozenStyles) {
+                try {
+                    if (saved.opacity[0]) el.style.setProperty('opacity', saved.opacity[0], saved.opacity[1]);
+                    else el.style.removeProperty('opacity');
+                    if (saved.pointerEvents[0]) el.style.setProperty('pointer-events', saved.pointerEvents[0], saved.pointerEvents[1]);
+                    else el.style.removeProperty('pointer-events');
+                } catch (e) { }
+            }
+            frozenStyles.clear();
             if (ghost) ghost.remove();
             ghost = frozenBar = snap = null;
         }
@@ -1567,95 +1633,95 @@
             }
             return found;
         }
-        // Espera a varredura terminar e confirma que a página realmente ficou pronta.
-        // Usa sinais independentes: contador estável, engrenagem visível e linha vermelha quieta.
+        // Espera a página estabilizar. A engrenagem é verificada separadamente depois;
+        // não encontrar o botão de organizar nunca é interpretado como página vazia.
         async function waitScan(page) {
             const t0 = Date.now();
-            let seenScan = false, lastScanAt = 0;
-            let lastSig = '', stableAt = 0, gearSeenAt = 0, lastGear = null, gearHits = 0;
+            let seenScan = false, lastScanAt = 0, nextScanCheck = 0;
+            let lastSig = '', stableAt = 0, lastValue = null;
             for (;;) {
                 check();
                 while (document.hidden) { await sleep(400); check(); }
 
                 const now = Date.now(), elapsed = now - t0;
                 const x = counter();
-                // Algumas páginas/temas mostram apenas página/total (ex.: 7/21), sem
-                // o contador adicional de balões. A confirmação do contador da página
-                // mais a engrenagem visível permite abrir o ordenador e verificar os tiles.
                 const ok = !!x && x.p === page;
-                const sig = ok ? `${x.p}|${x.b == null ? '-' : x.b}|${x.bt == null ? '-' : x.bt}|${x.pt}` : '';
-
+                const sig = ok ? `${x.p}|${x.pt}|${x.b == null ? '-' : x.b}|${x.bt == null ? '-' : x.bt}` : '';
                 if (sig && sig === lastSig) {
                     if (!stableAt) stableAt = now;
                 } else {
                     lastSig = sig;
                     stableAt = 0;
-                    gearSeenAt = 0;
-                    lastGear = null;
-                    gearHits = 0;
+                }
+                if (ok) lastValue = x;
+
+                // Varredura no DOM no máximo 5 vezes por segundo, em vez de a cada ciclo.
+                if (now >= nextScanCheck) {
+                    nextScanCheck = now + 300;
+                    if (scanLine()) { seenScan = true; lastScanAt = now; }
                 }
 
-                // A linha só conta como varredura quando foi observada em movimento.
-                if (scanLine()) {
-                    seenScan = true;
-                    lastScanAt = now;
+                const counterStable = ok && stableAt && now - stableAt >= 750;
+                const scanQuiet = !seenScan || now - lastScanAt >= 550;
+                if (counterStable) {
+                    if (cfg.prepScanAlt) return x;
+                    if (seenScan && scanQuiet) return x;
+                    if (!seenScan && elapsed >= 4200) return x;
                 }
 
-                const gear = ok ? gearBtn() : null;
-                if (gear && visible(gear)) {
-                    if (gear === lastGear) gearHits++;
-                    else { lastGear = gear; gearHits = 1; gearSeenAt = now; }
-                } else {
-                    lastGear = null;
-                    gearHits = 0;
-                    gearSeenAt = 0;
+                if (!ok && elapsed >= 12000) {
+                    lastCounterDiagnostic = `esperava página ${page}; última leitura: ${x ? `${x.p}/${x.pt}` : 'nenhum contador válido'}; controles: ${counterDiagnostics()}`;
+                    throw new Error(`não confirmei o contador da página ${page}. ${lastCounterDiagnostic}`);
                 }
-
-                const counterStable = ok && stableAt && now - stableAt >= 900;
-                const controlsReady = !!gear && gearHits >= 3 && gearSeenAt && now - gearSeenAt >= 160;
-                const scanQuiet = !seenScan || now - lastScanAt >= 450;
-
-                if (cfg.prepScanAlt) {
-                    // Alternativa: não exige a linha vermelha, mas exige estabilidade real
-                    // do contador e controles presentes em várias leituras seguidas.
-                    if (counterStable && controlsReady) return x;
-                } else {
-                    // Normal: se viu a linha, espera ela parar; se o site não a exibir,
-                    // só usa fallback depois de uma espera maior e com a página confirmada.
-                    if (counterStable && controlsReady && seenScan && scanQuiet) return x;
-                    if (counterStable && controlsReady && !seenScan && elapsed >= 4500) return x;
+                if (elapsed >= 24000) {
+                    if (counterStable && (!seenScan || scanQuiet)) return lastValue || x;
+                    lastCounterDiagnostic = `página ${page} não estabilizou/varredura não terminou; última leitura: ${x ? `${x.p}/${x.pt}` : 'nenhum contador válido'}; controles: ${counterDiagnostics()}`;
+                    throw new Error(`a página ${page} não terminou de carregar. ${lastCounterDiagnostic}`);
                 }
-
-                // Sem contador de página confirmado, dá tempo para o site montar a tela.
-                // A ausência do contador de balões, sozinha, não significa página vazia.
-                if (!ok && elapsed >= 8000) return null;
-                if (elapsed >= 20000) {
-                    return counterStable && controlsReady ? x : null;
-                }
-                await sleep(100);
+                await sleep(130);
             }
         }
 
-        const zoomBtn = () => $$('button,[role=button]').find(b => !mine(b) && /bubble\s*zoom/i.test(`${b.getAttribute('aria-label') || ''} ${b.title || ''}`));
-        const zoomIsOn = () => { const b = zoomBtn(); return !!b && /desligar/i.test(`${b.getAttribute('aria-label') || ''} ${b.title || ''}`); };
+        const zoomBtn = () => $$('button,[role=button]').find(b => !mine(b) && /bubble\s*zoom/i.test(`${b.getAttribute('aria-label') || ''} ${b.title || ''} ${txt(b)}`));
+        const zoomIsOn = () => { const b = zoomBtn(); return !!b && /desligar|desativar|off/i.test(`${b.getAttribute('aria-label') || ''} ${b.title || ''} ${txt(b)}`); };
         async function setZoom(want) {
             if (zoomIsOn() === want) return;
-            const b = zoomBtn();
-            if (!b) throw new Error('não achei o botão do Bubble Zoom (mostre os controles da leitura)');
+            let b = zoomBtn();
+            if (!b) {
+                wakeReaderControls();
+                b = await waitFor(zoomBtn, 2200);
+            }
+            if (!b) throw new Error('não achei o botão do Bubble Zoom. Mostre os controles da leitura e tente novamente.');
             b.click();
-            if (!await waitFor(() => zoomIsOn() === want, 3000)) throw new Error('o Bubble Zoom não respondeu');
+            if (!await waitFor(() => zoomIsOn() === want, 3500)) throw new Error('o Bubble Zoom não respondeu; confirme se os controles da leitura estão visíveis');
         }
 
-        // a engrenagem fica na mesma barra do "4×", depois do − e do +
+        // Busca a engrenagem por rótulo acessível, ícone e posição relativa ao controle de zoom.
+        let gearCache = null, gearSearchAt = 0;
         function gearBtn() {
-            const named = $$('button').find(b => !mine(b) && visible(b) && /arrumar.*bolha|ajustar.*bolha|editar.*bolha/i.test(`${b.getAttribute('aria-label') || ''} ${b.title || ''}`));
-            if (named) return named;
+            const now = performance.now();
+            if (gearCache && hasLayout(gearCache) && now - gearSearchAt < 700) return gearCache;
+            if (now - gearSearchAt < 180) return null;
+            gearSearchAt = now;
+            gearCache = null;
+            const buttons = $$('button,[role="button"]').filter(b => !mine(b) && hasLayout(b));
+            const named = buttons.find(b => {
+                const icon = b.querySelector('svg,[data-lucide],i');
+                const signature = `${b.getAttribute('aria-label') || ''} ${b.title || ''} ${txt(b)} ${icon ? (icon.getAttribute('class') || '') + ' ' + (icon.getAttribute('data-lucide') || '') : ''}`;
+                return /arrumar.*bolha|ajustar.*bolha|editar.*bolha|organizar.*bolha|bolha.*(arrum|edit|organ)|bubble.*(edit|order)|gear|settings|cog|wrench/i.test(signature);
+            });
+            if (named) return (gearCache = named);
+
             for (const z of $$('body *')) {
-                if (z.childElementCount || mine(z) || !/^\d+(?:[.,]\d+)?\s*[×x]$/.test(txt(z)) || !visible(z)) continue;
+                if (z.childElementCount || mine(z) || !/^\d+(?:[.,]\d+)?\s*[×x]$/.test(txt(z)) || !hasLayout(z)) continue;
                 let box = z.parentElement;
-                for (let i = 0; i < 3 && box; i++, box = box.parentElement) {
-                    const bs = $$('button', box).filter(visible);
-                    if (bs.length >= 3 && bs.length <= 4) return bs[bs.length - 1];
+                for (let i = 0; i < 4 && box; i++, box = box.parentElement) {
+                    if (mine(box)) break;
+                    const bs = $$('button,[role="button"]', box).filter(b => !mine(b) && hasLayout(b));
+                    if (bs.length >= 3 && bs.length <= 7) {
+                        const usable = bs.filter(b => !/^(?:\+|−|-|mais|menos)$/i.test(txt(b)) && !/zoom/i.test(`${b.title || ''} ${b.getAttribute('aria-label') || ''}`));
+                        if (usable.length) return (gearCache = usable[usable.length - 1]);
+                    }
                 }
             }
             return null;
@@ -1715,26 +1781,46 @@
             if (!await waitFor(() => !BubbleSorter.findModal(), 8000)) throw new Error('a tela das bolhas não fechou');
         }
 
-        // devolve 'ok', 'vazia' (sem balões) ou 'falhou'
+        function sorterConfirmsEmpty(modal) {
+            if (!modal) return false;
+            const text = txt(modal);
+            if (/(nenhum|nenhuma|sem)\s+(bal[aã]o|quadro|bolha)|no\s+(bubbles|speech bubbles)/i.test(text)) return true;
+            const hasTrack = !!modal.querySelector('.bz-order__track');
+            const buttons = $$('button,[role="button"]', modal).map(b => txt(b).toLowerCase());
+            const hasRescan = buttons.some(t => /reescanear|re-escanear|rescan/.test(t));
+            const hasSave = buttons.some(t => /^salvar$/.test(t));
+            return hasTrack && hasRescan && hasSave && BubbleSorter.getTiles().length === 0;
+        }
+
+        // Devolve 'ok', 'vazia' apenas quando o próprio organizador confirma a página vazia.
+        // Falhas de contador/varredura/tiles são erros, nunca são tratadas como página sem balões.
         async function doPage(page, say, options = {}) {
             await setZoom(true);
             say(`Pág ${page}: esperando a varredura do site…`);
             const c = await waitScan(page);
-            if (!c) return 'vazia';
-            const gear = await waitFor(gearBtn, 3000);
-            if (!gear) throw new Error('não achei a engrenagem das bolhas');
+            if (!c) throw new Error(`não confirmei a página ${page}; preparo interrompido para não pular conteúdo`);
+            let gear = await waitFor(gearBtn, 1800);
+            if (!gear) {
+                wakeReaderControls();
+                gear = await waitFor(gearBtn, 3500);
+            }
+            if (!gear) throw new Error(`não achei a engrenagem das bolhas na página ${page}; mostre os controles da leitura. ${lastCounterDiagnostic}`);
             gear.click();
-            if (!await waitFor(() => BubbleSorter.findModal(), 5000)) throw new Error('a engrenagem não abriu Arrumar as bolhas');
+            if (!await waitFor(() => BubbleSorter.findModal(), 6000)) throw new Error(`a engrenagem não abriu Arrumar as bolhas na página ${page}`);
             let last = -1, since = 0;
             const tilesReady = await waitFor(() => {
                 const n = BubbleSorter.getTiles().length;
                 if (n !== last) { last = n; since = Date.now(); }
-                return n > 0 && Date.now() - since >= 80 ? n : null;
-            }, 6000);
+                return n > 0 && Date.now() - since >= 160 ? n : null;
+            }, 10000);
             if (!tilesReady) {
-                await closeModal(/^cancelar$/i);
-                say(`Pág ${page}: nenhum balão detectado; pulando página`);
-                return 'vazia';
+                const modal = BubbleSorter.findModal();
+                if (sorterConfirmsEmpty(modal)) {
+                    await closeModal(/^cancelar$/i);
+                    say(`Pág ${page}: organizador confirmou que não há balões`);
+                    return 'vazia';
+                }
+                throw new Error(`o organizador abriu, mas não confirmou os balões da página ${page}; não vou marcá-la como vazia`);
             }
             const before = BubbleSorter.snapshot();
             if (options.simulate) {
@@ -1752,14 +1838,15 @@
 
         async function restorePage(page, keys, say) {
             await setZoom(true);
-            const c = await waitScan(page);
-            if (!c) return false;
-            const gear = await waitFor(gearBtn, 3000);
+            await waitScan(page);
+            let gear = await waitFor(gearBtn, 1800);
+            if (!gear) { wakeReaderControls(); gear = await waitFor(gearBtn, 3500); }
             if (!gear) throw new Error('não achei a engrenagem para voltar a página ' + page);
             gear.click();
-            if (!await waitFor(() => BubbleSorter.findModal(), 5000)) throw new Error('não abriu o ordenador na página ' + page);
+            if (!await waitFor(() => BubbleSorter.findModal(), 6000)) throw new Error('não abriu o ordenador na página ' + page);
             let last = -1, since = 0;
-            await waitFor(() => { const n = BubbleSorter.getTiles().length; if (n !== last) { last = n; since = Date.now(); } return n > 0 && Date.now() - since > 20; }, 8000);
+            const ready = await waitFor(() => { const n = BubbleSorter.getTiles().length; if (n !== last) { last = n; since = Date.now(); } return n > 0 && Date.now() - since > 100 ? n : null; }, 10000);
+            if (!ready) throw new Error(`não encontrei balões para restaurar a página ${page}`);
             const ok = await BubbleSorter.restoreSnapshot(keys, m => say(`Página ${page}: ${m}`));
             check();
             await closeModal(ok ? /^salvar$/i : /^cancelar$/i);
@@ -1793,8 +1880,8 @@
         function progressPaint() {
             const pct = runtime.total ? Math.min(100, Math.round(runtime.done / runtime.total * 100)) : 0;
             const bar = $('ink-prep-progress'), label = $('ink-prep-progress-label'), eta = $('ink-prep-eta');
-            // A barra visual fica fixa; o andamento continua apenas no texto de status.
-            if (bar) { bar.style.width = '0%'; bar.style.transition = 'none'; }
+            // Mantém a altura do painel estável, mas atualiza a largura real do progresso.
+            if (bar) { bar.style.width = `${pct}%`; bar.style.transition = 'width 160ms linear'; }
             if (label) setText(label, `${runtime.done}/${runtime.total || '—'} páginas · ${pct}%${runtime.simulated ? ' · simulação' : ''}`);
             if (eta) {
                 if (!on) { setText(eta, ''); return; }
@@ -1823,6 +1910,7 @@
                 `Duração: ${r.durationMs ? fmtT(Math.round(r.durationMs/1000)) : '—'}`,
                 `Páginas que falharam: ${(r.failed || []).join(', ') || 'nenhuma'}`,
                 `Detalhes das falhas: ${Object.entries(r.pageErrors || {}).map(([k,v])=>`${k}: ${v}`).join(' | ') || '—'}`,
+                `Diagnóstico do controlador: ${(r.controllerDiagnostic || lastCounterDiagnostic) || 'sem dados'}`,
                 `Páginas sem bolhas: ${(r.empty || []).join(', ') || 'nenhuma'}`,
                 `Tempo por página (ms): ${Object.entries(r.pageTimes || {}).map(([k,v])=>`${k}=${Math.round(v)}`).join(', ') || '—'}`,
                 `Erros recentes do script (até 12):\n${recentErrors}`,
@@ -1879,7 +1967,8 @@
             if (restartZero && cfg.prepDone && cfg.prepDone[location.pathname]) { const d = { ...cfg.prepDone }; delete d[location.pathname]; cfg.prepDone = d; saveCfg(); }
             if (!from && !simulation) cfg.prep = null;
             if (running) stop('Leitura parada para preparar o capítulo');
-            on = true; learned = {}; zoomBad = false; ctrEl = null;
+            on = true; learned = {}; zoomBad = false; ctrEl = null; counterSearchCache = null; lastCounterSearch = 0; gearCache = null; gearSearchAt = 0;
+            lastCounterDiagnostic = 'busca iniciada';
             runStarted = Date.now(); activePage = 0;
             runtime = { total: 0, done: 0, times: [], simulated: simulation };
             stText = ''; setText($('ink-prep-st'), '');
@@ -1917,14 +2006,21 @@
                 saveCfg();
             };
             try {
-                let wakeAt = Date.now() + 700;
+                let wakeAt = Date.now() + 500, wakeCount = 0;
                 const initialCounter = await waitFor(() => {
                     const c = counter();
                     if (c) return c;
-                    if (Date.now() >= wakeAt) { wakeAt = Infinity; wakeReaderControls(); }
+                    if (Date.now() >= wakeAt && wakeCount < 5) {
+                        wakeCount++;
+                        wakeReaderControls();
+                        wakeAt = Date.now() + 1400;
+                    }
                     return null;
-                }, 9000);
-                if (!initialCounter) throw new Error('não encontrei o contador de páginas. Os controles do leitor podem estar recolhidos; toque uma vez na página (fora do painel Ink) para mostrá-los e tente novamente.');
+                }, 12000);
+                if (!initialCounter) {
+                    lastCounterDiagnostic = `não encontrado após ${wakeCount} tentativas de revelar os controles; ${counterDiagnostics()}`;
+                    throw new Error(`não encontrei o contador de páginas. Mostre os controles da leitura com um toque na página (fora do painel Ink) e tente novamente. Diagnóstico: ${lastCounterDiagnostic}`);
+                }
                 freezeBar();
                 await setZoom(false);
                 // com o zoom desligado o botão MANGÁ do site aparece: usa ele
@@ -2046,7 +2142,8 @@
             const summary = {
                 path, title: (() => { try { return sessionStorage.getItem('ink_work_title') || document.title; } catch (e) { return document.title; } })(),
                 total, saved: [...saved], empty: [...empty], failed: [...failed], simulated: simulation,
-                moves: simulatedMoves, durationMs, pageTimes: { ...pageTimes }, pageErrors: { ...pageErrors }, startedAt: runStarted, endedAt: Date.now(), status: end, errorPage: failed.includes(page) ? page : null
+                moves: simulatedMoves, durationMs, pageTimes: { ...pageTimes }, pageErrors: { ...pageErrors },
+                controllerDiagnostic: lastCounterDiagnostic, startedAt: runStarted, endedAt: Date.now(), status: end, errorPage: failed.includes(page) ? page : null
             };
             lastSummary = summary;
             if (simulation) cfg.prepSimReports[path] = summary; else cfg.prepReports[path] = summary;
@@ -3943,6 +4040,13 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.19.0", "d": "2026-11-28", "t": [
+            "Preparo não marca mais páginas como vazias quando o contador, a varredura ou a engrenagem falham; erros de detecção ficam como pendências para revisão",
+            "A espera da varredura agora depende da estabilidade do contador e da linha de leitura; a engrenagem é localizada em uma etapa separada",
+            "Busca do controlador reforçada com sliders, atributos acessíveis, rótulos de página e tentativas seguras de revelar os controles",
+            "Congelamento registra todas as barras alteradas e restaura os estilos mesmo quando o site recria o controlador",
+            "Relatório copiável inclui diagnóstico do controlador e progresso visual acompanha as páginas concluídas"
+        ] },
         { "v": "4.18.6", "d": "2026-11-28", "t": [
             "A detecção do contador agora aceita contador simples, contador combinado, rótulos de página e atributos acessíveis do leitor",
             "A busca também examina nós de texto dentro de barras com vários botões e reduz varreduras repetidas do DOM",
