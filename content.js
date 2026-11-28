@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.19.0
+// @version      4.20.1
 // @description  Ink Leitor: leitura automática, OCR/TTS, preparo inteligente, fila de capítulos, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.19.0';
+    const VERSION = '4.20.1';
 
     /* 4.13.10: programa de PC — "Atualizar" sem fechar o programa.
        O botão Atualizar guarda o arquivo novo no navegador do programa e recarrega a página;
@@ -263,11 +263,191 @@
         }
         normalizeConfig();
     }
-    try { mergeConfig(JSON.parse(localStorage.getItem(CFG_KEY) || '{}')); }
-    catch (e) { normalizeConfig(); }
+    const CFG_STAMP_KEY = CFG_KEY + '_saved_at';
+    const CFG_DB_NAME = 'InkLeitorPersistencia';
+    const CFG_DB_STORE = 'estado';
+    let _cfgDbPromise = null;
+    let _cfgLocalStamp = 0;
+    let _cfgStorageMode = 'localStorage';
+    let _cfgStorageError = '';
+    let _saveT = 0;
 
-    let _saveT;
-    const saveCfg = () => { clearTimeout(_saveT); _saveT = setTimeout(() => { try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch (e) { } }, 150); };
+    try {
+        const raw = localStorage.getItem(CFG_KEY) || '{}';
+        const stored = JSON.parse(raw);
+        _cfgLocalStamp = Math.max(Number(stored && stored.__inkSavedAt) || 0, Number(localStorage.getItem(CFG_STAMP_KEY)) || 0);
+        if (stored && stored.__inkCompact) {
+            _cfgStorageMode = 'localStorage compacto';
+            _cfgStorageError = 'dados históricos/snapshots antigos foram reduzidos para preservar checkpoints';
+        }
+        mergeConfig(stored);
+    } catch (e) {
+        _cfgStorageMode = 'armazenamento local indisponível';
+        _cfgStorageError = String(e && (e.message || e) || e).slice(0, 180);
+        normalizeConfig();
+    }
+
+    function openCfgDatabase() {
+        if (!window.indexedDB) return Promise.reject(new Error('IndexedDB indisponível neste navegador'));
+        if (_cfgDbPromise) return _cfgDbPromise;
+        _cfgDbPromise = new Promise((resolve, reject) => {
+            let settled = false;
+            const finish = (fn, value) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                fn(value);
+            };
+            const timer = setTimeout(() => finish(reject, new Error('tempo esgotado ao abrir o banco de segurança')), 1200);
+            let request;
+            try { request = window.indexedDB.open(CFG_DB_NAME, 1); }
+            catch (e) { finish(reject, e); return; }
+            request.onupgradeneeded = () => {
+                const db = request.result;
+                if (!db.objectStoreNames.contains(CFG_DB_STORE)) db.createObjectStore(CFG_DB_STORE);
+            };
+            request.onsuccess = () => {
+                const db = request.result;
+                if (settled) { try { db.close(); } catch (e) { } return; }
+                db.onversionchange = () => { try { db.close(); } catch (e) { } _cfgDbPromise = null; };
+                finish(resolve, db);
+            };
+            request.onerror = () => finish(reject, request.error || new Error('falha ao abrir IndexedDB'));
+            request.onblocked = () => finish(reject, new Error('abertura do banco bloqueada por outra aba'));
+        }).catch(e => { _cfgDbPromise = null; throw e; });
+        return _cfgDbPromise;
+    }
+
+    async function writeCfgToIndexedDB(raw, stamp) {
+        const db = await openCfgDatabase();
+        return new Promise((resolve, reject) => {
+            let tx;
+            try {
+                tx = db.transaction(CFG_DB_STORE, 'readwrite');
+                tx.objectStore(CFG_DB_STORE).put({ raw, stamp }, 'config');
+            } catch (e) { reject(e); return; }
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => reject(tx.error || new Error('falha ao gravar checkpoint no IndexedDB'));
+            tx.onabort = () => reject(tx.error || new Error('gravação do IndexedDB cancelada'));
+        });
+    }
+
+    async function readCfgFromIndexedDB() {
+        const db = await openCfgDatabase();
+        return new Promise((resolve, reject) => {
+            let tx, request;
+            try {
+                tx = db.transaction(CFG_DB_STORE, 'readonly');
+                request = tx.objectStore(CFG_DB_STORE).get('config');
+            } catch (e) { reject(e); return; }
+            request.onsuccess = () => resolve(request.result || null);
+            request.onerror = () => reject(request.error || new Error('falha ao ler a cópia de segurança'));
+        });
+    }
+
+    function compactCfgSnapshot(stamp) {
+        const compact = JSON.parse(JSON.stringify(cfg));
+        const tailObject = (obj, max) => {
+            const keys = Object.keys(obj || {});
+            return Object.fromEntries(keys.slice(-max).map(k => [k, obj[k]]));
+        };
+        compact.prepReports = tailObject(compact.prepReports, 8);
+        compact.prepSimReports = tailObject(compact.prepSimReports, 5);
+        compact.prepMetrics = tailObject(compact.prepMetrics, 35);
+        compact.prepUndo = tailObject(compact.prepUndo, 8);
+        compact.readHistory = tailObject(compact.readHistory, 12);
+        for (const key of Object.keys(compact.readHistory)) {
+            compact.readHistory[key] = Array.isArray(compact.readHistory[key]) ? compact.readHistory[key].slice(-8) : [];
+        }
+        compact.works = tailObject(compact.works, 50);
+        compact.stats = compact.stats && compact.stats.days
+            ? { ...compact.stats, days: tailObject(compact.stats.days, 60) }
+            : { days: {} };
+        if (compact.prep && compact.prep.undoPages && typeof compact.prep.undoPages === 'object') {
+            const pages = Object.entries(compact.prep.undoPages).sort((a, b) => Number(a[0]) - Number(b[0]));
+            compact.prep.undoPages = Object.fromEntries(pages.slice(-12));
+            compact.prep.undoTruncated = pages.length > 12;
+        }
+        return JSON.stringify({ ...compact, __inkSavedAt: stamp, __inkCompact: true });
+    }
+
+    async function restoreCfgFromIndexedDB() {
+        let localStamp = _cfgLocalStamp;
+        try { localStamp = Math.max(localStamp, Number(localStorage.getItem(CFG_STAMP_KEY)) || 0); } catch (e) { }
+        const record = await readCfgFromIndexedDB();
+        if (!record || typeof record.raw !== 'string' || !(Number(record.stamp) > localStamp)) return false;
+        const recovered = JSON.parse(record.raw);
+        if (!isRecord(recovered)) return false;
+        mergeConfig(recovered);
+        _cfgLocalStamp = Number(record.stamp) || Date.now();
+        _cfgStorageMode = 'IndexedDB restaurado';
+        _cfgStorageError = '';
+        try {
+            localStorage.setItem(CFG_KEY, record.raw);
+            localStorage.setItem(CFG_STAMP_KEY, String(_cfgLocalStamp));
+            _cfgStorageMode = 'localStorage restaurado';
+        } catch (e) { /* a cópia do IndexedDB continua disponível */ }
+        window.__inkStorageStatus = { mode: _cfgStorageMode, error: _cfgStorageError, savedAt: _cfgLocalStamp };
+        return true;
+    }
+
+    async function saveCfgDurable() {
+        if (_saveT) { clearTimeout(_saveT); _saveT = 0; }
+        const stamp = Date.now();
+        let raw;
+        try { raw = JSON.stringify({ ...cfg, __inkSavedAt: stamp }); }
+        catch (e) {
+            _cfgStorageError = 'não foi possível serializar as configurações: ' + String(e && e.message || e).slice(0, 140);
+            logErr('config-serialize', e);
+            window.__inkStorageStatus = { mode: _cfgStorageMode, error: _cfgStorageError, savedAt: _cfgLocalStamp };
+            return false;
+        }
+        try {
+            localStorage.setItem(CFG_KEY, raw);
+            _cfgLocalStamp = stamp;
+            try { localStorage.setItem(CFG_STAMP_KEY, String(stamp)); } catch (stampError) { /* o horário também está dentro do JSON */ }
+            _cfgStorageMode = 'localStorage';
+            _cfgStorageError = '';
+            window.__inkStorageStatus = { mode: _cfgStorageMode, error: '', savedAt: stamp };
+            return true;
+        } catch (localError) {
+            _cfgStorageError = String(localError && (localError.message || localError) || localError).slice(0, 180);
+            try {
+                await writeCfgToIndexedDB(raw, stamp);
+                _cfgStorageMode = 'IndexedDB (backup ativo)';
+                window.__inkStorageStatus = { mode: _cfgStorageMode, error: _cfgStorageError, savedAt: stamp };
+                return true;
+            } catch (dbError) {
+                logErr('config-indexeddb', dbError);
+            }
+            try {
+                const compactRaw = compactCfgSnapshot(stamp);
+                localStorage.setItem(CFG_KEY, compactRaw);
+                _cfgLocalStamp = stamp;
+                try { localStorage.setItem(CFG_STAMP_KEY, String(stamp)); } catch (e) { }
+                _cfgStorageMode = 'localStorage compacto';
+                _cfgStorageError = 'espaço limitado; históricos e snapshots antigos foram reduzidos para preservar o progresso';
+                window.__inkStorageStatus = { mode: _cfgStorageMode, error: _cfgStorageError, savedAt: stamp };
+                return true;
+            } catch (compactError) {
+                _cfgStorageError += ' | fallback: ' + String(compactError && (compactError.message || compactError) || compactError).slice(0, 120);
+                _cfgStorageMode = 'falha ao salvar';
+                logErr('config-save', new Error(_cfgStorageError));
+                window.__inkStorageStatus = { mode: _cfgStorageMode, error: _cfgStorageError, savedAt: _cfgLocalStamp };
+                const status = $('ink-status');
+                if (status) setText(status, '⚠ Não consegui salvar o progresso. Libere espaço no armazenamento do navegador.');
+                return false;
+            }
+        }
+    }
+
+    const saveCfg = () => {
+        if (_saveT) clearTimeout(_saveT);
+        _saveT = setTimeout(() => {
+            _saveT = 0;
+            saveCfgDurable().catch(e => logErr('config-save-async', e));
+        }, 150);
+    };
     const isPerf = () => cfg.perf == null ? IS_MOBILE : !!cfg.perf;
 
     const SKINS = [
@@ -932,85 +1112,105 @@
             buttons: type === 'pointerup' ? 0 : 1
         });
 
-        /* ritmos do arraste: 0 = rápido, 1 = médio, 2 = lento (segura antes de arrastar).
-           hold = espera depois de apertar · steps/gap = passos do movimento · pre = espera antes de soltar
-           wait = quanto esperar a bolha mudar de lugar · settle = espera a animação assentar
-           4.13.4: valores menores em todos os ritmos */
+        /* Ritmos do arraste priorizando a confirmação do site.
+           hold = pausa depois de pressionar; steps/gap = percurso gradual do ponteiro;
+           pre = tempo para o site reconhecer a soltura; wait/settle = confirmação da troca.
+           A velocidade NÃO acelera depois de alguns acertos: cada página pode responder diferente. */
         const PACE = [
-            { hold: 0, steps: 1, gap: 0, pre: 0, wait: 250, settle: 6 },
-            { hold: 12, steps: 4, gap: 3, pre: 12, wait: 400, settle: 40 },
-            { hold: 200, steps: 6, gap: 6, pre: 25, wait: 650, settle: 100 }
+            { hold: 100, steps: 8, gap: 18, pre: 100, wait: 1800, settle: 260 },
+            { hold: 160, steps: 10, gap: 24, pre: 140, wait: 2300, settle: 360 },
+            { hold: 240, steps: 12, gap: 30, pre: 180, wait: 2900, settle: 480 }
         ];
-        let slow = 0, okRun = 0, jumpBad = false;   // aprendem durante o uso: se o rápido falha, sobe o nível
+        // Começa em ritmo controlado. Em caso de falha, sobe de nível e nunca volta ao arraste ultrarrápido.
+        let slow = 0, jumpBad = true;
 
         async function dragBy(el, dx, P) {
             const r = el.getBoundingClientRect();
             const x0 = r.left + r.width / 2, y = r.top + r.height / 2;
-            // o toque real cai no elemento de dentro (miniatura); o evento sobe até o quadrado
+            if (!(r.width > 0 && r.height > 0)) throw new Error('a miniatura saiu da tela antes do arraste');
+            // Mantém o mesmo alvo durante o gesto para que o site receba a sequência completa.
             const hit = document.elementFromPoint(x0, y);
             const t = hit && el.contains(hit) ? hit : el;
             t.dispatchEvent(pev('pointerdown', x0, y));
             await sleep(P.hold);
             for (let i = 1; i <= P.steps; i++) {
-                t.dispatchEvent(pev('pointermove', x0 + dx * i / P.steps, y));
+                const progress = i / P.steps;
+                t.dispatchEvent(pev('pointermove', x0 + dx * progress, y));
                 await sleep(P.gap);
             }
             await sleep(P.pre);
             t.dispatchEvent(pev('pointerup', x0 + dx, y));
         }
 
-        // depois de soltar: espera a bolha mudar de posição (sem tempo fixo) e a animação assentar
+        // Espera uma posição nova permanecer estável; não inicia outro arraste durante a animação anterior.
         async function waitMoved(el, from, P) {
             const t0 = performance.now();
+            let candidate = from, candidateAt = 0;
             while (performance.now() - t0 < P.wait) {
-                await sleep(8);
-                if (curOrder().indexOf(el) !== from) {
-                    await sleep(P.settle);
-                    const now = curOrder().indexOf(el);
-                    if (now !== from) return now;     // se voltou ao lugar, o toque não pegou: continua esperando
+                await sleep(24);
+                const current = curOrder().indexOf(el);
+                if (current < 0) return -1;
+                if (current === from) {
+                    candidate = from;
+                    candidateAt = 0;
+                    continue;
                 }
+                if (current !== candidate) {
+                    candidate = current;
+                    candidateAt = performance.now();
+                    continue;
+                }
+                if (candidateAt && performance.now() - candidateAt >= P.settle) return current;
             }
-            return curOrder().indexOf(el);
+            // Última leitura só é aceita se repetir a mesma posição após pequena pausa.
+            const first = curOrder().indexOf(el);
+            await sleep(Math.min(180, P.settle));
+            const second = curOrder().indexOf(el);
+            return first >= 0 && first === second ? second : from;
         }
 
-        const inView = r => r.left >= 4 && r.right <= innerWidth - 4;
-
-        // move a bolha em direção à posição `target`. Tenta ir direto; se não der, anda uma casa.
-        // Devolve a posição onde ela ficou, ou -1 se não saiu do lugar.
+        // O sorter só move uma posição por gesto. Saltos longos podem ser ignorados pelo drag do site.
         async function moveTo(el, target) {
-            const from = curOrder().indexOf(el);
-            if (from < 0) return -1;
-            if (from === target) return from;
-            const dir = target < from ? -1 : 1;
+            const initialFrom = curOrder().indexOf(el);
+            if (initialFrom < 0) return -1;
+            if (initialFrom === target) return initialFrom;
             for (let tryN = 0; tryN < 3; tryN++) {
-                const lvl = Math.min(2, tryN + slow), P = PACE[lvl];
-                el.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' });
-                await sleep(lvl ? 15 : 0);
                 const ord = curOrder();
+                const from = ord.indexOf(el);
+                if (from < 0) return -1;
+                if (from === target) return from;
+                const dir = target < from ? -1 : 1;
+                const lvl = Math.min(2, tryN + slow), P = PACE[lvl];
+
+                el.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' });
+                await sleep(70 + tryN * 80);
+                const refreshed = curOrder();
+                const actualFrom = refreshed.indexOf(el);
+                if (actualFrom < 0) return -1;
+                if (actualFrom === target) return actualFrom;
+                const actualDir = target < actualFrom ? -1 : 1;
+                const to = actualFrom + actualDir;
+                if (!refreshed[to]) return -1;
                 const me = el.getBoundingClientRect();
-                let to = from + dir;
-                if (tryN === 0 && !jumpBad && Math.abs(target - from) > 1 && ord[target]) {
-                    const far = ord[target].getBoundingClientRect();
-                    if (inView(far) && inView(me)) to = target;      // as duas estão na tela: vai direto
-                }
-                if (!ord[to]) return -1;
-                const tg = ord[to].getBoundingClientRect();
-                const dx = (tg.left + tg.width / 2) - (me.left + me.width / 2) + dir * (6 + tryN * 16);
+                const tg = refreshed[to].getBoundingClientRect();
+                const dx = (tg.left + tg.width / 2) - (me.left + me.width / 2) + actualDir * 8;
                 await dragBy(el, dx, P);
-                const now = await waitMoved(el, from, P);
+                const now = await waitMoved(el, actualFrom, P);
                 if (now === to) {
-                    if (lvl > slow) { slow = lvl; okRun = 0; }
-                    else if (slow > 0 && ++okRun >= 10) { slow--; okRun = 0; }   // 10 acertos seguidos: tenta mais rápido de novo
+                    if (lvl > slow) slow = lvl;
                     return now;
                 }
-                if (now >= 0 && now !== from) {
-                    if (to !== from + dir) jumpBad = true;     // o pulo direto não caiu certo: só uma casa por vez daqui pra frente
+                if (now >= 0 && now !== actualFrom) {
+                    // Houve movimento, mas não caiu na casa esperada: recalcula a posição no próximo ciclo.
+                    await sleep(220 + tryN * 180);
                     return now;
                 }
-                if (tryN === 0 && slow === 0) okRun = 0;
+                await sleep(220 + tryN * 260);
             }
-            console.warn('[Ink] a bolha na posição', from + 1, 'não se mexeu');
-            return -1;
+            const finalIndex = curOrder().indexOf(el);
+            console.warn('[Ink] arraste não confirmado; alvo', target + 1, 'posição atual', finalIndex + 1);
+            if (finalIndex === target) return finalIndex;
+            return finalIndex >= 0 && finalIndex !== initialFrom ? finalIndex : -1;
         }
 
         let stopAsked = false, working = false, undoOrder = null;
@@ -1018,7 +1218,8 @@
 
         // põe a bolha na posição i (pode precisar de mais de um arraste)
         async function place(el, i) {
-            for (let guard = 0; guard < 30; guard++) {
+            const maxMoves = Math.max(60, getTiles().length * 2);
+            for (let guard = 0; guard < maxMoves; guard++) {
                 if (stopAsked) return false;
                 if (curOrder().indexOf(el) === i) return true;
                 if (await moveTo(el, i) < 0) return false;
@@ -1453,7 +1654,7 @@
             }
             // Revalida periodicamente para acompanhar barras recriadas sem varrer o DOM
             // em cada iteração do waitFor. Mesmo sem candidato, busca no máximo a cada 450 ms.
-            if (now - lastCounterSearch < 450) return cached || null;
+            if (now - lastCounterSearch < 800) return cached || null;
             lastCounterSearch = now;
             const found = findCounterElement();
             const value = readCounterElement(found);
@@ -1612,10 +1813,20 @@
            Enquanto ela anda, os balões ainda não estão prontos. Reconhece a linha pelo formato (fina, larga,
            avermelhada) e só conta se ela se MOVEU (assim uma barra vermelha parada do site não trava a espera). */
         const scanTops = new WeakMap();
+        let scanCandidates = [], scanCandidatesAt = 0;
         function scanLine() {
             let found = false;
-            for (const e of document.querySelectorAll('body *')) {
-                if (e.childElementCount > 2 || mine(e)) continue;
+            const now = Date.now();
+            // A lista de possíveis linhas é reconstruída a cada 1,2 s, não a cada consulta.
+            // Linhas animadas continuam sendo verificadas nos elementos em cache.
+            if (!scanCandidates.length || now - scanCandidatesAt >= 1200 || !scanCandidates.some(e => e.isConnected)) {
+                const targeted = $$('[style*="background"],[class*="scan"],[class*="progress"],[class*="line"],[class*="zoom"]', document.body);
+                const common = $$('div,span,i', document.body);
+                scanCandidates = [...new Set([...targeted, ...common])];
+                scanCandidatesAt = now;
+            }
+            for (const e of scanCandidates) {
+                if (!e.isConnected || e.childElementCount > 2 || mine(e)) continue;
                 const r = e.getBoundingClientRect();
                 if (r.height < 1 || r.height > 8 || r.width < innerWidth * 0.15 || r.bottom < 0 || r.top > innerHeight) continue;
                 let cs; try { cs = getComputedStyle(e); } catch (x) { continue; }
@@ -1655,9 +1866,9 @@
                 }
                 if (ok) lastValue = x;
 
-                // Varredura no DOM no máximo 5 vezes por segundo, em vez de a cada ciclo.
+                // Varredura no DOM é limitada a duas consultas por segundo, sem varrer em cada ciclo.
                 if (now >= nextScanCheck) {
-                    nextScanCheck = now + 300;
+                    nextScanCheck = now + 500;
                     if (scanLine()) { seenScan = true; lastScanAt = now; }
                 }
 
@@ -1700,8 +1911,8 @@
         let gearCache = null, gearSearchAt = 0;
         function gearBtn() {
             const now = performance.now();
-            if (gearCache && hasLayout(gearCache) && now - gearSearchAt < 700) return gearCache;
-            if (now - gearSearchAt < 180) return null;
+            if (gearCache && hasLayout(gearCache) && now - gearSearchAt < 1100) return gearCache;
+            if (now - gearSearchAt < 650) return null;
             gearSearchAt = now;
             gearCache = null;
             const buttons = $$('button,[role="button"]').filter(b => !mine(b) && hasLayout(b));
@@ -1836,6 +2047,44 @@
             return { result: 'ok', before };
         }
 
+        function retryablePageError(error) {
+            const message = String(error && (error.message || error) || error);
+            return /bubble\s*zoom.*n[aã]o respondeu|n[aã]o achei o bot[aã]o do bubble\s*zoom|n[aã]o achei a engrenagem|engrenagem n[aã]o abriu|organizador abriu.*n[aã]o confirmou|p[aá]gina\s+\d+ n[aã]o terminou de carregar/i.test(message);
+        }
+        async function recoverPageAttempt(page, attempt) {
+            check();
+            const modal = BubbleSorter.findModal();
+            if (modal) {
+                const cancel = modalBtn(modal, /^cancelar$/i);
+                if (cancel) { try { cancel.click(); } catch (e) { } }
+                await waitFor(() => !BubbleSorter.findModal(), 2500);
+            }
+            try { await setZoom(false); } catch (e) { logErr('prep-retry-zoom-off', e); }
+            await sleep(250 * attempt);
+            wakeReaderControls();
+            ctrEl = null; counterSearchCache = null; lastCounterSearch = 0;
+            const current = await waitFor(counter, 3000);
+            if (!current || current.p !== page) throw new Error(`recuperação não confirmou a página ${page}; controlador: ${lastCounterDiagnostic}`);
+            await setZoom(true);
+        }
+        async function doPageWithRetry(page, say, options = {}) {
+            let attempts = 0;
+            for (;;) {
+                check();
+                try { return await doPage(page, say, options); }
+                catch (error) {
+                    if (error === STOP || error === TINTA || attempts >= 2 || !retryablePageError(error)) throw error;
+                    attempts++;
+                    runtime.retries = (runtime.retries || 0) + 1;
+                    say(`⚠ Falha temporária na página ${page}; recuperação automática ${attempts}/2…`);
+                    try { await recoverPageAttempt(page, attempts); }
+                    catch (recoveryError) {
+                        throw new Error(`${error.message || error}; a recuperação também falhou: ${recoveryError.message || recoveryError}`);
+                    }
+                }
+            }
+        }
+
         async function restorePage(page, keys, say) {
             await setZoom(true);
             await waitScan(page);
@@ -1907,6 +2156,8 @@
                 `Resultado: ${r.status || 'desconhecido'}`,
                 `Páginas: ${r.total || 0} · salvas: ${(r.saved || []).length} · vazias: ${(r.empty || []).length} · falhas: ${(r.failed || []).length}`,
                 `Simulação: ${r.simulated ? 'sim' : 'não'} · bolhas que mudariam: ${r.moves || 0}`,
+                `Tentativas de recuperação: ${r.retries || 0}`,
+                `Armazenamento: ${_cfgStorageMode}${_cfgStorageError ? ' · ' + _cfgStorageError : ''}`,
                 `Duração: ${r.durationMs ? fmtT(Math.round(r.durationMs/1000)) : '—'}`,
                 `Páginas que falharam: ${(r.failed || []).join(', ') || 'nenhuma'}`,
                 `Detalhes das falhas: ${Object.entries(r.pageErrors || {}).map(([k,v])=>`${k}: ${v}`).join(' | ') || '—'}`,
@@ -1970,7 +2221,7 @@
             on = true; learned = {}; zoomBad = false; ctrEl = null; counterSearchCache = null; lastCounterSearch = 0; gearCache = null; gearSearchAt = 0;
             lastCounterDiagnostic = 'busca iniciada';
             runStarted = Date.now(); activePage = 0;
-            runtime = { total: 0, done: 0, times: [], simulated: simulation };
+            runtime = { total: 0, done: 0, times: [], simulated: simulation, retries: 0 };
             stText = ''; setText($('ink-prep-st'), '');
             try {
                 paint();
@@ -1997,13 +2248,16 @@
             let simulatedMoves = 0;
             let manga = from ? from.manga : !!cfg.manga;
             let total = 0, page = 0, end = '', skip = new Set(), skipped = 0;
-            const keep = next => {
-                if (simulation) return;
-                cfg.prep = { path, next, total, manga, saved: [...saved], empty: [...empty], failed: [...failed], undoPages: { ...undoPages }, pageTimes: { ...pageTimes }, pageErrors: { ...pageErrors } };
-                if (Object.keys(undoPages).length) cfg.prepUndo[path] = { total, manga, pages: { ...undoPages }, createdAt: Date.now(), partial: true };
+            const keep = async next => {
+                if (simulation) return true;
+                cfg.prep = { path, next, total, manga, saved: [...saved], empty: [...empty], failed: [...failed], undoPages: { ...undoPages }, pageTimes: { ...pageTimes }, pageErrors: { ...pageErrors }, checkpointAt: Date.now() };
+                // Os snapshots já ficam em cfg.prep durante a execução. Não duplicamos
+                // a mesma estrutura em prepUndo até o capítulo terminar.
                 const mk = Object.keys(cfg.prepMetrics); while (mk.length > 100) delete cfg.prepMetrics[mk.shift()];
-                const uk = Object.keys(cfg.prepUndo); while (uk.length > 40) delete cfg.prepUndo[uk.shift()];
-                saveCfg();
+                const uk = Object.keys(cfg.prepUndo).filter(k => k !== path); while (uk.length > 40) delete cfg.prepUndo[uk.shift()];
+                const durable = await saveCfgDurable();
+                if (!durable) throw new Error(`não consegui gravar o checkpoint da página ${Math.max(1, next - 1)}; ${_cfgStorageError || 'armazenamento indisponível'}`);
+                return true;
             };
             try {
                 let wakeAt = Date.now() + 500, wakeCount = 0;
@@ -2041,14 +2295,14 @@
                 // inteiro fazia o mesmo percurso duas vezes e podia aparentar travamento.
                 page = first;
                 if (first <= total) await goTo(first, report);
-                keep(first);
+                await keep(first);
                 for (page = first; page <= total; page++) {
                     if (location.pathname !== path) throw new Error('o capítulo mudou');
                     activePage = page;
                     if (skip.has(page)) {
                         skipped++; runtime.done++; progressPaint();
                         report(`↷ Página ${page} de ${total} já salva · pulando`);
-                        keep(page + 1);
+                        await keep(page + 1);
                         if (page < total) await step(1);
                         continue;
                     }
@@ -2056,7 +2310,7 @@
                     const pageT0 = performance.now();
                     let r = null, pageFailure = null;
                     try {
-                        r = await doPage(page, detail, { simulate: simulation });
+                        r = await doPageWithRetry(page, detail, { simulate: simulation });
                     } catch (e) {
                         if (e === STOP || e === TINTA || location.pathname !== path) throw e;
                         pageFailure = String(e && (e.message || e) || 'falha desconhecida').slice(0, 220);
@@ -2078,7 +2332,7 @@
                             pm.samples = [...(pm.samples || []), elapsed].slice(-60);
                             pm.avgMs = pm.samples.reduce((a,b)=>a+b,0) / Math.max(1, pm.samples.length);
                             pm.lastAt = Date.now(); cfg.prepMetrics[path] = pm;
-                            keep(page + 1);
+                            await keep(page + 1);
                         }
                         report(`⚠ Página ${page} falhou (${pageFailure}). Vou tentar a próxima.`);
                         if (page < total) await step(1);
@@ -2098,7 +2352,7 @@
                         pm.samples = [...(pm.samples || []), elapsed].slice(-60);
                         pm.avgMs = pm.samples.reduce((a,b)=>a+b,0) / Math.max(1, pm.samples.length);
                         pm.lastAt = Date.now(); cfg.prepMetrics[path] = pm;
-                        keep(page + 1);
+                        await keep(page + 1);
                     }
                     if (!simulation && cfg.tintaStop && tintaOut) throw TINTA;
                     if (page < total) {
@@ -2116,7 +2370,8 @@
                     const ks = Object.keys(d); while (ks.length > 40) delete d[ks.shift()];
                     cfg.prepDone = d;
                     if (Object.keys(undoPages).length) cfg.prepUndo[path] = { total, manga, pages: undoPages, createdAt: Date.now() };
-                    saveCfg();
+                    const finalSaved = await saveCfgDurable();
+                    if (!finalSaved) throw new Error('não consegui salvar o fechamento do preparo; ' + (_cfgStorageError || 'armazenamento indisponível'));
                 }
                 end = simulation ? '🧪 Simulação concluída (nenhuma bolha foi salva)' : (failed.length ? '⚠ Preparo terminou com pendências' : '✓ Preparo terminou');
             } catch (e) {
@@ -2142,14 +2397,14 @@
             const summary = {
                 path, title: (() => { try { return sessionStorage.getItem('ink_work_title') || document.title; } catch (e) { return document.title; } })(),
                 total, saved: [...saved], empty: [...empty], failed: [...failed], simulated: simulation,
-                moves: simulatedMoves, durationMs, pageTimes: { ...pageTimes }, pageErrors: { ...pageErrors },
+                moves: simulatedMoves, retries: runtime.retries || 0, durationMs, pageTimes: { ...pageTimes }, pageErrors: { ...pageErrors },
                 controllerDiagnostic: lastCounterDiagnostic, startedAt: runStarted, endedAt: Date.now(), status: end, errorPage: failed.includes(page) ? page : null
             };
             lastSummary = summary;
             if (simulation) cfg.prepSimReports[path] = summary; else cfg.prepReports[path] = summary;
             const reportKeys = Object.keys(cfg.prepReports); while (reportKeys.length > 50) delete cfg.prepReports[reportKeys.shift()];
             const simKeys = Object.keys(cfg.prepSimReports); while (simKeys.length > 30) delete cfg.prepSimReports[simKeys.shift()];
-            saveCfg();
+            await saveCfgDurable();
             progressPaint();
             report(`${end}. ${simulation ? `Bolhas que mudariam: ${simulatedMoves}` : `Salvas: ${saved.length}`}${total ? ' de ' + total : ''}`
                 + (skipped ? ` · já salvas (puladas): ${skipped}` : '')
@@ -2165,12 +2420,16 @@
             const done = new Set([...(r.saved || []), ...(r.empty || [])]);
             cfg.prepDone[path] = { total: r.total, pages: [...done] };
             cfg.prep = { path, next: 1, total: r.total, manga: !!cfg.manga, saved: [...(r.saved || [])], empty: [...(r.empty || [])], failed: [...r.failed], undoPages: { ...((cfg.prepUndo[path] && cfg.prepUndo[path].pages) || {}) }, pageTimes: { ...(r.pageTimes || {}) }, pageErrors: { ...(r.pageErrors || {}) } };
-            saveCfg(); paint();
+            await saveCfgDurable(); paint();
             await start(true, { retry: true });
         }
 
         async function rollback() {
-            const path = location.pathname, rec = cfg.prepUndo && cfg.prepUndo[path];
+            const path = location.pathname;
+            const partial = cfg.prep && cfg.prep.path === path && cfg.prep.undoPages && Object.keys(cfg.prep.undoPages).length
+                ? { total: cfg.prep.total, manga: cfg.prep.manga, pages: cfg.prep.undoPages, partial: true }
+                : null;
+            const rec = partial || (cfg.prepUndo && cfg.prepUndo[path]);
             if (on) return;
             if (!location.pathname.startsWith('/ler/') || !rec || !rec.pages || !Object.keys(rec.pages).length) { setStatus('⚠ Não há preparo anterior salvo para esta obra'); return; }
             if (BubbleSorter.findModal()) { setStatus('⚠ Feche Arrumar as bolhas antes de voltar'); return; }
@@ -4040,6 +4299,22 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.20.1", "d": "2026-11-28", "t": [
+            "Arraste das bolhas desacelerado: mantém o ponteiro pressionado, percorre o caminho em vários passos e aguarda o site registrar cada movimento",
+            "A confirmação agora exige que a bolha permaneça na nova posição antes de iniciar o próximo arraste",
+            "Desativados os saltos de várias posições e a aceleração automática após acertos; o sorter move uma posição por gesto para priorizar confiabilidade",
+            "Cada tentativa recalcula a posição real da bolha, evitando continuar com índices antigos durante animações",
+            "Aumentado o limite de movimentos por bolha para páginas com muitas miniaturas"
+        ] },
+        { "v": "4.20.0", "d": "2026-11-28", "t": [
+            "Checkpoint do preparo agora é gravado imediatamente antes de avançar página; o progresso não depende do debounce comum das configurações",
+            "Persistência reforçada: tenta localStorage, usa IndexedDB como cópia de segurança quando necessário e recupera a cópia mais recente na próxima abertura",
+            "Se o armazenamento local estiver cheio, cria uma cópia compacta preservando o estado e as páginas pendentes, priorizando o progresso sobre históricos e snapshots antigos",
+            "Remove a duplicação dos snapshots durante o preparo; o histórico de desfazer é consolidado ao concluir",
+            "Adicionada recuperação automática de falhas transitórias do controlador, Bubble Zoom e abertura do organizador, com até duas novas tentativas por página",
+            "Reduzida a frequência das buscas amplas do contador, da engrenagem e da linha de varredura para diminuir o uso de CPU",
+            "Relatório inclui tentativas de recuperação e estado do armazenamento"
+        ] },
         { "v": "4.19.0", "d": "2026-11-28", "t": [
             "Preparo não marca mais páginas como vazias quando o contador, a varredura ou a engrenagem falham; erros de detecção ficam como pendências para revisão",
             "A espera da varredura agora depende da estabilidade do contador e da linha de leitura; a engrenagem é localizada em uma etapa separada",
@@ -5437,8 +5712,17 @@ Alt+Shift+I: iniciar preparo · K: parar · J: continuar</div>
         PrepQueue.resumeOnOpen();
     }
     const safeInit = guard('init', init);
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', safeInit);
-    else safeInit();
+    const boot = async () => {
+        // Aguarda a recuperação (limitada a 1,2 s na abertura do banco) antes
+        // de montar a interface, evitando aplicar configurações restauradas tarde demais.
+        try { await restoreCfgFromIndexedDB(); }
+        catch (e) {
+            if (!/IndexedDB indisponível/i.test(String(e && (e.message || e) || e))) logErr('config-restore', e);
+        }
+        safeInit();
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, { once: true });
+    else boot();
 
     console.info(`[Ink] v${VERSION} carregado`);
 })();
