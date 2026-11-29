@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.20.31
+// @version      4.20.32
 // @description  Ink Leitor: Painel 2.0 responsivo, leitura automática, OCR/TTS, preparo inteligente, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.20.31';
+    const VERSION = '4.20.32';
 
     /* Atualização persistente para PC e APK Android.
        O botão Atualizar guarda o script novo no localStorage e recarrega a página;
@@ -117,6 +117,16 @@
     const txt = el => (el.textContent || '').replace(/\s+/g, ' ').trim();
     // 4.13.3: só mexe no DOM quando o texto realmente mudou (evita redesenhar e o painel pular)
     const setText = (el, v) => { if (el && el.textContent !== v) el.textContent = v; };
+    // 4.20.32: elemento do SITE no ponto (ignora o painel e os demais elementos do próprio Ink).
+    // Sem isso, com o painel por cima do centro da tela, a leitura automática achava o painel como
+    // "página" e rolava o painel para baixo sozinho em vez de rolar o quadrinho.
+    const INK_OWN = '#ink-panel,#ink-eye-el,#ink-news,#ink-order,#ink-dbg,.ink-prev';
+    const siteAt = (x, y) => {
+        let list = [];
+        try { list = document.elementsFromPoint(x, y); } catch (e) { return document.elementFromPoint(x, y); }
+        for (const e of list) { if (!e.closest || !e.closest(INK_OWN)) return e; }
+        return null;
+    };
 
     /* ================================================================== *
      *  2. CONFIG
@@ -843,7 +853,7 @@
     };
 
     const stageRect = () => {
-        let e = document.elementFromPoint(innerWidth / 2, innerHeight * 0.45);
+        let e = siteAt(innerWidth / 2, innerHeight * 0.45);
         while (e && e !== document.body) {
             const r = e.getBoundingClientRect();
             if (r.width > 300 && r.width < innerWidth * 0.9 && r.height > 300) return r;
@@ -864,7 +874,7 @@
     const swipe = dir => {
         const r = stageRect(), y = r.top + r.height * 0.5;
         const x0 = r.left + r.width * (dir < 0 ? 0.75 : 0.25);
-        const t = document.elementFromPoint(x0, y) || document.body;
+        const t = siteAt(x0, y) || document.body;
         const send = (type, x) => {
             try {
                 const tc = new Touch({ identifier: 9, target: t, clientX: x, clientY: y, screenX: x, screenY: y, pageX: x, pageY: y });
@@ -892,7 +902,7 @@
         ArrowDown: () => sendKey('ArrowDown', 'ArrowDown', 40),
         PageDown: () => sendKey('PageDown', 'PageDown', 34),
         wheel: () => {
-            const r = stageRect(); const t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) || document.body;
+            const r = stageRect(); const t = siteAt(r.left + r.width / 2, r.top + r.height / 2) || document.body;
             t.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));
             return true;
         },
@@ -3178,7 +3188,7 @@
 
     let smoothOff = false, smoothRetryAt = 0;
     function scrollerEl() {
-        let e = document.elementFromPoint(innerWidth / 2, innerHeight * 0.45);
+        let e = siteAt(innerWidth / 2, innerHeight * 0.45);
         while (e && e !== document.body && e !== document.documentElement) {
             let oy = ''; try { oy = getComputedStyle(e).overflowY; } catch (x) { }
             if (/(auto|scroll)/.test(oy) && e.scrollHeight > e.clientHeight + 40) return e;
@@ -3205,7 +3215,7 @@
 
     function wheelAt(dy) {
         const r = stageRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
-        const t = document.elementFromPoint(x, y) || document.body;
+        const t = siteAt(x, y) || document.body;
         t.dispatchEvent(new WheelEvent('wheel', { deltaY: dy, deltaMode: 0, bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, view: window }));
     }
 
