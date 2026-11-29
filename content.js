@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.20.19
+// @version      4.20.21
 // @description  Ink Leitor: Painel 2.0 responsivo, leitura automática, OCR/TTS, preparo inteligente, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.20.19';
+    const VERSION = '4.20.21';
 
     /* 4.13.10: programa de PC — "Atualizar" sem fechar o programa.
        O botão Atualizar guarda o arquivo novo no navegador do programa e recarrega a página;
@@ -4292,6 +4292,42 @@
     }
     // Missões de evento: classifica objetivos por tipo e nunca mistura HQs com páginas.
     const EVENT_MISSIONS = { items: [], target: 0, active: false, lastScan: 0 };
+    // Uma HQ só é considerada concluída quando o Ink exibe a tela final real.
+    // O título funciona como chave para não contar duas vezes a mesma tela.
+    const EVENT_BOOK_COMPLETIONS = new Set();
+    function detectFinishedBook() {
+        let panel = null;
+        try {
+            panel = document.querySelector('.pre-read__copy');
+            const kicker = panel?.querySelector('.pre-read__kicker');
+            if (!panel || !kicker || !/^HQ\s+finalizada$/i.test(txt(kicker))) return false;
+            const title = txt(panel.querySelector('.pre-read__title'));
+            if (!title) return false;
+            const key = title.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+            const bookMissions = EVENT_MISSIONS.items.filter(item => item.type === 'books');
+            if (!bookMissions.length || EVENT_BOOK_COMPLETIONS.has(key)) return false;
+            EVENT_BOOK_COMPLETIONS.add(key);
+            let changed = false;
+            for (const item of bookMissions) {
+                const before = Number.isFinite(item.current) ? item.current : 0;
+                item.current = Math.min(item.goal, before + 1);
+                item.remaining = Math.max(0, item.goal - item.current);
+                changed = true;
+            }
+            if (changed) {
+                paintEventMissions();
+                setStatus(`✓ HQ concluída: ${title}. Progresso das missões de conclusão atualizado.`);
+            }
+            return changed;
+        } catch (e) { logErr('event-book-finish', e); return false; }
+    }
+    function observeFinishedBooks() {
+        if (!document.body || window.__inkBookFinishObserver) return;
+        const check = () => detectFinishedBook();
+        window.__inkBookFinishObserver = new MutationObserver(check);
+        window.__inkBookFinishObserver.observe(document.body, { childList: true, subtree: true });
+        check();
+    }
     const EVENT_PAGE_RE = /(?:\b(?:ler|leia|leitura|read|reading)\b[^\d]{0,90}(\d{1,4})\s*(?:p[aá]g(?:ina)?s?|pages?)|(\d{1,4})\s*(?:p[aá]g(?:ina)?s?|pages?)[^.!]{0,90}\b(?:ler|leia|leitura|read|reading)\b)/i;
     const EVENT_BOOK_RE = /\b(?:terminar|termine|concluir|conclua|finalizar|finalize|complete|finish)\b[^.!]{0,90}\b(\d{1,3})\s*(?:hqs?|quadrinhos|mangas?|mang[aá]s|volumes?|edi[cç][oõ]es|issues?|comics?|books?)\b|\b(\d{1,3})\s*(?:hqs?|quadrinhos|mangas?|mang[aá]s|volumes?|edi[cç][oõ]es|issues?|comics?|books?)\b[^.!]{0,90}\b(?:terminar|concluir|finalizar|complete|finish)\b/i;
     const EVENT_MISSION_HINT = /\b(?:miss[aã]o|mission|ler|leia|leitura|read|reading|terminar|termine|concluir|conclua|finalizar|complete|finish|fac[cç][aã]o|faction|her[oó]i|hero|cole[cç][aã]o|collection)\b/i;
@@ -4464,6 +4500,44 @@
         }
     }
     setInterval(statTick, 1000);
+    // A tela "HQ finalizada" surge após avançar da última página; tanto
+    // "Ler a próxima" quanto sair passam por esse mesmo estado final.
+    observeFinishedBooks();
+
+    // Resgate automático: só aciona cartões oficialmente marcados como prontos.
+    const EVENT_AUTO_CLAIM = { observer: null, states: new WeakMap(), started: false };
+    function processReadyEventClaims() {
+        if (!document.body) return;
+        let buttons = [];
+        try { buttons = document.querySelectorAll('.event-mission.is-ready .event-mission__claim'); } catch (e) { return; }
+        for (const button of buttons) {
+            if (!button || button.disabled || button.getAttribute('aria-disabled') === 'true') continue;
+            try { if (!button.getClientRects().length) continue; } catch (e) { continue; }
+            const card = button.closest('.event-mission');
+            if (!card || !card.classList.contains('is-ready')) continue;
+            let state = EVENT_AUTO_CLAIM.states.get(button);
+            if (state && (state.done || state.pending || state.failed)) continue;
+            if (!state) { state = { attempts: 0, pending: false, done: false, failed: false }; EVENT_AUTO_CLAIM.states.set(button, state); }
+            state.pending = true; state.attempts++;
+            try { button.click(); } catch (e) { state.pending = false; state.failed = true; logErr('event-auto-claim', e); continue; }
+            // Aguarda o próprio site atualizar o cartão; no máximo duas tentativas.
+            setTimeout(() => {
+                const stillReady = button.isConnected && card.isConnected && card.classList.contains('is-ready') && !button.disabled && button.getAttribute('aria-disabled') !== 'true';
+                state.pending = false;
+                if (!stillReady) { state.done = true; return; }
+                if (state.attempts < 2) setTimeout(processReadyEventClaims, 1200);
+                else { state.failed = true; console.warn('[Ink] O evento não confirmou o resgate automático; verifique a coleta.'); }
+            }, 3500);
+        }
+    }
+    function observeReadyEventClaims() {
+        if (EVENT_AUTO_CLAIM.started || !document.body) return;
+        EVENT_AUTO_CLAIM.started = true;
+        EVENT_AUTO_CLAIM.observer = new MutationObserver(processReadyEventClaims);
+        EVENT_AUTO_CLAIM.observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'disabled', 'aria-disabled'] });
+        processReadyEventClaims();
+    }
+    observeReadyEventClaims();
 
     /* ---- Backup das configurações ---- */
     async function backupExport() {
@@ -4619,6 +4693,16 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.20.21", "d": "2026-11-29", "t": [
+            "Adicionado resgate automático de recompensas para missões oficialmente marcadas como prontas",
+            "O painel aguarda a atualização do evento e limita as tentativas para evitar cliques duplicados",
+            "O código não altera XP nem contadores: a confirmação continua sendo feita pelo próprio Ink"
+        ] },
+        { "v": "4.20.20", "d": "2026-11-29", "t": [
+            "Missões de conclusão de HQ agora avançam ao detectar a tela oficial HQ finalizada",
+            "A conclusão é reconhecida antes da escolha entre Ler a próxima e sair, sem contar páginas comuns",
+            "O título da HQ impede que a mesma tela final seja contabilizada duas vezes durante a sessão"
+        ] },
         { "v": "4.20.19", "d": "2026-11-28", "t": [
             "Corrigido o arraste das bolhas: os eventos de movimento e soltura acompanham o elemento que está sob o ponteiro",
             "O preparo agora reproduz a mudança de alvo durante o gesto, permitindo que o ordenador reconheça a posição de destino"
