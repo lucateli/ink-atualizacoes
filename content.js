@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.20.16
+// @version      4.20.18
 // @description  Ink Leitor: Painel 2.0 responsivo, leitura automática, OCR/TTS, preparo inteligente, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.20.16';
+    const VERSION = '4.20.18';
 
     /* 4.13.10: programa de PC — "Atualizar" sem fechar o programa.
        O botão Atualizar guarda o arquivo novo no navegador do programa e recarrega a página;
@@ -4354,9 +4354,12 @@
             }
             if (found.length >= 40) break;
         }
-        EVENT_MISSIONS.items = found;
+        // Ao navegar do evento para o leitor, os cartões do evento deixam
+        // de existir no DOM. Preserve a última leitura válida para permitir
+        // iniciar a missão já dentro da HQ, sem perder os objetivos detectados.
+        if (found.length || !isInkReaderRoute()) EVENT_MISSIONS.items = found;
         paintEventMissions();
-        return found;
+        return EVENT_MISSIONS.items;
     }
     function paintEventMissions() {
         const box = $('ink-event-missions-list');
@@ -4391,6 +4394,13 @@
             box.appendChild(row);
         });
     }
+    // A automação de missões só pode começar dentro do leitor real.
+    // Na página do evento, frações como 22/25 podem ser confundidas com
+    // contadores de página pelo detector genérico do leitor.
+    function isInkReaderRoute() {
+        const path = String(location.pathname || '').toLowerCase();
+        return /^\/(?:ler|leitor|reader)(?:\/|$)/.test(path);
+    }
     function toggleEventMissionRun() {
         if (EVENT_MISSIONS.active) {
             EVENT_MISSIONS.active = false; EVENT_MISSIONS.target = 0;
@@ -4399,6 +4409,10 @@
         }
         const items = scanEventMissions(true);
         if (!items.length) { setStatus('Abra o evento e deixe os cartões de missão visíveis para detectar os objetivos.'); return; }
+        if (!isInkReaderRoute()) {
+            setStatus('Missões detectadas. Para iniciar sem ficar preso na tela do evento, abra uma HQ, entre no leitor e clique em “Ler para cumprir missões” novamente.');
+            return;
+        }
         const actionable = items.filter(x => x.type === 'pages' && x.eligible && x.remaining != null && x.remaining > 0);
         const remaining = actionable.reduce((m, x) => Math.max(m, x.remaining), 0);
         if (remaining <= 0) {
@@ -4428,6 +4442,12 @@
         if (running && cfg.tab === 'more' && !cfg.min && !document.hidden && STAT.n % 3 === 0) statsPaint();
         if (STAT.n % 3 === 0) scanEventMissions();
         if (EVENT_MISSIONS.active && running) {
+            if (!isInkReaderRoute()) {
+                EVENT_MISSIONS.active = false; EVENT_MISSIONS.target = 0;
+                stop('Missões pausadas: você saiu do leitor. Abra uma HQ para continuar.');
+                scanEventMissions();
+                return;
+            }
             const pages = (cfg.stats.days[dkey()] || {}).pages || 0;
             if (pages >= EVENT_MISSIONS.target) {
                 EVENT_MISSIONS.active = false; EVENT_MISSIONS.target = 0;
@@ -4592,6 +4612,18 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.20.18", "d": "2026-11-29", "t": [
+            "Corrigido o clique em Ler sozinho para preservar a aba que já estava selecionada no painel",
+            "O botão compacto de leitura usa a mesma proteção e não propaga o clique para a navegação",
+            "Iniciar, pausar ou retomar a leitura não força a abertura da aba Mais"
+        ] },
+        { "v": "4.20.17", "d": "2026-11-29", "t": [
+            "Corrigido o início das missões na página do evento: agora a leitura só começa dentro do leitor de HQ",
+            "Evita confundir frações dos cartões do evento (como 22/25) com contadores de página do leitor",
+            "Se sair do leitor durante uma missão, o modo de missão é pausado em vez de continuar preso na tela do evento",
+            "A orientação do painel informa que é necessário abrir uma HQ e entrar no leitor antes de iniciar a missão",
+            "Os objetivos detectados no evento são preservados ao navegar para o leitor, permitindo iniciar a missão sem perder a lista"
+        ] },
         { "v": "4.20.16", "d": "2026-11-29", "t": [
             "Separadas missões de leitura de páginas e missões de conclusão de HQs/volumes",
             "O detector reconhece objetivos como Terminar 2 HQs e apresenta o progresso sem convertê-los em páginas",
@@ -5671,8 +5703,25 @@ Alt+Shift+I: iniciar preparo · K: parar · J: continuar</div>
         }
 
         // ---- Handlers ----
-        $('ink-go').onclick = () => { if (Prep.on) setStatus('⚠ Espere o preparo terminar ou pare-o'); else if (running) stop('Parado.'); else mainLoop(); };
-        $('ink-mini-go').onclick = $('ink-go').onclick;
+        // O botão de leitura não deve trocar a aba do painel. Mantém a aba
+        // realmente selecionada antes do clique e bloqueia qualquer clique
+        // acidental propagado para os controles de navegação.
+        const toggleReadFromPanel = ev => {
+            if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+            const panel = $('ink-panel');
+            const selected = panel && panel.querySelector('.ia-tab.on[data-tab]');
+            const tabBefore = selected ? selected.dataset.tab : (cfg.tab || 'read');
+            if (cfg.tab !== tabBefore) { cfg.tab = tabBefore; saveCfg(); }
+            if (Prep.on) setStatus('⚠ Espere o preparo terminar ou pare-o');
+            else if (running) stop('Parado.');
+            else mainLoop();
+            // refreshPanel() atualiza os botões de execução; a navegação fica
+            // sob controle do usuário e permanece na aba que estava aberta.
+            if (cfg.tab !== tabBefore) { cfg.tab = tabBefore; saveCfg(); }
+            applyTab();
+        };
+        $('ink-go').onclick = toggleReadFromPanel;
+        $('ink-mini-go').onclick = toggleReadFromPanel;
         $('ink-event-missions-scan').onclick = () => { EVENT_MISSIONS.lastScan = 0; scanEventMissions(); setStatus('Missões do evento atualizadas.'); };
         $('ink-event-missions-start').onclick = toggleEventMissionRun;
         scanEventMissions();
