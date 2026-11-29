@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.20.30
+// @version      4.20.31
 // @description  Ink Leitor: Painel 2.0 responsivo, leitura automática, OCR/TTS, preparo inteligente, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.20.30';
+    const VERSION = '4.20.31';
 
     /* Atualização persistente para PC e APK Android.
        O botão Atualizar guarda o script novo no localStorage e recarrega a página;
@@ -2628,22 +2628,22 @@
             } finally { resumingRead = false; }
         }
 
-        function stop() { if (on) { on = false; BubbleSorter.halt(); report('⏹ Parando preparo…'); } }
+        function stopPrep() { if (on) { on = false; BubbleSorter.halt(); report('⏹ Parando preparo…'); } }
         function startProgress() {
             if (progressTimer) clearInterval(progressTimer);
             progressTimer = setInterval(progressPaint, 500);
         }
         // Atalhos também funcionam durante o preparo; Escape mantém compatibilidade.
         document.addEventListener('keydown', e => {
-            if (e.key === 'Escape' && on) { stop(); return; }
+            if (e.key === 'Escape' && on) { stopPrep(); return; }
             if (!e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey || e.repeat) return;
             if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return;
-            if (e.code === 'KeyK' && on) { e.preventDefault(); stop(); }
+            if (e.code === 'KeyK' && on) { e.preventDefault(); stopPrep(); }
             else if (e.code === 'KeyI' && !on) { e.preventDefault(); start(!!pending() && !(cfg.prepQueueAuto && cfg.prepQueueSim), { simulate: cfg.prepQueueAuto ? !!cfg.prepQueueSim : !!cfg.prepSimMode }); }
             else if (e.code === 'KeyJ' && !on && pending()) { e.preventDefault(); start(true); }
         }, true);
 
-        return { start: (...args) => SmartOrganizer.run('chapter', () => start(...args)), stop, retryFailed, rollback, resumeToPage, copyReport, reportText, paint, progressPaint, get on() { return on; } };
+        return { start: (...args) => SmartOrganizer.run('chapter', () => start(...args)), stop: stopPrep, retryFailed, rollback, resumeToPage, copyReport, reportText, paint, progressPaint, get on() { return on; } };
     })();
 
     /* ================================================================== *
