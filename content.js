@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.20.11
+// @version      4.20.12
 // @description  Ink Leitor: Painel 2.0 responsivo, leitura automática, OCR/TTS, preparo inteligente, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.20.11';
+    const VERSION = '4.20.12';
 
     /* 4.13.10: programa de PC — "Atualizar" sem fechar o programa.
        O botão Atualizar guarda o arquivo novo no navegador do programa e recarrega a página;
@@ -4434,6 +4434,11 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.20.12", "d": "2026-11-28", "t": [
+            "Corrigida a largura efetiva do painel no computador: a regra compacta antiga não reduz mais o Painel 2.0",
+            "Aumentado o espaço útil da área de conteúdo e estabilizadas as colunas da navegação lateral",
+            "Ajustados cabeçalho, rolagem interna e barra inferior para evitar atalhos cortados em telas menores"
+        ] },
         { "v": "4.20.11", "d": "2026-11-28", "t": [
             "Painel 2.0 reconstruído com identidade visual Avengers: Doomsday em acabamento verde metálico e grafite",
             "Navegação lateral no computador e barra inferior no celular, com conteúdo organizado e responsivo",
@@ -5147,6 +5152,73 @@ border-color:#60765e;box-shadow:0 8px 28px rgba(0,0,0,.62),0 0 0 1px rgba(145,18
   #ink-panel .ia-tab:hover,#ink-panel .ia-chip:hover,#ink-panel .ia-skin:hover{border-color:rgba(193,215,167,.65);filter:brightness(1.12)}
 }
 
+
+/* 4.20.12 — correção de dimensionamento: vence as regras compactas legadas */
+#ink-panel.cmp:not(.min){
+  box-sizing:border-box!important;
+  width:min(640px,calc(100vw - 36px))!important;
+  max-width:calc(100vw - 36px)!important;
+  max-height:min(86dvh,900px)!important;
+  padding:13px!important;
+  overflow:hidden!important;
+}
+#ink-panel.cmp:not(.min) #ink-body{
+  box-sizing:border-box;
+  width:100%;min-width:0;
+  grid-template-columns:136px minmax(0,1fr)!important;
+  grid-template-rows:auto auto minmax(0,1fr)!important;
+  grid-template-areas:"update update" "status status" "nav content"!important;
+  gap:10px 13px!important;
+  height:min(720px,calc(86dvh - 82px))!important;
+  min-height:280px!important;max-height:calc(86dvh - 82px)!important;
+}
+#ink-panel.cmp:not(.min) .ia-head{min-width:0;display:flex;align-items:center;gap:7px}
+#ink-panel.cmp:not(.min) .ia-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#ink-panel.cmp:not(.min) .ia-ib{flex:0 0 36px;width:36px;height:36px}
+#ink-panel.cmp:not(.min) .ia-tabs{min-width:0;width:100%;align-self:start}
+#ink-panel.cmp:not(.min) .ia-tab{min-width:0;width:100%;white-space:nowrap}
+#ink-panel.cmp:not(.min) .ia-pane{box-sizing:border-box;width:100%;min-width:0;max-width:100%;overflow-x:hidden;overflow-y:auto;padding:2px 6px 12px 0}
+#ink-panel.cmp:not(.min) .ia-row{display:flex;flex-wrap:wrap;min-width:0;gap:7px}
+#ink-panel.cmp:not(.min) .ia-row>.ia-chip{flex:1 1 110px;min-width:0;white-space:normal;overflow-wrap:anywhere}
+#ink-panel.cmp:not(.min) .ia-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));min-width:0}
+#ink-panel.cmp:not(.min) .ia-grid.four{grid-template-columns:repeat(4,minmax(0,1fr))}
+#ink-panel.cmp:not(.min) .ia-grid>.ia-chip{min-width:0;white-space:normal;overflow-wrap:anywhere}
+#ink-panel.cmp:not(.min) .ia-fold>summary{white-space:normal;overflow-wrap:anywhere}
+@media(max-width:700px),(pointer:coarse){
+  #ink-panel:not(.min),#ink-panel.mob:not(.min){
+    box-sizing:border-box!important;width:min(440px,calc(100vw - 16px))!important;
+    max-width:calc(100vw - 16px)!important;right:8px!important;
+    bottom:max(8px,env(safe-area-inset-bottom))!important;
+    max-height:min(88dvh,calc(100dvh - 16px))!important;padding:9px!important;
+    overflow:hidden!important
+  }
+  #ink-panel:not(.min) #ink-body{
+    box-sizing:border-box;width:100%;min-width:0;
+    grid-template-columns:minmax(0,1fr)!important;
+    grid-template-rows:auto auto minmax(0,1fr) auto!important;
+    grid-template-areas:"update" "status" "content" "nav"!important;
+    gap:6px!important;height:min(78dvh,calc(88dvh - 76px))!important;
+    min-height:220px!important;max-height:calc(88dvh - 76px)!important
+  }
+  #ink-panel:not(.min) .ia-tabs{grid-area:nav;display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:4px!important;min-width:0;width:100%;margin:0!important;position:relative;bottom:auto;padding:5px!important}
+  #ink-panel:not(.min) .ia-tab{min-width:0;min-height:45px;padding:3px 1px!important;white-space:normal!important;flex-direction:column!important;justify-content:center;gap:2px!important;font-size:10.5px!important}
+  #ink-panel:not(.min) .ia-tab span{display:block!important;font-size:10px}
+  #ink-panel:not(.min) .ia-pane{grid-area:content;min-height:0;max-height:100%;overflow-x:hidden;overflow-y:auto;padding:2px 2px 10px 0}
+  #ink-panel:not(.min) .ia-row{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+  #ink-panel:not(.min) .ia-row>.ia-chip{flex:1 1 125px;min-width:0;white-space:normal;overflow-wrap:anywhere}
+  #ink-panel:not(.min) .ia-grid.four{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@media(max-width:700px){
+  #ink-panel.cmp:not(.min){width:min(440px,calc(100vw - 16px))!important;max-width:calc(100vw - 16px)!important;right:8px!important}
+  #ink-panel.cmp:not(.min) #ink-body{grid-template-columns:minmax(0,1fr)!important;grid-template-rows:auto auto minmax(0,1fr) auto!important;grid-template-areas:"update" "status" "content" "nav"!important;height:min(78dvh,calc(88dvh - 76px))!important;min-height:220px!important;max-height:calc(88dvh - 76px)!important}
+  #ink-panel.cmp:not(.min) .ia-tabs{display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important;flex-direction:row!important}
+  #ink-panel.cmp:not(.min) .ia-tab{flex-direction:column!important;justify-content:center;white-space:normal!important}
+}
+@media(max-width:380px){
+  #ink-panel:not(.min){width:calc(100vw - 10px)!important;max-width:calc(100vw - 10px)!important;right:5px!important;padding:7px!important}
+  #ink-panel:not(.min) .ia-row>.ia-chip{flex-basis:105px}
+  #ink-panel:not(.min) .ia-grid.four{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
 
 `;
 
