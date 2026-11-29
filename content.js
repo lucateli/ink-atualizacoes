@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.20.37
+// @version      4.20.38
 // @description  Ink Leitor: Painel 2.0 responsivo, leitura automática, OCR/TTS, preparo inteligente, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.20.37';
+    const VERSION = '4.20.38';
 
     /* Atualização persistente para PC e APK Android.
        O botão Atualizar guarda o script novo no localStorage e recarrega a página;
@@ -185,6 +185,7 @@
             cfg[key] = integer ? Math.round(bounded) : bounded;
         };
         setNumber('speed', 0.5, 6);
+        cfg.speed = 1; // 4.20.38: velocidade de leitura fixa, sem seletor manual
         setNumber('vrate', 0.7, 2);
         setNumber('musicVol', 0, 1);
         setNumber('eyeLvl', 0.05, 0.6);
@@ -2958,7 +2959,6 @@
     document.addEventListener('wheel', noteUserActivity, { capture: true, passive: true });
     document.addEventListener('keydown', noteUserActivity, true);
 
-    const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6];
     const prog = s => s.b != null ? s.p * 100000 + s.b : (s.pg != null ? s.pg : (s.pct != null ? s.pct : null));
 
     async function waitChange(before, id, maxMs) {
@@ -3010,35 +3010,22 @@
         }
     }
 
-    // 4.20.37: mantém cada página por cerca de 5 s antes de avançar,
-    // tanto no Ler sozinho quanto no modo de missões, dando tempo ao Ink
-    // para processar a leitura. O avanço continua dependendo do leitor do site.
+    // 4.20.38: cada página fica visível por 5 segundos completos antes do avanço.
+    // A espera não é cancelada quando o Ink mostra o botão de próximo capítulo.
+    // A velocidade de rolagem também fica fixa em 1x, sem seletor.
     const SAFE_PAGE_DWELL_MS = 5000;
-    const MISSION_MAX_SPEED = 0.4;
-    const effSpeed = () => {
-        const v = cfg.speed || 1;
-        return (typeof EVENT_MISSIONS !== 'undefined' && EVENT_MISSIONS.active)
-            ? Math.min(v, MISSION_MAX_SPEED) : v;
-    };
-    function dwellFor(st) {
-        let ms = SAFE_PAGE_DWELL_MS * Math.exp(gauss() * 0.12);
-        if (st.b === 1) ms += rnd(300, 700);
-        if (st.b && st.b === st.bt) ms += rnd(200, 500);
-        if (Math.random() < 0.025) ms += rnd(1000, 2000);
-        return Math.min(9000, Math.max(4000, ms));
-    }
+    const effSpeed = () => 1;
+    function dwellFor(st) { return SAFE_PAGE_DWELL_MS; }
     const userIdle = () => Date.now() - lastUser > 1800;
     const paused = () => document.hidden || BubbleSorter.isOpen || !userIdle();
 
     async function humanWait(ms, st, id) {
-        let left = ms, last = performance.now(), ui = 0, chk = 0;
+        let left = ms, last = performance.now(), ui = 0;
         const uiEvery = isPerf() ? 600 : 250;
-        const chkEvery = isPerf() ? 500 : 300;
         while (alive(id) && left > 0) {
             await sleep(Math.min(isPerf() ? 160 : 120, Math.max(20, left)));
             const now = performance.now(), dt = now - last; last = now;
             if (paused()) { setStatus('⏸ Em pausa…'); continue; }
-            if (cfg.auto && now - chk > chkEvery) { chk = now; if (findEndBtn()) return; }
             left -= dt;
             if (now - ui > uiEvery) { ui = now; setStatus(`📖 ${stateLabel(st)} · próximo em ${Math.max(0, left / 1000).toFixed(1)}s`); }
         }
@@ -4162,9 +4149,7 @@
             KeyP: () => $('ink-go') && $('ink-go').click(),
             KeyV: () => toggleVoice(),
             KeyR: () => repeatLine(),
-            KeyS: () => favAdd(),
-            Period: () => setSpeed(1),
-            Comma: () => setSpeed(-1)
+            KeyS: () => favAdd()
         }[e.code];
         if (!f) return;
         e.preventDefault(); e.stopPropagation(); f();
@@ -4336,8 +4321,6 @@
         set('stop', () => stop('Parado.'));
         set('nexttrack', () => musNext(1));
         set('previoustrack', () => musNext(-1));
-        set('seekforward', () => setSpeed(1));
-        set('seekbackward', () => setSpeed(-1));
     }
 
     /* ---- Estatísticas e sequência ---- */
@@ -5759,12 +5742,7 @@ border-color:#60765e;box-shadow:0 8px 28px rgba(0,0,0,.62),0 0 0 1px rgba(145,18
   <div class="ia-pane" data-pane="read">
     <button class="ia-cont" id="ink-cont" hidden><span></span></button>
     <button class="ia-go" id="ink-go">${ICO.play}<span>Ler sozinho</span></button>
-    <div class="ia-sec">Velocidade da leitura</div>
-    <div class="ia-row ia-step">
-      <button class="ia-chip" id="ink-spd-" aria-label="Diminuir velocidade">−</button>
-      <span class="ia-val" id="ink-spd">1.5×</span>
-      <button class="ia-chip" id="ink-spd+" aria-label="Aumentar velocidade">+</button>
-    </div>
+    <div class="ia-sec">Ritmo automático fixo: 5 segundos por página</div>
     <details class="ia-fold" id="ink-event-missions" open>
       <summary>🎯 Missões de eventos</summary>
       <div id="ink-event-missions-status" class="ia-mstat">Detectando missões de leitura…</div>
@@ -6035,8 +6013,6 @@ Alt+Shift+I: iniciar preparo · K: parar · J: continuar</div>
         $('ink-min').onclick = () => { cfg.min = !cfg.min; saveCfg(); applyMin(); };
         $$('[data-tab]', u).forEach(b => b.onclick = () => { cfg.tab = b.dataset.tab; saveCfg(); applyTab(); });
         $('ink-cont').onclick = goContinue;
-        $('ink-spd-').onclick = () => setSpeed(-1);
-        $('ink-spd+').onclick = () => setSpeed(1);
         $('ink-manga').onclick = () => { cfg.manga = !cfg.manga; saveCfg(); workSave(); OrderBar.sync(); refreshPanel(); };
         $('ink-auto').onclick = () => { cfg.auto = !cfg.auto; saveCfg(); refreshPanel(); };
         $('ink-voice').onclick = toggleVoice;
@@ -6534,12 +6510,6 @@ Alt+Shift+I: iniciar preparo · K: parar · J: continuar</div>
         if (!TTS || !ptVoices().length) setStatus('⚠ Nenhuma voz encontrada para este idioma');
         else ocrWorker().then(() => { if (!running) setStatus('Audiolivro pronto'); }).catch(e => setStatus('⚠ OCR: ' + (e.message || e)));
     }
-    function setSpeed(d) {
-        let i = 0, best = 1e9;
-        SPEEDS.forEach((v, k) => { const dd = Math.abs(v - cfg.speed); if (dd < best) { best = dd; i = k; } });
-        cfg.speed = SPEEDS[Math.min(SPEEDS.length - 1, Math.max(0, i + d))];
-        saveCfg(); workSave(); refreshPanel();
-    }
     function fillVoices() {
         const sel = $('ink-vsel'); if (!sel) return;
         const list = ptVoices();
@@ -6566,7 +6536,6 @@ Alt+Shift+I: iniciar preparo · K: parar · J: continuar</div>
             if (mg) mg.innerHTML = running ? ICO.pause : ICO.play;
         }
         // 4.13.3: cada texto só é reescrito se mudou (setText)
-        setText($('ink-spd'), String(+(cfg.speed).toFixed(2)) + '×');
         const ma = $('ink-manga'); if (ma) ma.classList.toggle('on', cfg.manga);
         const au = $('ink-auto'); if (au) au.classList.toggle('on', cfg.auto);
         const vo = $('ink-voice'); if (vo) vo.classList.toggle('on', cfg.voice);
