@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.20.5
+// @version      4.20.7
 // @description  Ink Leitor: leitura automática, OCR/TTS, preparo inteligente, fila de capítulos, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.20.5';
+    const VERSION = '4.20.7';
 
     /* 4.13.10: programa de PC — "Atualizar" sem fechar o programa.
        O botão Atualizar guarda o arquivo novo no navegador do programa e recarrega a página;
@@ -192,7 +192,7 @@
         stringKeys.forEach(key => {
             if (typeof cfg[key] !== 'string') cfg[key] = typeof DEFAULTS[key] === 'string' ? DEFAULTS[key] : '';
         });
-        if (!['gato','lobo'].includes(cfg.skin)) cfg.skin = DEFAULTS.skin;
+        if (!['gato','lobo','neon','white','amoled','cyber','sakura'].includes(cfg.skin)) cfg.skin = DEFAULTS.skin;
         if (!['por','por+eng','eng','jpn'].includes(cfg.ocrLang)) cfg.ocrLang = DEFAULTS.ocrLang;
 
         const objectKeys = [
@@ -453,6 +453,11 @@
     const SKINS = [
         { id: 'gato', nome: 'Gatinha', emo: '🐱' },
         { id: 'lobo', nome: 'Lobo', emo: '🐺' },
+        { id: 'neon', nome: 'Dark Neon', emo: '💜' },
+        { id: 'white', nome: 'Clean White', emo: '☀️' },
+        { id: 'amoled', nome: 'AMOLED', emo: '⚫' },
+        { id: 'cyber', nome: 'Cyberpunk', emo: '🌃' },
+        { id: 'sakura', nome: 'Sakura', emo: '🌸' },
     ];
     const curSkin = () => SKINS.find(s => s.id === cfg.skin) || SKINS[0];
 
@@ -912,6 +917,36 @@
      *     direto para o lugar certo); se falhar, volta sozinho ao modo lento
      *   - 4.13.4: esperas do arraste ainda menores (menos passos, sem pausas longas)
      * ================================================================== */
+    /* ================================================================== *
+     *  6.0. SMART ORGANIZER — coordenador único das operações de ordenação
+     *  Mantém exclusão mútua entre Auto Mangá/HQ e Preparar capítulo.
+     *  As etapas continuam modulares; o coordenador administra o ciclo de vida.
+     * ================================================================== */
+    const SmartOrganizer = (() => {
+        let owner = '', depth = 0, startedAt = 0;
+        async function run(kind, task) {
+            if (typeof task !== 'function') return false;
+            // Reentrada do mesmo fluxo é permitida (ex.: segundo toque para parar preparo).
+            if (owner && owner !== kind) {
+                try { setStatus(`⚠ ${owner === 'chapter' ? 'Preparar capítulo' : 'Auto Mangá/HQ'} já está em execução`); } catch (e) { }
+                return false;
+            }
+            if (!owner) { owner = kind; depth = 0; startedAt = Date.now(); }
+            depth++;
+            try { return await task(); }
+            finally {
+                depth = Math.max(0, depth - 1);
+                if (!depth) { owner = ''; startedAt = 0; }
+            }
+        }
+        return {
+            run,
+            get busy() { return !!owner; },
+            get owner() { return owner; },
+            get elapsed() { return owner ? Date.now() - startedAt : 0; }
+        };
+    })();
+
     const BubbleSorter = (() => {
         let isOpen = false;
         const TILE = '.bz-order__tile';
@@ -1447,14 +1482,19 @@
             // só uma operação por vez
             const job = async fn => {
                 if (working) return;
-                working = true; stopAsked = false; clearPreview();
-                [btn, tog, prev, und].forEach(b => b.disabled = true);
-                halt.hidden = false;
-                try { await fn(); } catch (err) { say('⚠ ' + (err.message || err)); }
-                working = false; stopAsked = false;
-                [btn, tog, prev, und].forEach(b => b.disabled = false);
-                halt.hidden = true;
-                paint();
+                await SmartOrganizer.run('sorter', async () => {
+                    if (working) return;
+                    working = true; stopAsked = false; clearPreview();
+                    [btn, tog, prev, und].forEach(b => b.disabled = true);
+                    halt.hidden = false;
+                    try { await fn(); } catch (err) { say('⚠ ' + (err.message || err)); }
+                    finally {
+                        working = false; stopAsked = false;
+                        [btn, tog, prev, und].forEach(b => b.disabled = false);
+                        halt.hidden = true;
+                        paint();
+                    }
+                });
             };
             const mode = () => cfg.manga ? 'manga' : 'hq';
             btn.onclick = e => { e.preventDefault(); job(() => { btn.textContent = '⏳ Arrumando…'; return run(mode(), say); }); };
@@ -2448,6 +2488,8 @@
                     if (missing.length) {
                         report(`⚠ Verificação final encontrou páginas sem confirmação: ${missing.slice(0, 12).join(', ')}${missing.length > 12 ? '…' : ''}`);
                         await keep(total + 1);
+                    } else if (failed.length) {
+                        report(`⚠ Verificação final: ${failed.length} página(s) continuam pendentes de correção`);
                     } else {
                         report('✓ Verificação final: todas as páginas foram salvas, puladas com registro ou confirmadas como vazias');
                     }
@@ -2593,7 +2635,7 @@
             else if (e.code === 'KeyJ' && !on && pending()) { e.preventDefault(); start(true); }
         }, true);
 
-        return { start, stop, retryFailed, rollback, resumeToPage, copyReport, reportText, paint, progressPaint, get on() { return on; } };
+        return { start: (...args) => SmartOrganizer.run('chapter', () => start(...args)), stop, retryFailed, rollback, resumeToPage, copyReport, reportText, paint, progressPaint, get on() { return on; } };
     })();
 
     /* ================================================================== *
@@ -4391,6 +4433,19 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.20.7", "d": "2026-11-28", "t": [
+            "Adicionadas cinco novas skins: Dark Neon, Clean White, AMOLED, Cyberpunk e Sakura, mantendo Gatinha e Lobo",
+            "Seletor de skins agora usa grade responsiva com prévia de cores e indicação acessível da opção ativa",
+            "No celular, aumentadas as áreas de toque e respeitadas as margens seguras da tela",
+            "No PC, painel mais largo e compacto, com realce visual ao passar o mouse",
+            "Ajustados o painel e a janela de novidades para telas estreitas e modo paisagem"
+        ] },
+        { "v": "4.20.6", "d": "2026-11-28", "t": [
+            "Criado o SmartOrganizer como coordenador único das operações de ordenação",
+            "Auto Mangá/HQ e Preparar capítulo agora compartilham exclusão mútua para impedir operações concorrentes",
+            "Mantidos os módulos internos de arraste, confirmação, recuperação, checkpoints e auditoria",
+            "A auditoria final agora informa explicitamente quando ainda existem páginas com falha pendentes"
+        ] },
         { "v": "4.20.5", "d": "2026-11-28", "t": [
             "Ritmo adaptativo agora considera o tempo real entre o início do arraste e a confirmação do movimento; respostas lentas reduzem o ritmo mesmo quando o gesto acaba funcionando",
             "Cada movimento continua aguardando a posição nova ficar estável antes de iniciar o próximo",
@@ -4750,6 +4805,11 @@ position:fixed;bottom:12px;right:12px;z-index:2147483000;box-sizing:border-box;w
 padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--ib-bg);color:var(--ib-txt);font:var(--fs)/1.3 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.45)}
 #ink-panel.mob{--h:44px;--hgo:50px;--r:12px;--g:6px;--fs:13px;width:min(320px,calc(100vw - 16px));max-height:min(76dvh,calc(100dvh - 24px));padding:10px;border-radius:20px}
 #ink-panel.skin-lobo{--ib-bg:#161c2a;--ib-card:#252e43;--ib-line:#3f4c6b;--ib-txt:#eef2fa;--ib-dim:#a3afc8;--ib-ac:#5f8fd0}
+#ink-panel.skin-neon{--ib-bg:#15131f;--ib-card:#252039;--ib-line:#514478;--ib-txt:#f5f0ff;--ib-dim:#b9abd8;--ib-ac:#a78bfa}
+#ink-panel.skin-white{--ib-bg:#f7f8fc;--ib-card:#e9ecf5;--ib-line:#cbd2e4;--ib-txt:#20263a;--ib-dim:#626d87;--ib-ac:#6757d9;color-scheme:light}
+#ink-panel.skin-amoled{--ib-bg:#000;--ib-card:#111116;--ib-line:#292933;--ib-txt:#f5f5fa;--ib-dim:#aaaabc;--ib-ac:#9b7cff}
+#ink-panel.skin-cyber{--ib-bg:#0c1020;--ib-card:#1b1a32;--ib-line:#51426e;--ib-txt:#f8efff;--ib-dim:#c3acd9;--ib-ac:#ff4fa3}
+#ink-panel.skin-sakura{--ib-bg:#fff1f7;--ib-card:#ffe1ed;--ib-line:#f0b7d0;--ib-txt:#592a45;--ib-dim:#9e6681;--ib-ac:#e65396;color-scheme:light}
 #ink-panel.boy{--ib-bg:#121216;--ib-card:#222228;--ib-line:#393942;--ib-txt:#f4f2ef;--ib-dim:#b0adba;--ib-ac:#e8573f}
 #ink-panel.lite{box-shadow:none}
 #ink-panel *{box-sizing:border-box}
@@ -4843,6 +4903,11 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
 #ink-news{position:fixed;inset:0;z-index:2147483200;display:flex;align-items:flex-end;justify-content:center;background:rgba(0,0,0,.6);font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
 --n-bg:#2a1622;--n-card:rgba(255,130,180,.14);--n-line:rgba(255,150,195,.38);--n-txt:#ffeef5;--n-dim:#e2b0c7;--n-ac:#ff4f9a}
 #ink-news.skin-lobo{--n-bg:#161c2a;--n-card:rgba(150,170,205,.16);--n-line:rgba(170,190,225,.34);--n-txt:#eef2fa;--n-dim:#a3afc8;--n-ac:#5f8fd0}
+#ink-news.skin-neon{--n-bg:#15131f;--n-card:rgba(167,139,250,.13);--n-line:rgba(167,139,250,.34);--n-txt:#f5f0ff;--n-dim:#b9abd8;--n-ac:#a78bfa}
+#ink-news.skin-white{--n-bg:#f7f8fc;--n-card:rgba(103,87,217,.08);--n-line:rgba(75,85,120,.22);--n-txt:#20263a;--n-dim:#626d87;--n-ac:#6757d9}
+#ink-news.skin-amoled{--n-bg:#000;--n-card:rgba(255,255,255,.07);--n-line:rgba(255,255,255,.17);--n-txt:#f5f5fa;--n-dim:#aaaabc;--n-ac:#9b7cff}
+#ink-news.skin-cyber{--n-bg:#0c1020;--n-card:rgba(255,79,163,.11);--n-line:rgba(255,79,163,.3);--n-txt:#f8efff;--n-dim:#c3acd9;--n-ac:#ff4fa3}
+#ink-news.skin-sakura{--n-bg:#fff1f7;--n-card:rgba(230,83,150,.09);--n-line:rgba(180,85,130,.25);--n-txt:#592a45;--n-dim:#9e6681;--n-ac:#e65396}
 #ink-news.boy{--n-bg:#121216;--n-card:rgba(255,255,255,.08);--n-line:rgba(255,255,255,.16);--n-txt:#f4f2ef;--n-dim:#b0adba;--n-ac:#e8573f}
 #ink-news *{box-sizing:border-box}
 #ink-news .nw-box{width:min(480px,100%);max-height:84dvh;display:flex;flex-direction:column;background:var(--n-bg);color:var(--n-txt);border:1.5px solid var(--n-line);border-bottom:0;border-radius:22px 22px 0 0;box-shadow:0 -10px 40px rgba(0,0,0,.5)}
@@ -4936,6 +5001,54 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
 @media(prefers-reduced-motion:no-preference){
   #ink-panel button{transition:background .14s ease,transform .14s ease,filter .14s ease}
   #ink-panel button:active{transform:scale(.97)}
+}
+
+/* 4.20.7 — skins e painel responsivos para celular e computador */
+#ink-panel .ia-skins{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--g);width:100%}
+#ink-panel .ia-skin{display:flex;align-items:center;justify-content:flex-start;gap:7px;min-width:0;min-height:36px;padding:5px 7px;border:1px solid var(--ib-line);border-radius:var(--r);background:var(--ib-card);color:var(--ib-txt);font-size:.88em;text-align:left;overflow:hidden}
+#ink-panel .ia-skin-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#ink-panel .ia-swatch{display:block;flex:none;width:17px;height:17px;border-radius:50%;border:1px solid rgba(127,127,127,.35);background:linear-gradient(135deg,#2a1622 0 50%,#ff4f9a 50%)}
+#ink-panel .sw-lobo{background:linear-gradient(135deg,#161c2a 0 50%,#5f8fd0 50%)}
+#ink-panel .sw-neon{background:linear-gradient(135deg,#15131f 0 50%,#a78bfa 50%)}
+#ink-panel .sw-white{background:linear-gradient(135deg,#f7f8fc 0 50%,#6757d9 50%)}
+#ink-panel .sw-amoled{background:linear-gradient(135deg,#000 0 50%,#9b7cff 50%)}
+#ink-panel .sw-cyber{background:linear-gradient(135deg,#0c1020 0 50%,#ff4fa3 50%)}
+#ink-panel .sw-sakura{background:linear-gradient(135deg,#fff1f7 0 50%,#e65396 50%)}
+#ink-panel .ia-skin.on{border-color:var(--ib-ac);background:color-mix(in srgb,var(--ib-ac) 18%,var(--ib-card));color:var(--ib-txt);box-shadow:inset 0 0 0 1px var(--ib-ac)}
+#ink-panel.skin-white .ia-skin.on,#ink-panel.skin-sakura .ia-skin.on{color:var(--ib-txt)}
+#ink-panel.skin-white .ia-swatch,#ink-panel.skin-sakura .ia-swatch{border-color:rgba(40,40,60,.3)}
+
+/* Computador: painel um pouco mais largo, controles compactos e hover */
+@media (min-width:701px) and (pointer:fine){
+  #ink-panel:not(.mob){width:min(286px,calc(100vw - 24px));max-height:min(82dvh,calc(100dvh - 24px));padding:10px}
+  #ink-panel:not(.mob) .ia-skins{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  #ink-panel:not(.mob) .ia-skin{min-height:34px;padding:5px 8px;font-size:11.5px}
+  #ink-panel:not(.mob) .ia-swatch{width:16px;height:16px}
+  #ink-panel:not(.mob) .ia-skin:hover{border-color:var(--ib-ac);filter:brightness(1.08);transform:translateY(-1px)}
+}
+
+/* Celular/tablet: alvos de toque maiores, safe-area e rolagem sem cortar opções */
+@media (max-width:700px),(pointer:coarse){
+  #ink-panel{--h:42px;--hgo:48px;--g:6px;--fs:13px;width:min(340px,calc(100vw - 14px));right:max(7px,env(safe-area-inset-right));bottom:max(7px,env(safe-area-inset-bottom));max-width:calc(100vw - 14px);max-height:min(78dvh,calc(100dvh - env(safe-area-inset-top) - 14px));}
+  #ink-panel.mob{--h:42px;--hgo:48px;--g:6px;width:min(340px,calc(100vw - 14px));padding:9px;border-radius:17px}
+  #ink-panel .ia-skins{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  #ink-panel .ia-skin{min-height:44px;padding:7px 8px;font-size:12px;gap:8px}
+  #ink-panel .ia-swatch{width:19px;height:19px}
+  #ink-panel button{touch-action:manipulation}
+  #ink-news{padding-top:env(safe-area-inset-top)}
+  #ink-news .nw-box{max-height:calc(88dvh - env(safe-area-inset-top));padding-bottom:env(safe-area-inset-bottom)}
+}
+
+/* Celular estreito e modo paisagem */
+@media (max-width:360px){
+  #ink-panel.mob{width:calc(100vw - 12px);right:6px;bottom:max(6px,env(safe-area-inset-bottom));padding:7px}
+  #ink-panel .ia-skin{min-height:42px;padding:6px;font-size:11px;gap:5px}
+  #ink-panel .ia-swatch{width:16px;height:16px}
+}
+@media (max-height:500px) and (max-width:900px){
+  #ink-panel.mob{max-height:84dvh;width:min(320px,calc(100vw - 14px))}
+  #ink-panel .ia-skins{gap:4px}
+  #ink-panel .ia-skin{min-height:36px}
 }
 
 `;
@@ -5034,8 +5147,8 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
       <button class="ia-chip" id="ink-eyel+" aria-label="Aumentar">+</button>
     </div>
     <div class="ia-sec">Skins</div>
-    <div class="ia-skins">
-      ${SKINS.map(k => `<button class="ia-skin" data-skin="${k.id}">${k.emo} ${k.nome}</button>`).join('')}
+    <div class="ia-skins" role="group" aria-label="Escolher aparência">
+      ${SKINS.map(k => `<button class="ia-skin" data-skin="${k.id}" type="button" aria-pressed="${cfg.skin === k.id}" title="Aplicar skin ${k.nome}"><span class="ia-swatch sw-${k.id}" aria-hidden="true"></span><span class="ia-skin-name">${k.emo} ${k.nome}</span></button>`).join('')}
     </div>
     <div class="ia-sec">Missão: meta de páginas</div>
     <div class="ia-row">
@@ -5677,7 +5790,11 @@ Alt+Shift+I: iniciar preparo · K: parar · J: continuar</div>
         const u = $('ink-panel'); if (!u) return;
         u.classList.toggle('boy', !cfg.girl);
         SKINS.forEach(k => u.classList.toggle('skin-' + k.id, cfg.girl && curSkin().id === k.id));
-        $$('[data-skin]', u).forEach(b => b.classList.toggle('on', b.dataset.skin === curSkin().id));
+        $$('[data-skin]', u).forEach(b => {
+            const selected = b.dataset.skin === curSkin().id;
+            b.classList.toggle('on', selected);
+            b.setAttribute('aria-pressed', selected ? 'true' : 'false');
+        });
         const t = $('ink-title');
         if (t) {
             t.title = (cfg.girl ? curSkin().nome : 'Ink') + ' ' + VERSION;
