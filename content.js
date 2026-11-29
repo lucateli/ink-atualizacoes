@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.20.18
+// @version      4.20.19
 // @description  Ink Leitor: Painel 2.0 responsivo, leitura automática, OCR/TTS, preparo inteligente, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.20.18';
+    const VERSION = '4.20.19';
 
     /* 4.13.10: programa de PC — "Atualizar" sem fechar o programa.
        O botão Atualizar guarda o arquivo novo no navegador do programa e recarrega a página;
@@ -1166,20 +1166,27 @@
 
         async function dragBy(el, dx, P) {
             const r = el.getBoundingClientRect();
-            const x0 = r.left + r.width / 2, y = r.top + r.height / 2;
+            const x0 = r.left + r.width / 2, y0 = r.top + r.height / 2;
             if (!(r.width > 0 && r.height > 0)) throw new Error('a miniatura saiu da tela antes do arraste');
-            // Mantém o mesmo alvo durante o gesto para que o site receba a sequência completa.
-            const hit = document.elementFromPoint(x0, y);
-            const t = hit && el.contains(hit) ? hit : el;
-            t.dispatchEvent(pev('pointerdown', x0, y));
+            const targetAt = (x, y, fallback) => {
+                // Em um gesto real o alvo do ponteiro muda conforme ele cruza as miniaturas.
+                // Reproduz essa mudança; enviar todos os pointermove à miniatura inicial
+                // deixa alguns ordenadores sem reconhecer a área de soltura.
+                const hit = document.elementFromPoint(x, y);
+                return hit && hit !== document.documentElement && hit !== document.body ? hit : fallback;
+            };
+            const startTarget = targetAt(x0, y0, el);
+            startTarget.dispatchEvent(pev('pointerdown', x0, y0));
             await sleep(P.hold);
             for (let i = 1; i <= P.steps; i++) {
                 const progress = i / P.steps;
-                t.dispatchEvent(pev('pointermove', x0 + dx * progress, y));
+                const x = x0 + dx * progress;
+                targetAt(x, y0, el).dispatchEvent(pev('pointermove', x, y0));
                 await sleep(P.gap);
             }
+            const endX = x0 + dx;
             await sleep(P.pre);
-            t.dispatchEvent(pev('pointerup', x0 + dx, y));
+            targetAt(endX, y0, el).dispatchEvent(pev('pointerup', endX, y0));
         }
 
         // Espera uma posição nova permanecer estável; não inicia outro arraste durante a animação anterior.
@@ -4612,6 +4619,10 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.20.19", "d": "2026-11-28", "t": [
+            "Corrigido o arraste das bolhas: os eventos de movimento e soltura acompanham o elemento que está sob o ponteiro",
+            "O preparo agora reproduz a mudança de alvo durante o gesto, permitindo que o ordenador reconheça a posição de destino"
+        ] },
         { "v": "4.20.18", "d": "2026-11-29", "t": [
             "Corrigido o clique em Ler sozinho para preservar a aba que já estava selecionada no painel",
             "O botão compacto de leitura usa a mesma proteção e não propaga o clique para a navegação",
