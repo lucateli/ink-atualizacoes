@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.20.7
+// @version      4.20.8
 // @description  Ink Leitor: leitura automática, OCR/TTS, preparo inteligente, fila de capítulos, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.20.7';
+    const VERSION = '4.20.8';
 
     /* 4.13.10: programa de PC — "Atualizar" sem fechar o programa.
        O botão Atualizar guarda o arquivo novo no navegador do programa e recarrega a página;
@@ -192,7 +192,7 @@
         stringKeys.forEach(key => {
             if (typeof cfg[key] !== 'string') cfg[key] = typeof DEFAULTS[key] === 'string' ? DEFAULTS[key] : '';
         });
-        if (!['gato','lobo','neon','white','amoled','cyber','sakura'].includes(cfg.skin)) cfg.skin = DEFAULTS.skin;
+        if (!['gato','lobo','neon','white','amoled','cyber','doomsday','sakura'].includes(cfg.skin)) cfg.skin = DEFAULTS.skin;
         if (!['por','por+eng','eng','jpn'].includes(cfg.ocrLang)) cfg.ocrLang = DEFAULTS.ocrLang;
 
         const objectKeys = [
@@ -457,6 +457,7 @@
         { id: 'white', nome: 'Clean White', emo: '☀️' },
         { id: 'amoled', nome: 'AMOLED', emo: '⚫' },
         { id: 'cyber', nome: 'Cyberpunk', emo: '🌃' },
+        { id: 'doomsday', nome: 'Avengers: Doomsday', emo: '🛡️' },
         { id: 'sakura', nome: 'Sakura', emo: '🌸' },
     ];
     const curSkin = () => SKINS.find(s => s.id === cfg.skin) || SKINS[0];
@@ -4433,6 +4434,12 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.20.8", "d": "2026-11-28", "t": [
+            "Adicionada a skin Avengers: Doomsday ao seletor de aparência",
+            "Visual inspirado na identidade verde metálica, aço envelhecido e capa verde escura associada ao Doutor Destino",
+            "Aplicados acabamento metálico, brilho verde discreto e cartões escuros no painel e na janela de novidades",
+            "Mantida a adaptação da skin para celular, tablet e computador, sem imagens pesadas ou animações contínuas"
+        ] },
         { "v": "4.20.7", "d": "2026-11-28", "t": [
             "Adicionadas cinco novas skins: Dark Neon, Clean White, AMOLED, Cyberpunk e Sakura, mantendo Gatinha e Lobo",
             "Seletor de skins agora usa grade responsiva com prévia de cores e indicação acessível da opção ativa",
@@ -4810,6 +4817,16 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
 #ink-panel.skin-amoled{--ib-bg:#000;--ib-card:#111116;--ib-line:#292933;--ib-txt:#f5f5fa;--ib-dim:#aaaabc;--ib-ac:#9b7cff}
 #ink-panel.skin-cyber{--ib-bg:#0c1020;--ib-card:#1b1a32;--ib-line:#51426e;--ib-txt:#f8efff;--ib-dim:#c3acd9;--ib-ac:#ff4fa3}
 #ink-panel.skin-sakura{--ib-bg:#fff1f7;--ib-card:#ffe1ed;--ib-line:#f0b7d0;--ib-txt:#592a45;--ib-dim:#9e6681;--ib-ac:#e65396;color-scheme:light}
+#ink-panel.skin-doomsday{--ib-bg:#0a100d;--ib-card:#17221b;--ib-line:#4b5c4c;--ib-txt:#e9efe7;--ib-dim:#aab8a8;--ib-ac:#527647;color-scheme:dark;
+background-color:var(--ib-bg);background-image:radial-gradient(ellipse at 92% 0%,rgba(130,169,91,.22),transparent 42%),linear-gradient(145deg,rgba(205,218,194,.065),transparent 36%),linear-gradient(155deg,#111a14,#080c0a 78%);
+border-color:#60765e;box-shadow:0 8px 28px rgba(0,0,0,.62),0 0 0 1px rgba(145,180,120,.12),inset 0 1px rgba(225,235,218,.09)}
+#ink-panel.skin-doomsday .ia-title{color:#c1d7a7;text-shadow:0 0 13px rgba(147,190,105,.28)}
+#ink-panel.skin-doomsday .ia-sec{color:#b9c8ad}
+#ink-panel.skin-doomsday .ia-go{background:linear-gradient(135deg,#688b53,#38543b);border:1px solid #829b70;box-shadow:inset 0 1px rgba(255,255,255,.13),0 3px 10px rgba(0,0,0,.25)}
+#ink-panel.skin-doomsday .ia-tab.on{background:linear-gradient(135deg,#64834e,#3f6040);color:#fff}
+#ink-panel.skin-doomsday .ia-chip.on,#ink-panel.skin-doomsday .ia-skin.on,#ink-panel.skin-doomsday .ia-trk.on{background:linear-gradient(135deg,#66864f,#466443);color:#fff}
+#ink-panel.skin-doomsday .ia-fold{border-top-color:rgba(158,185,142,.24)}
+#ink-panel.skin-doomsday .ia-skin{border-color:rgba(150,177,137,.32)}
 #ink-panel.boy{--ib-bg:#121216;--ib-card:#222228;--ib-line:#393942;--ib-txt:#f4f2ef;--ib-dim:#b0adba;--ib-ac:#e8573f}
 #ink-panel.lite{box-shadow:none}
 #ink-panel *{box-sizing:border-box}
@@ -4908,6 +4925,11 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
 #ink-news.skin-amoled{--n-bg:#000;--n-card:rgba(255,255,255,.07);--n-line:rgba(255,255,255,.17);--n-txt:#f5f5fa;--n-dim:#aaaabc;--n-ac:#9b7cff}
 #ink-news.skin-cyber{--n-bg:#0c1020;--n-card:rgba(255,79,163,.11);--n-line:rgba(255,79,163,.3);--n-txt:#f8efff;--n-dim:#c3acd9;--n-ac:#ff4fa3}
 #ink-news.skin-sakura{--n-bg:#fff1f7;--n-card:rgba(230,83,150,.09);--n-line:rgba(180,85,130,.25);--n-txt:#592a45;--n-dim:#9e6681;--n-ac:#e65396}
+#ink-news.skin-doomsday{--n-bg:#0a100d;--n-card:rgba(124,157,104,.13);--n-line:rgba(160,188,142,.32);--n-txt:#e9efe7;--n-dim:#aab8a8;--n-ac:#78975f;color-scheme:dark}
+#ink-news.skin-doomsday .nw-box{background-image:radial-gradient(ellipse at 95% 0%,rgba(130,169,91,.19),transparent 48%),linear-gradient(155deg,#111a14,#080c0a 80%);border-color:#60765e;box-shadow:0 12px 42px rgba(0,0,0,.62),0 0 22px rgba(122,160,94,.08)}
+#ink-news.skin-doomsday .nw-title{color:#c1d7a7;text-shadow:0 0 12px rgba(147,190,105,.24)}
+#ink-news.skin-doomsday .nw-btn,#ink-news.skin-doomsday .nw-tag{background:linear-gradient(135deg,#66864f,#466443);color:#fff}
+#ink-news.skin-doomsday .nw-card.new,#ink-news.skin-doomsday .nw-ban.up{border-color:#8aa777;box-shadow:inset 0 0 0 1px rgba(138,167,119,.12)}
 #ink-news.boy{--n-bg:#121216;--n-card:rgba(255,255,255,.08);--n-line:rgba(255,255,255,.16);--n-txt:#f4f2ef;--n-dim:#b0adba;--n-ac:#e8573f}
 #ink-news *{box-sizing:border-box}
 #ink-news .nw-box{width:min(480px,100%);max-height:84dvh;display:flex;flex-direction:column;background:var(--n-bg);color:var(--n-txt);border:1.5px solid var(--n-line);border-bottom:0;border-radius:22px 22px 0 0;box-shadow:0 -10px 40px rgba(0,0,0,.5)}
@@ -5014,6 +5036,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
 #ink-panel .sw-amoled{background:linear-gradient(135deg,#000 0 50%,#9b7cff 50%)}
 #ink-panel .sw-cyber{background:linear-gradient(135deg,#0c1020 0 50%,#ff4fa3 50%)}
 #ink-panel .sw-sakura{background:linear-gradient(135deg,#fff1f7 0 50%,#e65396 50%)}
+#ink-panel .sw-doomsday{background:linear-gradient(135deg,#080d0a 0 43%,#9ca99b 44% 60%,#557b48 61%);box-shadow:inset 0 0 0 1px rgba(220,235,210,.2)}
 #ink-panel .ia-skin.on{border-color:var(--ib-ac);background:color-mix(in srgb,var(--ib-ac) 18%,var(--ib-card));color:var(--ib-txt);box-shadow:inset 0 0 0 1px var(--ib-ac)}
 #ink-panel.skin-white .ia-skin.on,#ink-panel.skin-sakura .ia-skin.on{color:var(--ib-txt)}
 #ink-panel.skin-white .ia-swatch,#ink-panel.skin-sakura .ia-swatch{border-color:rgba(40,40,60,.3)}
