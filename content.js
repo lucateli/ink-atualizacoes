@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.20.34
+// @version      4.20.35
 // @description  Ink Leitor: Painel 2.0 responsivo, leitura automática, OCR/TTS, preparo inteligente, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.20.34';
+    const VERSION = '4.20.35';
 
     /* Atualização persistente para PC e APK Android.
        O botão Atualizar guarda o script novo no localStorage e recarrega a página;
@@ -3010,8 +3010,11 @@
         }
     }
 
+    // 4.20.35: no modo missões a leitura nunca passa deste ritmo (≈2 s por página), para o site contar as páginas
+    const MISSION_MAX_SPEED = 1;
+    const effSpeed = () => { const v = cfg.speed || 1; return (typeof EVENT_MISSIONS !== 'undefined' && EVENT_MISSIONS.active) ? Math.min(v, MISSION_MAX_SPEED) : v; };
     function dwellFor(st) {
-        const sp = cfg.speed || 1;
+        const sp = effSpeed();
         let ms = 2000 * Math.exp(gauss() * 0.22);
         if (st.b === 1) ms += rnd(500, 1200);
         if (st.b && st.b === st.bt) ms += rnd(100, 400);
@@ -3274,7 +3277,7 @@
             }
             if (cfg.auto && findEndBtn()) return 'cont';
             ramp = Math.min(1, ramp + dt / 700);
-            const pxs = innerHeight * 0.15 * (cfg.speed || 1) * (0.25 + 0.75 * ramp);
+            const pxs = innerHeight * 0.15 * effSpeed() * (0.25 + 0.75 * ramp);
             const step = pxs * anxMul(now) * dt / 1000;
             if (mode === 'scroll') {
                 if (!el.isConnected) { el = scrollerEl(); if (!el) { mode = 'wheel'; continue; } pos = el.scrollTop; }
@@ -4550,7 +4553,7 @@
         EVENT_MISSIONS.target = today + remaining;
         EVENT_MISSIONS.active = true;
         if (!running) mainLoop();
-        setStatus(`🎯 Leitura iniciada · ${remaining} página(s) restantes conforme o contador do evento; a conclusão de HQs é acompanhada separadamente.`);
+        setStatus(`🎯 Leitura iniciada · ${remaining} página(s) restantes conforme o contador do evento; a conclusão de HQs é acompanhada separadamente. Velocidade limitada a ${MISSION_MAX_SPEED}× nas missões.`);
         paintEventMissions();
     }
 
@@ -4789,6 +4792,9 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.20.35", "d": "2026-11-29", "t": [
+            "Ler para cumprir missões agora usa no máximo a velocidade 1× (cerca de 2 s por página), mesmo que a velocidade escolhida seja maior; fora das missões a velocidade escolhida continua valendo"
+        ] },
         { "v": "4.20.34", "d": "2026-11-29", "t": [
             "O controle de velocidade do Ler sozinho agora fica logo abaixo do botão de ler, com o nome Velocidade da leitura, em vez de ficar escondido no fim da aba"
         ] },
