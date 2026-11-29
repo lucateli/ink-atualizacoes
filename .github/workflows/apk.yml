@@ -4,11 +4,7 @@
 name: Gerar APK
 
 on:
-  workflow_dispatch:# Cole este passo no apk.yml, ANTES do passo que gera o APK / publica o release.
-# Coloque check-content.js na raiz do repositório, ao lado do content.js.
-      - name: Validar content.js
-        run: node check-content.js content.js
-
+  workflow_dispatch:
   push:
     paths:
       - '.github/workflows/apk.yml'
@@ -27,6 +23,9 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+
+      - name: Validar content.js
+        run: node check-content.js content.js
 
       - uses: actions/setup-java@v4
         with:
