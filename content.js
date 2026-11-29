@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.20.21
+// @version      4.20.22
 // @description  Ink Leitor: Painel 2.0 responsivo, leitura automática, OCR/TTS, preparo inteligente, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.20.21';
+    const VERSION = '4.20.22';
 
     /* 4.13.10: programa de PC — "Atualizar" sem fechar o programa.
        O botão Atualizar guarda o arquivo novo no navegador do programa e recarrega a página;
@@ -5587,7 +5587,7 @@ border-color:#60765e;box-shadow:0 8px 28px rgba(0,0,0,.62),0 0 0 1px rgba(145,18
       <summary>🎯 Missões de eventos</summary>
       <div id="ink-event-missions-status" class="ia-mstat">Detectando missões de leitura…</div>
       <div id="ink-event-missions-list"></div>
-      <div class="ia-row"><button class="ia-chip" id="ink-event-missions-scan">↻ Atualizar missões</button><button class="ia-chip" id="ink-event-missions-start" disabled>▶ Ler para cumprir missões</button></div>
+      <div class="ia-row"><button class="ia-chip" id="ink-event-missions-scan">↻ Atualizar missões</button><button class="ia-chip" id="ink-event-missions-start" disabled>▶ Ler para cumprir missões</button><button class="ia-chip" id="ink-event-missions-all">⚡ Atualizar + resgatar</button></div>
       <div class="ia-mstat">Compatível com eventos que exibem metas de leitura na página. A coleta de XP/recompensas continua no botão oficial do evento.</div>
     </details>
     <div class="ia-row"><button class="ia-chip" id="ink-prep" title="Arruma e salva as bolhas de todas as páginas">🧰 Preparar capítulo</button><button class="ia-chip" id="ink-prep-scan" title="Alterna para detecção por estabilidade do contador, sem depender da linha vermelha">🔴 Varredura: normal</button></div>
@@ -5819,6 +5819,12 @@ Alt+Shift+I: iniciar preparo · K: parar · J: continuar</div>
         $('ink-mini-go').onclick = toggleReadFromPanel;
         $('ink-event-missions-scan').onclick = () => { EVENT_MISSIONS.lastScan = 0; scanEventMissions(); setStatus('Missões do evento atualizadas.'); };
         $('ink-event-missions-start').onclick = toggleEventMissionRun;
+        $('ink-event-missions-all').onclick = () => {
+            EVENT_MISSIONS.lastScan = 0;
+            scanEventMissions(true);
+            processReadyEventClaims();
+            setStatus('⚡ Missões verificadas e resgates disponíveis acionados. Confira o evento para confirmar.');
+        };
         scanEventMissions();
         $('ink-prep').onclick = () => Prep.start(false, { simulate: cfg.prepQueueAuto ? !!cfg.prepQueueSim : !!cfg.prepSimMode });
         $('ink-prep-scan').onclick = () => {
