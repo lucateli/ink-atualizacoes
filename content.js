@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.20.4
+// @version      4.20.5
 // @description  Ink Leitor: leitura automática, OCR/TTS, preparo inteligente, fila de capítulos, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.20.4';
+    const VERSION = '4.20.5';
 
     /* 4.13.10: programa de PC — "Atualizar" sem fechar o programa.
        O botão Atualizar guarda o arquivo novo no navegador do programa e recarrega a página;
@@ -1199,10 +1199,18 @@
                 const me = el.getBoundingClientRect();
                 const tg = refreshed[to].getBoundingClientRect();
                 const dx = (tg.left + tg.width / 2) - (me.left + me.width / 2) + actualDir * 8;
+                const gestureStarted = performance.now();
                 await dragBy(el, dx, P);
                 const now = await waitMoved(el, actualFrom, P);
+                const responseMs = performance.now() - gestureStarted;
                 if (now === to) {
-                    if (lvl > paceLevel) {
+                    // Se o Ink confirma, mas demora perto do limite, mantém um ritmo
+                    // mais cauteloso; a aceleração só ocorre com respostas consistentemente rápidas.
+                    if (responseMs > P.wait * 0.65 && paceLevel < 2) {
+                        paceLevel = Math.min(2, Math.max(paceLevel, lvl) + 1);
+                        paceSuccesses = 0;
+                        console.info(`[Ink] resposta lenta (${Math.round(responseMs)} ms); ritmo: ${PACE[paceLevel].name}`);
+                    } else if (lvl > paceLevel) {
                         // A tentativa precisou de um ritmo mais lento: mantém esse nível por ora.
                         paceLevel = lvl;
                         paceSuccesses = 0;
@@ -1317,6 +1325,11 @@
                 lis = Math.max(lis, dp[i]);
             }
             return { total: tiles.length, moves: Math.max(0, tiles.length - lis), order, current };
+        }
+        function verifyOrder(mode) {
+            const result = inspect(mode);
+            if (!result || !Array.isArray(result.order) || !Array.isArray(result.current)) return false;
+            return result.current.length === result.order.length && result.current.every((el, i) => el === result.order[i]);
         }
         async function restoreSnapshot(keys, say) {
             const tiles = getTiles();
@@ -1479,7 +1492,7 @@
         }
         const halt = () => { if (working) stopAsked = true; };
 
-        return { start, findModal, getTiles, arrange, inspect, snapshot, restoreSnapshot, halt, get isOpen() { return isOpen; } };
+        return { start, findModal, getTiles, arrange, inspect, verifyOrder, snapshot, restoreSnapshot, halt, get isOpen() { return isOpen; } };
     })();
 
     /* ================================================================== *
@@ -2079,10 +2092,17 @@
                 if (!info) throw new Error('não consegui calcular a ordem para simular esta página');
                 return { result: 'simulado', moves: info.moves, total: info.total, before };
             }
-            const ok = await BubbleSorter.arrange(cfg.manga ? 'manga' : 'hq', m => say(`Pág ${page}: ${m}`));
+            const mode = cfg.manga ? 'manga' : 'hq';
+            const ok = await BubbleSorter.arrange(mode, m => say(`Pág ${page}: ${m}`));
             check();
             if (!ok) { await closeModal(/^cancelar$/i); await sleep(700); return { result: 'falhou', before }; }
-            // A ordem já foi calculada e arrastada; dá tempo para a interface estabilizar antes do Salvar.
+            // Não basta a função de arraste terminar: confere a ordem real das miniaturas.
+            await sleep(500);
+            if (!BubbleSorter.verifyOrder(mode)) {
+                throw new Error(`ordem final não foi confirmada na página ${page}`);
+            }
+            say(`Pág ${page}: ordem conferida (${tilesReady} balões); salvando…`);
+            // A ordem já foi validada; dá tempo para a interface estabilizar antes do Salvar.
             await sleep(PREP_TIMING.beforeSave);
             await closeModal(/^salvar$/i);
             await sleep(PREP_TIMING.afterSave);
@@ -2091,7 +2111,7 @@
 
         function retryablePageError(error) {
             const message = String(error && (error.message || error) || error);
-            return /bubble\s*zoom.*n[aã]o respondeu|n[aã]o achei o bot[aã]o do bubble\s*zoom|n[aã]o achei a engrenagem|engrenagem n[aã]o abriu|organizador abriu.*n[aã]o confirmou|p[aá]gina\s+\d+ n[aã]o terminou de carregar/i.test(message);
+            return /bubble\s*zoom.*n[aã]o respondeu|n[aã]o achei o bot[aã]o do bubble\s*zoom|n[aã]o achei a engrenagem|engrenagem n[aã]o abriu|organizador abriu.*n[aã]o confirmou|ordem final n[aã]o foi confirmada|p[aá]gina\s+\d+ n[aã]o terminou de carregar/i.test(message);
         }
         async function recoverPageAttempt(page, attempt) {
             check();
@@ -2412,6 +2432,24 @@
                         await sleep(cfg.prepAutoPace !== false ? PREP_TIMING.betweenPages : 900);
                         await step(1);
                         await sleep(cfg.prepAutoPace !== false ? PREP_TIMING.afterPageTurn : 700);
+                    }
+                }
+                // Auditoria final: nenhuma página pode desaparecer do resumo do capítulo.
+                if (!simulation) {
+                    const accounted = new Set([...skip, ...saved, ...empty]);
+                    const missing = [];
+                    for (let n = 1; n <= total; n++) {
+                        if (!accounted.has(n) && !failed.includes(n)) {
+                            missing.push(n);
+                            failed.push(n);
+                            pageErrors[n] = 'página sem confirmação no fechamento do preparo';
+                        }
+                    }
+                    if (missing.length) {
+                        report(`⚠ Verificação final encontrou páginas sem confirmação: ${missing.slice(0, 12).join(', ')}${missing.length > 12 ? '…' : ''}`);
+                        await keep(total + 1);
+                    } else {
+                        report('✓ Verificação final: todas as páginas foram salvas, puladas com registro ou confirmadas como vazias');
                     }
                 }
                 await setZoom(false);
@@ -4353,6 +4391,13 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.20.5", "d": "2026-11-28", "t": [
+            "Ritmo adaptativo agora considera o tempo real entre o início do arraste e a confirmação do movimento; respostas lentas reduzem o ritmo mesmo quando o gesto acaba funcionando",
+            "Cada movimento continua aguardando a posição nova ficar estável antes de iniciar o próximo",
+            "Preparar capítulo confere a ordem real das miniaturas com o mesmo algoritmo de HQ/Mangá antes de permitir salvar a página",
+            "Se a verificação da ordem falhar, a página entra no fluxo de recuperação automática com até duas novas tentativas",
+            "O fechamento do capítulo só considera concluídas as páginas efetivamente salvas ou confirmadas como vazias; falhas permanecem como pendências"
+        ] },
         { "v": "4.20.4", "d": "2026-11-28", "t": [
             "Os três ritmos de arraste agora são realmente utilizados: moderado, lento e extra lento",
             "Auto Mangá/HQ, Preparar capítulo e Desfazer começam no ritmo lento equilibrado",
