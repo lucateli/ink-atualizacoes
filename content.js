@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.20.22
+// @version      4.20.24
 // @description  Ink Leitor: Painel 2.0 responsivo, leitura automática, OCR/TTS, preparo inteligente, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.20.22';
+    const VERSION = '4.20.24';
 
     /* 4.13.10: programa de PC — "Atualizar" sem fechar o programa.
        O botão Atualizar guarda o arquivo novo no navegador do programa e recarrega a página;
@@ -3316,7 +3316,16 @@
                     }
                     finish('✓ Chegou ao fim.'); return;
                 }
-                if (++stuck >= 3) { finish('Não consegui avançar.'); return; }
+                // Evita encerrar a leitura por 3 falhas seguidas de detecção/avanço
+                // (contadores do Ink podem sumir ou atualizar com atraso no Android).
+                // A cada 3 falhas, invalida os caches e tenta novamente; só encerra
+                // após uma sequência longa sem qualquer sinal de progresso.
+                if (++stuck === 3) {
+                    _cache.ctr = _cache.pg = _cache.pct = null;
+                    _cache.t = 0;
+                    setStatus('↻ Avanço não confirmado. Rechecando o leitor e tentando novamente…');
+                }
+                if (stuck >= 10) { finish('Não consegui avançar após várias tentativas.'); return; }
             }
         } catch (e) {
             logErr('mainLoop', e);
@@ -4693,6 +4702,14 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.20.24", "d": "2026-11-29", "t": [
+            "Corrigida a identificação da versão no cabeçalho do userscript, que estava diferente da versão interna",
+            "Mantida a proteção da leitura automática contra encerramento prematuro após falhas temporárias de avanço"
+        ] },
+        { "v": "4.20.23", "d": "2026-11-29", "t": [
+            "Corrigida a leitura automática que encerrava após apenas 3 falhas de avanço",
+            "Agora revalida os contadores e tenta novamente antes de desistir, tolerando atrasos do leitor no Android"
+        ] },
         { "v": "4.20.21", "d": "2026-11-29", "t": [
             "Adicionado resgate automático de recompensas para missões oficialmente marcadas como prontas",
             "O painel aguarda a atualização do evento e limita as tentativas para evitar cliques duplicados",
