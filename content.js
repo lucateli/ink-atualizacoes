@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.20.13
+// @version      4.20.14
 // @description  Ink Leitor: Painel 2.0 responsivo, leitura automática, OCR/TTS, preparo inteligente, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.20.13';
+    const VERSION = '4.20.14';
 
     /* 4.13.10: programa de PC — "Atualizar" sem fechar o programa.
        O botão Atualizar guarda o arquivo novo no navegador do programa e recarrega a página;
@@ -4283,6 +4283,96 @@
         vals.forEach(v => { const s = document.createElement('span'); s.style.height = Math.max(6, Math.round(v / mx * 100)) + '%'; s.title = fmtT(v); bars.appendChild(s); });
         box.appendChild(bars);
     }
+    // Missões de evento: leitura genérica, sem depender do nome/tema do evento.
+    const EVENT_MISSIONS = { items: [], target: 0, active: false, lastScan: 0 };
+    const EVENT_READ_RE = /\b(ler|leia|leitura|read|reading)\b/i;
+    function scanEventMissions() {
+        const now = Date.now();
+        if (now - EVENT_MISSIONS.lastScan < 1800) return EVENT_MISSIONS.items;
+        EVENT_MISSIONS.lastScan = now;
+        const found = [], seen = new Set();
+        const nodes = document.querySelectorAll('article, section, li, div, [role="article"], [class*="mission" i], [class*="quest" i], [class*="task" i], button, [role="button"]');
+        for (const el of nodes) {
+            if (!el || el.closest('#ink-panel') || el.closest('[aria-hidden="true"]')) continue;
+            const raw = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+            if (!raw || raw.length > 420 || !EVENT_READ_RE.test(raw)) continue;
+            const goalMatch = raw.match(/(?:ler|leia|read|reading)[^0-9]{0,45}(\d{1,4})\s*(?:p[aá]g(?:ina)?s?|pages?)/i) || raw.match(/(\d{1,4})\s*(?:p[aá]g(?:ina)?s?|pages?)[^.!]{0,45}(?:ler|leia|read|reading)/i);
+            if (!goalMatch) continue;
+            const goal = Number(goalMatch[1]);
+            if (!goal || goal > 10000) continue;
+            // Evita usar um contêiner pai que apenas repete o texto dos filhos.
+            if (el.children && el.children.length > 0) {
+                let childHasSame = false;
+                for (const child of el.children) {
+                    const ct = (child.innerText || child.textContent || '').replace(/\s+/g, ' ').trim();
+                    if (ct.length >= 8 && ct.length < raw.length && EVENT_READ_RE.test(ct) && /\d{1,4}\s*(?:p[aá]g(?:ina)?s?|pages?)/i.test(ct)) { childHasSame = true; break; }
+                }
+                if (childHasSame) continue;
+            }
+            let current = null;
+            const fraction = raw.match(/(?:^|\D)(\d{1,4})\s*\/\s*(\d{1,4})(?:\D|$)/);
+            if (fraction && Number(fraction[2]) === goal) current = Math.min(goal, Number(fraction[1]));
+            const progress = el.querySelector && el.querySelector('progress,[role="progressbar"]');
+            if (progress) {
+                const max = Number(progress.max || progress.getAttribute('aria-valuemax') || goal);
+                const val = Number(progress.value || progress.getAttribute('aria-valuenow'));
+                if (Number.isFinite(val) && Number.isFinite(max) && max > 0) current = Math.min(goal, Math.round(val / max * goal));
+            }
+            const title = raw.slice(0, 150);
+            const key = title.toLowerCase() + ':' + goal;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            found.push({ title, goal, current, remaining: current == null ? null : Math.max(0, goal - current), eligible: !/(fac[cç][aã]o|faction|her[oó]i espec[ií]fico|specific hero|cole[cç][aã]o|collection)/i.test(raw) });
+            if (found.length >= 20) break;
+        }
+        EVENT_MISSIONS.items = found;
+        paintEventMissions();
+        return found;
+    }
+    function paintEventMissions() {
+        const box = $('ink-event-missions-list');
+        const status = $('ink-event-missions-status');
+        const start = $('ink-event-missions-start');
+        if (!box || !status) return;
+        const items = EVENT_MISSIONS.items;
+        box.textContent = '';
+        if (!items.length) {
+            status.textContent = 'Abra a aba do evento e deixe as missões visíveis para detectar as metas de leitura.';
+            if (start) start.disabled = true;
+            return;
+        }
+        const today = (cfg.stats.days[dkey()] || {}).pages || 0;
+        const goals = items.filter(x => x.remaining !== 0 && x.eligible);
+        const maxRemaining = goals.reduce((m, x) => Math.max(m, x.remaining == null ? Math.max(0, x.goal - today) : x.remaining), 0);
+        const manualOnly = items.filter(x => !x.eligible).length;
+        status.textContent = `${items.length} missão(ões) de leitura detectada(s) · ${maxRemaining} página(s) estimadas para metas gerais${manualOnly ? ` · ${manualOnly} específica(s) exigem conferência` : ''}`;
+        if (start) { start.disabled = maxRemaining <= 0; start.textContent = EVENT_MISSIONS.active ? '⏸ Parar missões' : '▶ Ler para cumprir missões'; }
+        items.forEach(item => {
+            const row = document.createElement('div');
+            row.className = 'ia-mstat';
+            const prog = item.current == null ? `Meta: ${item.goal} páginas · progresso não exposto pelo evento` : `${item.current}/${item.goal} páginas`;
+            row.textContent = `${item.title.slice(0, 110)} — ${prog}`;
+            box.appendChild(row);
+        });
+    }
+    function toggleEventMissionRun() {
+        if (EVENT_MISSIONS.active) {
+            EVENT_MISSIONS.active = false; EVENT_MISSIONS.target = 0;
+            if (running) stop('Missões pausadas.');
+            paintEventMissions(); return;
+        }
+        const items = scanEventMissions();
+        if (!items.length) { setStatus('Abra o evento e deixe as missões visíveis para detectar as metas.'); return; }
+        const today = (cfg.stats.days[dkey()] || {}).pages || 0;
+        const remaining = items.filter(x => x.eligible).reduce((m, x) => Math.max(m, x.remaining == null ? Math.max(0, x.goal - today) : x.remaining), 0);
+        if (remaining <= 0) { setStatus('✓ Metas de leitura detectadas já concluídas. Confira a coleta no evento.'); return; }
+        EVENT_MISSIONS.target = today + remaining;
+        EVENT_MISSIONS.active = true;
+        if (!running) mainLoop();
+        setStatus(`🎯 Leitura para missões iniciada · meta local ${EVENT_MISSIONS.target} páginas hoje`);
+        paintEventMissions();
+    }
+
     function statTick() {
         STAT.n++;
         const today = dkey();
@@ -4295,6 +4385,15 @@
         }
         if (running && STAT.n % 10 === 0) { pruneStats(); saveCfg(); }
         if (running && cfg.tab === 'more' && !cfg.min && !document.hidden && STAT.n % 3 === 0) statsPaint();
+        if (STAT.n % 3 === 0) scanEventMissions();
+        if (EVENT_MISSIONS.active && running) {
+            const pages = (cfg.stats.days[dkey()] || {}).pages || 0;
+            if (pages >= EVENT_MISSIONS.target) {
+                EVENT_MISSIONS.active = false; EVENT_MISSIONS.target = 0;
+                stop('✓ Meta de leitura para as missões atingida. Confira e colete as recompensas no evento.');
+                scanEventMissions();
+            }
+        }
     }
     setInterval(statTick, 1000);
 
@@ -4452,6 +4551,11 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.20.14", "d": "2026-11-29", "t": [
+            "Adicionado detector genérico de missões de leitura em eventos do Ink, sem depender do nome do evento",
+            "O painel identifica metas de páginas e exibe progresso quando o próprio evento disponibiliza um contador",
+            "Novo modo Ler para cumprir missões usa a leitura existente e para ao atingir a meta estimada; recompensas continuam no fluxo oficial"
+        ] },
         { "v": "4.20.13", "d": "2026-11-28", "t": [
             "Painel de missão voltou a contar páginas também durante a navegação manual, sem exigir que Ler sozinho esteja ligado",
             "Ativar uma missão não inicia mais a leitura automática por conta própria",
@@ -5299,6 +5403,13 @@ border-color:#60765e;box-shadow:0 8px 28px rgba(0,0,0,.62),0 0 0 1px rgba(145,18
   <div class="ia-pane" data-pane="read">
     <button class="ia-cont" id="ink-cont" hidden><span></span></button>
     <button class="ia-go" id="ink-go">${ICO.play}<span>Ler sozinho</span></button>
+    <details class="ia-fold" id="ink-event-missions" open>
+      <summary>🎯 Missões de eventos</summary>
+      <div id="ink-event-missions-status" class="ia-mstat">Detectando missões de leitura…</div>
+      <div id="ink-event-missions-list"></div>
+      <div class="ia-row"><button class="ia-chip" id="ink-event-missions-scan">↻ Atualizar missões</button><button class="ia-chip" id="ink-event-missions-start" disabled>▶ Ler para cumprir missões</button></div>
+      <div class="ia-mstat">Compatível com eventos que exibem metas de leitura na página. A coleta de XP/recompensas continua no botão oficial do evento.</div>
+    </details>
     <div class="ia-row"><button class="ia-chip" id="ink-prep" title="Arruma e salva as bolhas de todas as páginas">🧰 Preparar capítulo</button><button class="ia-chip" id="ink-prep-scan" title="Alterna para detecção por estabilidade do contador, sem depender da linha vermelha">🔴 Varredura: normal</button></div>
     <div class="ia-row"><button class="ia-chip" id="ink-tinta" title="Para o preparo quando o site avisar que as Tintas de hoje acabaram; continue depois em Continuar">⏸ Parar se as Tintas acabarem</button></div>
     <div class="ia-row" hidden><button class="ia-chip" id="ink-prep-go">▶ Continuar</button></div>
@@ -5509,6 +5620,9 @@ Alt+Shift+I: iniciar preparo · K: parar · J: continuar</div>
         // ---- Handlers ----
         $('ink-go').onclick = () => { if (Prep.on) setStatus('⚠ Espere o preparo terminar ou pare-o'); else if (running) stop('Parado.'); else mainLoop(); };
         $('ink-mini-go').onclick = $('ink-go').onclick;
+        $('ink-event-missions-scan').onclick = () => { EVENT_MISSIONS.lastScan = 0; scanEventMissions(); setStatus('Missões do evento atualizadas.'); };
+        $('ink-event-missions-start').onclick = toggleEventMissionRun;
+        scanEventMissions();
         $('ink-prep').onclick = () => Prep.start(false, { simulate: cfg.prepQueueAuto ? !!cfg.prepQueueSim : !!cfg.prepSimMode });
         $('ink-prep-scan').onclick = () => {
             cfg.prepScanAlt = !cfg.prepScanAlt;
