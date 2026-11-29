@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.20.15
+// @version      4.20.16
 // @description  Ink Leitor: Painel 2.0 responsivo, leitura automática, OCR/TTS, preparo inteligente, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.20.15';
+    const VERSION = '4.20.16';
 
     /* 4.13.10: programa de PC — "Atualizar" sem fechar o programa.
        O botão Atualizar guarda o arquivo novo no navegador do programa e recarrega a página;
@@ -4283,11 +4283,11 @@
         vals.forEach(v => { const s = document.createElement('span'); s.style.height = Math.max(6, Math.round(v / mx * 100)) + '%'; s.title = fmtT(v); bars.appendChild(s); });
         box.appendChild(bars);
     }
-    // Missões de evento: detector genérico. Examina documento, iframes same-origin
-    // e shadow roots abertos, pois alguns eventos são renderizados fora do DOM principal.
+    // Missões de evento: classifica objetivos por tipo e nunca mistura HQs com páginas.
     const EVENT_MISSIONS = { items: [], target: 0, active: false, lastScan: 0 };
-    const EVENT_READ_RE = /\b(ler|leia|leitura|read|reading)\b/i;
-    const EVENT_PAGE_RE = /(?:\b(?:ler|leia|read|reading)\b[^0-9]{0,65}(\d{1,4})\s*(?:p[aá]g(?:ina)?s?|pages?)|(\d{1,4})\s*(?:p[aá]g(?:ina)?s?|pages?)[^.!]{0,65}\b(?:ler|leia|read|reading)\b)/i;
+    const EVENT_PAGE_RE = /(?:\b(?:ler|leia|leitura|read|reading)\b[^\d]{0,90}(\d{1,4})\s*(?:p[aá]g(?:ina)?s?|pages?)|(\d{1,4})\s*(?:p[aá]g(?:ina)?s?|pages?)[^.!]{0,90}\b(?:ler|leia|leitura|read|reading)\b)/i;
+    const EVENT_BOOK_RE = /\b(?:terminar|termine|concluir|conclua|finalizar|finalize|complete|finish)\b[^.!]{0,90}\b(\d{1,3})\s*(?:hqs?|quadrinhos|mangas?|mang[aá]s|volumes?|edi[cç][oõ]es|issues?|comics?|books?)\b|\b(\d{1,3})\s*(?:hqs?|quadrinhos|mangas?|mang[aá]s|volumes?|edi[cç][oõ]es|issues?|comics?|books?)\b[^.!]{0,90}\b(?:terminar|concluir|finalizar|complete|finish)\b/i;
+    const EVENT_MISSION_HINT = /\b(?:miss[aã]o|mission|ler|leia|leitura|read|reading|terminar|termine|concluir|conclua|finalizar|complete|finish|fac[cç][aã]o|faction|her[oó]i|hero|cole[cç][aã]o|collection)\b/i;
     function eventScanRoots() {
         const roots = [], seen = new Set();
         const add = root => {
@@ -4303,53 +4303,56 @@
         add(document);
         return roots;
     }
+    function eventProgress(text, candidate, goal) {
+        let current = null;
+        const fraction = String(text || '').match(/(?:^|\D)(\d{1,4})\s*\/\s*(\d{1,4})(?:\D|$)/);
+        if (fraction && Number(fraction[2]) === goal && Number(fraction[1]) <= goal) current = Number(fraction[1]);
+        let progress = null;
+        try { progress = candidate.querySelector('progress,[role="progressbar"]'); } catch (e) { }
+        if (progress) {
+            const max = Number(progress.max || progress.getAttribute('aria-valuemax') || goal);
+            const val = Number(progress.value ?? progress.getAttribute('aria-valuenow'));
+            if (Number.isFinite(val) && Number.isFinite(max) && max > 0) current = Math.min(goal, Math.max(0, Math.round(val / max * goal)));
+        }
+        return current;
+    }
     function scanEventMissions(force = false) {
         const now = Date.now();
         if (!force && now - EVENT_MISSIONS.lastScan < 1800) return EVENT_MISSIONS.items;
         EVENT_MISSIONS.lastScan = now;
         const found = [], seen = new Set();
         for (const root of eventScanRoots()) {
-            let walker;
-            try { walker = (root.ownerDocument || document).createTreeWalker(root, NodeFilter.SHOW_TEXT); } catch (e) { continue; }
-            let node;
-            while ((node = walker.nextNode())) {
-                const phrase = (node.nodeValue || '').replace(/\s+/g, ' ').trim();
-                if (!phrase || phrase.length > 180 || !EVENT_READ_RE.test(phrase)) continue;
-                const match = phrase.match(EVENT_PAGE_RE);
-                if (!match) continue;
-                const goal = Number(match[1] || match[2]);
+            let elements = [];
+            try { elements = root.querySelectorAll('li,article,[role="listitem"],[class*="mission" i],[class*="quest" i],[class*="task" i],div,section'); } catch (e) { continue; }
+            for (const el of elements) {
+                if (el.closest && el.closest('#ink-panel')) continue;
+                let raw = '';
+                try { raw = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim(); } catch (e) { }
+                if (!raw || raw.length < 5 || raw.length > 650 || !EVENT_MISSION_HINT.test(raw)) continue;
+                const pageMatch = raw.match(EVENT_PAGE_RE);
+                const bookMatch = raw.match(EVENT_BOOK_RE);
+                if (!pageMatch && !bookMatch) continue;
+                // Prefere o menor cartão que ainda contenha a descrição e o contador.
+                let parentText = '';
+                try { parentText = (el.parentElement?.innerText || el.parentElement?.textContent || '').replace(/\s+/g, ' ').trim(); } catch (e) { }
+                if (parentText && parentText.length <= 650 && parentText.length > raw.length &&
+                    ((pageMatch && EVENT_PAGE_RE.test(parentText)) || (bookMatch && EVENT_BOOK_RE.test(parentText)))) continue;
+                try { if (el.getClientRects && !el.getClientRects().length) continue; } catch (e) { }
+                const type = bookMatch ? 'books' : 'pages';
+                const goal = Number(bookMatch ? (bookMatch[1] || bookMatch[2]) : (pageMatch[1] || pageMatch[2]));
                 if (!goal || goal > 10000) continue;
-                let el = node.parentElement, candidate = null, raw = '';
-                // Sobe até encontrar o menor cartão que contenha título + progresso.
-                for (let depth = 0; el && depth < 7; depth++, el = el.parentElement) {
-                    if (el.closest && el.closest('#ink-panel')) break;
-                    let text = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
-                    if (text.length > 900) continue;
-                    if (EVENT_READ_RE.test(text) && EVENT_PAGE_RE.test(text)) {
-                        candidate = el; raw = text;
-                        if (text.length >= 35) break;
-                    }
-                }
-                if (!candidate) continue;
-                try { if (candidate.getClientRects && !candidate.getClientRects().length) continue; } catch (e) { }
-                let current = null;
-                const fraction = raw.match(/(?:^|\D)(\d{1,4})\s*\/\s*(\d{1,4})(?:\D|$)/);
-                if (fraction && Number(fraction[2]) === goal) current = Math.min(goal, Number(fraction[1]));
-                const progress = candidate.querySelector && candidate.querySelector('progress,[role="progressbar"]');
-                if (progress) {
-                    const max = Number(progress.max || progress.getAttribute('aria-valuemax') || goal);
-                    const val = Number(progress.value ?? progress.getAttribute('aria-valuenow'));
-                    if (Number.isFinite(val) && Number.isFinite(max) && max > 0) current = Math.min(goal, Math.round(val / max * goal));
-                }
-                const title = raw.slice(0, 180);
-                const key = `${title.toLowerCase()}:${goal}`;
+                const current = eventProgress(raw, el, goal);
+                const requiresContext = /(fac[cç][aã]o|faction|her[oó]i|hero|cole[cç][aã]o|collection)/i.test(raw);
+                const key = `${type}:${raw.toLowerCase()}:${goal}`;
                 if (seen.has(key)) continue;
                 seen.add(key);
-                const requiresContext = /(fac[cç][aã]o|faction|her[oó]i espec[ií]fico|specific hero|cole[cç][aã]o|collection)/i.test(raw);
-                found.push({ title, goal, current, remaining: current == null ? null : Math.max(0, goal - current), eligible: true, requiresContext });
-                if (found.length >= 30) break;
+                found.push({ type, title: raw.slice(0, 180), goal, current,
+                    remaining: current == null ? null : Math.max(0, goal - current),
+                    eligible: type === 'pages' && !requiresContext,
+                    requiresContext });
+                if (found.length >= 40) break;
             }
-            if (found.length >= 30) break;
+            if (found.length >= 40) break;
         }
         EVENT_MISSIONS.items = found;
         paintEventMissions();
@@ -4363,21 +4366,28 @@
         const items = EVENT_MISSIONS.items;
         box.textContent = '';
         if (!items.length) {
-            status.textContent = 'Abra a aba do evento e deixe as missões visíveis para detectar as metas de leitura.';
+            status.textContent = 'Abra a aba do evento e deixe os cartões de missão visíveis para detectar os objetivos.';
             if (start) start.disabled = true;
             return;
         }
-        const today = (cfg.stats.days[dkey()] || {}).pages || 0;
-        const goals = items.filter(x => x.remaining !== 0 && x.eligible);
-        const maxRemaining = goals.reduce((m, x) => Math.max(m, x.remaining == null ? Math.max(0, x.goal - today) : x.remaining), 0);
-        const contextual = items.filter(x => x.requiresContext).length;
-        status.textContent = `${items.length} missão(ões) de leitura detectada(s) · ${maxRemaining} página(s) estimadas${contextual ? ` · ${contextual} exigem abrir a HQ/facção correta` : ''}`;
-        if (start) { start.disabled = maxRemaining <= 0; start.textContent = EVENT_MISSIONS.active ? '⏸ Parar missões' : '▶ Ler para cumprir missões'; }
+        const pages = items.filter(x => x.type === 'pages');
+        const books = items.filter(x => x.type === 'books');
+        const actionable = pages.filter(x => x.eligible && x.remaining != null && x.remaining > 0);
+        const maxRemaining = actionable.reduce((m, x) => Math.max(m, x.remaining), 0);
+        status.textContent = `${items.length} objetivo(s) detectado(s): ${pages.length} de páginas · ${books.length} de conclusão de HQ`;
+        if (start) {
+            start.disabled = !EVENT_MISSIONS.active && maxRemaining <= 0;
+            start.textContent = EVENT_MISSIONS.active ? '⏸ Parar missões' : '▶ Ler para cumprir missões';
+        }
         items.forEach(item => {
             const row = document.createElement('div');
             row.className = 'ia-mstat';
-            const prog = item.current == null ? `Meta: ${item.goal} páginas · progresso não exposto pelo evento` : `${item.current}/${item.goal} páginas`;
-            row.textContent = `${item.title.slice(0, 110)} — ${prog}`;
+            let detail;
+            if (item.type === 'books') detail = item.current == null ? `Meta: concluir ${item.goal} HQ(s) · exige finalizar HQ(s)` : `${item.current}/${item.goal} HQ(s) concluída(s) · restante: ${item.remaining}`;
+            else if (item.current == null) detail = `Meta: ${item.goal} páginas · progresso oficial não disponível; automação não será iniciada`;
+            else detail = `${item.current}/${item.goal} páginas · faltam ${item.remaining}`;
+            if (item.requiresContext) detail += ' · abra a HQ/facção exigida';
+            row.textContent = `${item.title.slice(0, 110)} — ${detail}`;
             box.appendChild(row);
         });
     }
@@ -4388,14 +4398,19 @@
             paintEventMissions(); return;
         }
         const items = scanEventMissions(true);
-        if (!items.length) { setStatus('Abra o evento e deixe as missões visíveis para detectar as metas.'); return; }
+        if (!items.length) { setStatus('Abra o evento e deixe os cartões de missão visíveis para detectar os objetivos.'); return; }
+        const actionable = items.filter(x => x.type === 'pages' && x.eligible && x.remaining != null && x.remaining > 0);
+        const remaining = actionable.reduce((m, x) => Math.max(m, x.remaining), 0);
+        if (remaining <= 0) {
+            const hasUnknown = items.some(x => x.type === 'pages' && x.remaining == null);
+            setStatus(hasUnknown ? 'O evento não expôs o progresso oficial das páginas. Atualize o evento ou confira o contador antes de iniciar.' : 'Não há meta de páginas com progresso confirmado para automatizar. Metas de conclusão de HQ precisam ser finalizadas no fluxo normal.');
+            return;
+        }
         const today = (cfg.stats.days[dkey()] || {}).pages || 0;
-        const remaining = items.filter(x => x.eligible).reduce((m, x) => Math.max(m, x.remaining == null ? Math.max(0, x.goal - today) : x.remaining), 0);
-        if (remaining <= 0) { setStatus('✓ Metas de leitura detectadas já concluídas. Confira a coleta no evento.'); return; }
         EVENT_MISSIONS.target = today + remaining;
         EVENT_MISSIONS.active = true;
         if (!running) mainLoop();
-        setStatus(`🎯 Leitura para missões iniciada · meta local ${EVENT_MISSIONS.target} páginas hoje`);
+        setStatus(`🎯 Leitura iniciada · ${remaining} página(s) restantes conforme o contador do evento; a conclusão de HQs é acompanhada separadamente.`);
         paintEventMissions();
     }
 
@@ -4416,7 +4431,7 @@
             const pages = (cfg.stats.days[dkey()] || {}).pages || 0;
             if (pages >= EVENT_MISSIONS.target) {
                 EVENT_MISSIONS.active = false; EVENT_MISSIONS.target = 0;
-                stop('✓ Meta de leitura para as missões atingida. Confira e colete as recompensas no evento.');
+                stop('✓ Meta local de leitura atingida. Atualize o evento e confirme o progresso oficial antes de coletar recompensas.');
                 scanEventMissions();
             }
         }
@@ -4577,6 +4592,12 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.20.16", "d": "2026-11-29", "t": [
+            "Separadas missões de leitura de páginas e missões de conclusão de HQs/volumes",
+            "O detector reconhece objetivos como Terminar 2 HQs e apresenta o progresso sem convertê-los em páginas",
+            "A automação de leitura só inicia com progresso de páginas exposto pelo evento; metas sem contador e metas de conclusão de HQ não iniciam leitura genérica",
+            "O encerramento informa que a meta local precisa ser confirmada no contador oficial do evento"
+        ] },
         { "v": "4.20.15", "d": "2026-11-29", "t": [
             "Corrigida a detecção de missões: agora examina cartões menores, iframes de mesma origem e shadow roots abertos",
             "Reconhecimento de metas de leitura com variações de texto e progresso exposto em barras ou frações",
