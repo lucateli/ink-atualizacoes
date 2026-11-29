@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.20.32
+// @version      4.20.33
 // @description  Ink Leitor: Painel 2.0 responsivo, leitura automática, OCR/TTS, preparo inteligente, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.20.32';
+    const VERSION = '4.20.33';
 
     /* Atualização persistente para PC e APK Android.
        O botão Atualizar guarda o script novo no localStorage e recarrega a página;
@@ -4789,6 +4789,16 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.20.33", "d": "2026-11-29", "t": [
+            "A janela O que há de novo passa a mostrar as versões 4.20.31 e 4.20.32, que estavam sem registro"
+        ] },
+        { "v": "4.20.32", "d": "2026-11-29", "t": [
+            "Corrigida a rolagem automática: durante o Ler sozinho, o painel do Ink não rola mais para baixo sozinho quando está por cima do centro da tela",
+            "A leitura passa a rolar apenas a página do quadrinho, ignorando o painel e os demais elementos do próprio Ink"
+        ] },
+        { "v": "4.20.31", "d": "2026-11-29", "t": [
+            "Corrigido: ao preparar o capítulo ou restaurar o preparo anterior, a leitura em voz alta agora é realmente parada antes de começar"
+        ] },
         { "v": "4.20.28", "d": "2026-11-29", "t": [
             "No Android, Atualizar baixa content.js imediatamente em vez de esperar por uma extensão/bridge que não responde",
             "Aviso explica que instalação automática exige suporte do APK"
