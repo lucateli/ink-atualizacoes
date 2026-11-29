@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.20.33
+// @version      4.20.34
 // @description  Ink Leitor: Painel 2.0 responsivo, leitura automática, OCR/TTS, preparo inteligente, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.20.33';
+    const VERSION = '4.20.34';
 
     /* Atualização persistente para PC e APK Android.
        O botão Atualizar guarda o script novo no localStorage e recarrega a página;
@@ -4789,6 +4789,9 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.20.34", "d": "2026-11-29", "t": [
+            "O controle de velocidade do Ler sozinho agora fica logo abaixo do botão de ler, com o nome Velocidade da leitura, em vez de ficar escondido no fim da aba"
+        ] },
         { "v": "4.20.33", "d": "2026-11-29", "t": [
             "A janela O que há de novo passa a mostrar as versões 4.20.31 e 4.20.32, que estavam sem registro"
         ] },
@@ -5744,6 +5747,12 @@ border-color:#60765e;box-shadow:0 8px 28px rgba(0,0,0,.62),0 0 0 1px rgba(145,18
   <div class="ia-pane" data-pane="read">
     <button class="ia-cont" id="ink-cont" hidden><span></span></button>
     <button class="ia-go" id="ink-go">${ICO.play}<span>Ler sozinho</span></button>
+    <div class="ia-sec">Velocidade da leitura</div>
+    <div class="ia-row ia-step">
+      <button class="ia-chip" id="ink-spd-" aria-label="Diminuir velocidade">−</button>
+      <span class="ia-val" id="ink-spd">1.5×</span>
+      <button class="ia-chip" id="ink-spd+" aria-label="Aumentar velocidade">+</button>
+    </div>
     <details class="ia-fold" id="ink-event-missions" open>
       <summary>🎯 Missões de eventos</summary>
       <div id="ink-event-missions-status" class="ia-mstat">Detectando missões de leitura…</div>
@@ -5768,11 +5777,6 @@ border-color:#60765e;box-shadow:0 8px 28px rgba(0,0,0,.62),0 0 0 1px rgba(145,18
       <div id="ink-queue-status" class="ia-mstat"></div><div id="ink-queue-list" class="ia-music-list"></div>
       <div class="ia-sec">Atalhos: Alt+Shift+I iniciar · K parar · J continuar</div>
     </details>
-    <div class="ia-row ia-step">
-      <button class="ia-chip" id="ink-spd-" aria-label="Diminuir">−</button>
-      <span class="ia-val" id="ink-spd">1.5×</span>
-      <button class="ia-chip" id="ink-spd+" aria-label="Aumentar">+</button>
-    </div>
     <div class="ia-grid four">
       <button class="ia-chip" id="ink-manga">${ICO.book}<span>Mangá</span></button>
       <button class="ia-chip" id="ink-auto">✓<span>Auto-próx</span></button>
