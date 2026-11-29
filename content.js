@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.20.24
+// @version      4.20.25
 // @description  Ink Leitor: Painel 2.0 responsivo, leitura automática, OCR/TTS, preparo inteligente, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.20.24';
+    const VERSION = '4.20.25';
 
     /* 4.13.10: programa de PC — "Atualizar" sem fechar o programa.
        O botão Atualizar guarda o arquivo novo no navegador do programa e recarrega a página;
@@ -4702,6 +4702,10 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.20.25", "d": "2026-11-29", "t": [
+            "Painel no celular mais compacto: reduzidos a altura máxima e o espaço ocupado pela navegação",
+            "Controles e recursos continuam acessíveis pela rolagem interna, sem alterar o layout do computador"
+        ] },
         { "v": "4.20.24", "d": "2026-11-29", "t": [
             "Corrigida a identificação da versão no cabeçalho do userscript, que estava diferente da versão interna",
             "Mantida a proteção da leitura automática contra encerramento prematuro após falhas temporárias de avanço"
@@ -5542,6 +5546,32 @@ border-color:#60765e;box-shadow:0 8px 28px rgba(0,0,0,.62),0 0 0 1px rgba(145,18
   #ink-panel:not(.min){width:calc(100vw - 10px)!important;max-width:calc(100vw - 10px)!important;right:5px!important;padding:7px!important}
   #ink-panel:not(.min) .ia-row>.ia-chip{flex-basis:105px}
   #ink-panel:not(.min) .ia-grid.four{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+
+/* 4.20.25 — painel compacto em telas de celular; o conteúdo continua rolável */
+@media(max-width:700px),(pointer:coarse){
+  #ink-panel:not(.min),#ink-panel.mob:not(.min){
+    box-sizing:border-box!important;
+    width:min(380px,calc(100vw - 32px))!important;
+    max-width:calc(100vw - 32px)!important;
+    right:16px!important;
+    max-height:min(64dvh,calc(100dvh - 24px))!important;
+    padding:8px!important;
+    border-radius:15px!important
+  }
+  #ink-panel:not(.min) #ink-body{
+    height:min(54dvh,calc(64dvh - 68px))!important;
+    min-height:170px!important;
+    max-height:calc(64dvh - 68px)!important;
+    gap:5px!important
+  }
+  #ink-panel:not(.min) .ia-head{min-height:36px!important;padding:1px 2px 6px!important;gap:6px!important}
+  #ink-panel:not(.min) .ia-title{font-size:15px!important}
+  #ink-panel:not(.min) .ia-ib{width:32px!important;height:32px!important}
+  #ink-panel:not(.min) .ia-status{min-height:24px!important;max-height:34px!important;padding:4px 7px!important;font-size:10px!important}
+  #ink-panel:not(.min) .ia-tab{min-height:38px!important}
+  #ink-panel:not(.min) .ia-go{height:42px!important;min-height:42px!important;font-size:13px!important}
+  #ink-panel:not(.min) .ia-chip{min-height:35px!important;font-size:12px!important}
 }
 
 `;
