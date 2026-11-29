@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.20.25
+// @version      4.20.26
 // @description  Ink Leitor: Painel 2.0 responsivo, leitura automática, OCR/TTS, preparo inteligente, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.20.25';
+    const VERSION = '4.20.26';
 
     /* 4.13.10: programa de PC — "Atualizar" sem fechar o programa.
        O botão Atualizar guarda o arquivo novo no navegador do programa e recarrega a página;
@@ -4702,6 +4702,10 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.20.26", "d": "2026-11-29", "t": [
+            "Após atualizar pelo app no celular, o leitor recarrega automaticamente para aplicar a versão nova, como no PC",
+            "Mostra aviso de reinicialização antes de reabrir a página do leitor"
+        ] },
         { "v": "4.20.25", "d": "2026-11-29", "t": [
             "Painel no celular mais compacto: reduzidos a altura máxima e o espaço ocupado pela navegação",
             "Controles e recursos continuam acessíveis pela rolagem interna, sem alterar o layout do computador"
