@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.20.35
+// @version      4.20.37
 // @description  Ink Leitor: Painel 2.0 responsivo, leitura automática, OCR/TTS, preparo inteligente, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.20.35';
+    const VERSION = '4.20.37';
 
     /* Atualização persistente para PC e APK Android.
        O botão Atualizar guarda o script novo no localStorage e recarrega a página;
@@ -3010,16 +3010,22 @@
         }
     }
 
-    // 4.20.35: no modo missões a leitura nunca passa deste ritmo (≈2 s por página), para o site contar as páginas
-    const MISSION_MAX_SPEED = 1;
-    const effSpeed = () => { const v = cfg.speed || 1; return (typeof EVENT_MISSIONS !== 'undefined' && EVENT_MISSIONS.active) ? Math.min(v, MISSION_MAX_SPEED) : v; };
+    // 4.20.37: mantém cada página por cerca de 5 s antes de avançar,
+    // tanto no Ler sozinho quanto no modo de missões, dando tempo ao Ink
+    // para processar a leitura. O avanço continua dependendo do leitor do site.
+    const SAFE_PAGE_DWELL_MS = 5000;
+    const MISSION_MAX_SPEED = 0.4;
+    const effSpeed = () => {
+        const v = cfg.speed || 1;
+        return (typeof EVENT_MISSIONS !== 'undefined' && EVENT_MISSIONS.active)
+            ? Math.min(v, MISSION_MAX_SPEED) : v;
+    };
     function dwellFor(st) {
-        const sp = effSpeed();
-        let ms = 2000 * Math.exp(gauss() * 0.22);
-        if (st.b === 1) ms += rnd(500, 1200);
-        if (st.b && st.b === st.bt) ms += rnd(100, 400);
-        if (Math.random() < 0.04) ms += rnd(1500, 3500);
-        return Math.min(9000, Math.max(300, ms / sp));
+        let ms = SAFE_PAGE_DWELL_MS * Math.exp(gauss() * 0.12);
+        if (st.b === 1) ms += rnd(300, 700);
+        if (st.b && st.b === st.bt) ms += rnd(200, 500);
+        if (Math.random() < 0.025) ms += rnd(1000, 2000);
+        return Math.min(9000, Math.max(4000, ms));
     }
     const userIdle = () => Date.now() - lastUser > 1800;
     const paused = () => document.hidden || BubbleSorter.isOpen || !userIdle();
@@ -4553,7 +4559,7 @@
         EVENT_MISSIONS.target = today + remaining;
         EVENT_MISSIONS.active = true;
         if (!running) mainLoop();
-        setStatus(`🎯 Leitura iniciada · ${remaining} página(s) restantes conforme o contador do evento; a conclusão de HQs é acompanhada separadamente. Velocidade limitada a ${MISSION_MAX_SPEED}× nas missões.`);
+        setStatus(`🎯 Leitura iniciada · ${remaining} página(s) restantes conforme o contador do evento; a conclusão de HQs é acompanhada separadamente. Ritmo seguro: cerca de 5 s por página para o Ink registrar.`);
         paintEventMissions();
     }
 
@@ -4793,7 +4799,7 @@
     /*CL_START*/
     const CHANGELOG = [
         { "v": "4.20.35", "d": "2026-11-29", "t": [
-            "Ler para cumprir missões agora usa no máximo a velocidade 1× (cerca de 2 s por página), mesmo que a velocidade escolhida seja maior; fora das missões a velocidade escolhida continua valendo"
+            "Leitura automática mantém cada página por cerca de 5 s, inclusive no modo de missões, para dar tempo ao Ink de registrar"
         ] },
         { "v": "4.20.34", "d": "2026-11-29", "t": [
             "O controle de velocidade do Ler sozinho agora fica logo abaixo do botão de ler, com o nome Velocidade da leitura, em vez de ficar escondido no fim da aba"
