@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.20.9
-// @description  Ink Leitor: leitura automática, OCR/TTS, preparo inteligente, fila de capítulos, histórico, metas e backup
+// @version      4.20.11
+// @description  Ink Leitor: Painel 2.0 responsivo, leitura automática, OCR/TTS, preparo inteligente, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
 // @run-at       document-idle
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.20.9';
+    const VERSION = '4.20.11';
 
     /* 4.13.10: programa de PC — "Atualizar" sem fechar o programa.
        O botão Atualizar guarda o arquivo novo no navegador do programa e recarrega a página;
@@ -4434,6 +4434,16 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.20.11", "d": "2026-11-28", "t": [
+            "Painel 2.0 reconstruído com identidade visual Avengers: Doomsday em acabamento verde metálico e grafite",
+            "Navegação lateral no computador e barra inferior no celular, com conteúdo organizado e responsivo",
+            "Preservadas as funções existentes, os identificadores dos controles e os mecanismos do organizador"
+        ] },
+        { "v": "4.20.10", "d": "2026-11-28", "t": [
+            "Corrigida a aplicação das skins: a seleção agora funciona independentemente do botão legado Menina",
+            "Impedida a classe visual antiga boy de sobrescrever as cores das skins selecionadas",
+            "O painel e a janela de novidades passam a aplicar a mesma skin ativa imediatamente"
+        ] },
         { "v": "4.20.9", "d": "2026-11-28", "t": [
             "Corrigida a detecção do layout do painel em dispositivos com toque, inclusive tablets e computadores com tela sensível ao toque",
             "O painel agora atualiza o layout automaticamente ao redimensionar a janela ou girar o celular/tablet",
@@ -4732,8 +4742,8 @@
     }
     function newsTheme() {
         const n = $('ink-news'); if (!n) return;
-        n.classList.toggle('boy', !cfg.girl);
-        SKINS.forEach(k => n.classList.toggle('skin-' + k.id, cfg.girl && curSkin().id === k.id));
+        n.classList.toggle('boy', !cfg.girl && curSkin().id === 'gato');
+        SKINS.forEach(k => n.classList.toggle('skin-' + k.id, curSkin().id === k.id));
     }
     function closeNews() {
         const n = $('ink-news'); if (n) n.remove();
@@ -5079,6 +5089,65 @@ border-color:#60765e;box-shadow:0 8px 28px rgba(0,0,0,.62),0 0 0 1px rgba(145,18
   #ink-panel .ia-skin{min-height:36px}
 }
 
+/* 4.20.11 — Painel 2.0: Avengers Doomsday, navegação lateral no PC e inferior no celular */
+#ink-panel{
+  --ib-bg:#080d0a;--ib-card:#17221b;--ib-line:#53644f;--ib-txt:#edf2e9;--ib-dim:#aab8a8;--ib-ac:#78975f;
+  width:min(760px,calc(100vw - 32px));max-height:min(86dvh,900px);right:18px;bottom:18px;
+  padding:12px;border:1px solid #71836a;border-radius:20px;
+  background:radial-gradient(ellipse at 100% 0%,rgba(133,165,103,.2),transparent 38%),linear-gradient(145deg,#111a14,#080c0a 78%);
+  box-shadow:0 18px 60px rgba(0,0,0,.72),0 0 0 1px rgba(190,210,175,.08),inset 0 1px rgba(235,245,225,.12);
+  color:var(--ib-txt);font-size:13px;backdrop-filter:blur(18px)
+}
+#ink-panel.skin-doomsday{--ib-bg:#080d0a;--ib-card:#17221b;--ib-line:#53644f;--ib-txt:#edf2e9;--ib-dim:#aab8a8;--ib-ac:#78975f}
+#ink-panel .ia-head{min-height:42px;padding:2px 3px 9px;border-bottom:1px solid rgba(160,185,145,.2);gap:8px}
+#ink-panel .ia-title{font-size:17px;letter-spacing:.35px;color:#c1d7a7;text-shadow:0 0 14px rgba(147,190,105,.25)}
+#ink-panel .ia-ib{width:34px;height:34px;border:1px solid rgba(160,185,145,.25);background:linear-gradient(145deg,#263329,#111813);border-radius:10px}
+#ink-panel #ink-body{display:grid;grid-template-columns:148px minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr);grid-template-areas:"update update" "status status" "nav content";gap:9px 12px;min-height:320px;height:min(690px,calc(86dvh - 70px));max-height:calc(min(86dvh,900px) - 70px)}
+#ink-panel #ink-upd{grid-area:update;min-width:0}
+#ink-panel .ia-status{grid-area:status;min-height:30px;height:auto;max-height:54px;margin:0;padding:7px 10px;border:1px solid rgba(160,185,145,.17);border-radius:10px;background:rgba(20,31,23,.82);font-size:11.5px}
+#ink-panel .ia-tabs{grid-area:nav;display:flex;flex-direction:column;align-self:start;gap:6px;margin:0;padding:7px;border:1px solid rgba(160,185,145,.2);border-radius:13px;background:rgba(10,16,12,.78)}
+#ink-panel .ia-tab{justify-content:flex-start;flex-direction:row;gap:10px;min-height:43px;padding:0 12px;border:1px solid transparent;border-radius:9px;color:#b9c7b2;font-size:12.5px;font-weight:750;letter-spacing:.15px}
+#ink-panel .ia-tab span{display:inline}
+#ink-panel .ia-tab.on{color:#f5faef;background:linear-gradient(135deg,#607d4c,#344b36);border-color:#819b70;box-shadow:inset 0 1px rgba(255,255,255,.14),0 4px 14px rgba(0,0,0,.22)}
+#ink-panel .ia-pane{grid-area:content;min-width:0;min-height:0;max-height:100%;overflow:auto;overscroll-behavior:contain;padding:2px 4px 8px 0;scrollbar-width:thin;scrollbar-color:#53644f transparent}
+#ink-panel .ia-pane.hide{display:none}
+#ink-panel .ia-pane.ghost{position:absolute;left:-9999px;top:0;width:220px;visibility:hidden;overflow:visible}
+#ink-panel .ia-go{min-height:46px;height:46px;border-radius:12px;background:linear-gradient(135deg,#688b53,#38543b);border:1px solid #829b70;box-shadow:inset 0 1px rgba(255,255,255,.13),0 4px 14px rgba(0,0,0,.28);font-size:14px}
+#ink-panel .ia-chip,#ink-panel .ia-skin{border:1px solid rgba(145,173,132,.22);background:linear-gradient(145deg,rgba(37,53,40,.92),rgba(19,29,22,.95));color:#e8efe3}
+#ink-panel .ia-chip{min-height:38px;border-radius:10px}
+#ink-panel .ia-sec{color:#b9c8ad;font-size:10px;letter-spacing:1px;margin-top:13px}
+#ink-panel .ia-fold{border-top-color:rgba(158,185,142,.24)}
+#ink-panel .ia-fold>summary{min-height:38px}
+#ink-panel .ia-skins{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+#ink-panel .ia-skin{min-height:42px;padding:7px 9px}
+#ink-panel .ia-skin.on{border-color:#a2bd8b;background:linear-gradient(135deg,rgba(104,139,83,.48),rgba(42,65,46,.8));box-shadow:inset 0 0 0 1px #78975f}
+#ink-panel .ia-prep-progress-track span{background:linear-gradient(90deg,#78975f,#c1d7a7)}
+#ink-panel button:focus-visible,#ink-panel input:focus-visible,#ink-panel select:focus-visible,#ink-panel textarea:focus-visible{outline:2px solid #c1d7a7;outline-offset:2px}
+#ink-panel.min{width:auto;max-height:none;padding:7px}
+@media(max-width:700px),(pointer:coarse){
+  #ink-panel,#ink-panel.mob{width:min(620px,calc(100vw - 12px));max-height:min(88dvh,900px);right:6px;bottom:max(6px,env(safe-area-inset-bottom));padding:9px;border-radius:17px}
+  #ink-panel #ink-body{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr) auto;grid-template-areas:"update" "status" "content" "nav";gap:6px;height:min(78dvh,calc(88dvh - 62px));min-height:250px;max-height:calc(min(88dvh,900px) - 62px)}
+  #ink-panel .ia-tabs{grid-area:nav;position:sticky;z-index:4;bottom:0;order:5;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));flex-direction:row;gap:4px;margin:0;padding:5px;padding-bottom:max(5px,env(safe-area-inset-bottom));border:1px solid rgba(160,185,145,.25);border-radius:13px;background:rgba(7,12,9,.97);box-shadow:0 -8px 22px rgba(0,0,0,.3)}
+  #ink-panel .ia-status{max-height:42px;min-height:27px;padding:5px 8px;font-size:10.5px}
+  #ink-panel .ia-pane{grid-area:content;max-height:100%;padding:1px 2px 8px 0}
+  #ink-panel .ia-tab{justify-content:center;flex-direction:column;gap:1px;min-height:43px;padding:3px 1px;font-size:10.5px;white-space:normal}
+  #ink-panel .ia-tab span{display:block;font-size:10px}
+  #ink-panel .ia-skins{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #ink-panel .ia-go{min-height:46px}
+  #ink-panel .ia-chip{min-height:40px}
+  #ink-panel.min{width:auto}
+}
+@media(max-width:380px){
+  #ink-panel,#ink-panel.mob{width:calc(100vw - 10px);right:5px;padding:7px}
+  #ink-panel .ia-tab{font-size:9.5px}
+  #ink-panel .ia-tab span{font-size:9px}
+}
+@media(prefers-reduced-motion:no-preference){
+  #ink-panel .ia-tab,#ink-panel .ia-chip,#ink-panel .ia-skin{transition:background .16s ease,border-color .16s ease,transform .16s ease}
+  #ink-panel .ia-tab:hover,#ink-panel .ia-chip:hover,#ink-panel .ia-skin:hover{border-color:rgba(193,215,167,.65);filter:brightness(1.12)}
+}
+
+
 `;
 
     function injectCSS() {
@@ -5125,12 +5194,12 @@ border-color:#60765e;box-shadow:0 8px 28px rgba(0,0,0,.62),0 0 0 1px rgba(145,18
 <div id="ink-body">
   <div id="ink-upd" hidden></div>
   <div class="ia-status" id="ink-status" role="status"></div>
-  <div class="ia-tabs">
-    <button class="ia-tab" data-tab="read">📖 Ler</button>
-    <button class="ia-tab" data-tab="music">🎵 Música</button>
-    <button class="ia-tab" data-tab="tune">🎚 Ajustes</button>
-    <button class="ia-tab" data-tab="more">⚙ Mais</button>
-  </div>
+  <nav class="ia-tabs" aria-label="Navegação principal">
+    <button class="ia-tab" data-tab="read" type="button" role="tab" aria-label="Início e leitura">📖 <span>Ler</span></button>
+    <button class="ia-tab" data-tab="music" type="button" role="tab" aria-label="Música">🎵 <span>Música</span></button>
+    <button class="ia-tab" data-tab="tune" type="button" role="tab" aria-label="Aparência e ajustes">🎚 <span>Ajustes</span></button>
+    <button class="ia-tab" data-tab="more" type="button" role="tab" aria-label="Estatísticas e ferramentas">⚙ <span>Mais</span></button>
+  </nav>
 
   <div class="ia-pane" data-pane="read">
     <button class="ia-cont" id="ink-cont" hidden><span></span></button>
@@ -5837,8 +5906,8 @@ Alt+Shift+I: iniciar preparo · K: parar · J: continuar</div>
 
     function applyTheme() {
         const u = $('ink-panel'); if (!u) return;
-        u.classList.toggle('boy', !cfg.girl);
-        SKINS.forEach(k => u.classList.toggle('skin-' + k.id, cfg.girl && curSkin().id === k.id));
+        u.classList.toggle('boy', !cfg.girl && curSkin().id === 'gato');
+        SKINS.forEach(k => u.classList.toggle('skin-' + k.id, curSkin().id === k.id));
         $$('[data-skin]', u).forEach(b => {
             const selected = b.dataset.skin === curSkin().id;
             b.classList.toggle('on', selected);
@@ -5846,9 +5915,9 @@ Alt+Shift+I: iniciar preparo · K: parar · J: continuar</div>
         });
         const t = $('ink-title');
         if (t) {
-            t.title = (cfg.girl ? curSkin().nome : 'Ink') + ' ' + VERSION;
+            t.title = curSkin().nome + ' ' + VERSION;
             if (cfg.girl) tickStart();
-            else { tickStop(); t.textContent = (cfg.girl ? curSkin().nome : 'Ink') + ' ' + VERSION; }
+            else { tickStop(); t.textContent = curSkin().nome + ' ' + VERSION; }
         }
         const g = $('ink-girl');
         if (g) g.classList.toggle('on', cfg.girl);
