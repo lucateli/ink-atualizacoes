@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.20.38
+// @version      4.20.42
 // @description  Ink Leitor: Painel 2.0 responsivo, leitura automática, OCR/TTS, preparo inteligente, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.20.38';
+    const VERSION = '4.20.42';
 
     /* Atualização persistente para PC e APK Android.
        O botão Atualizar guarda o script novo no localStorage e recarrega a página;
@@ -112,8 +112,9 @@
     const $ = id => document.getElementById(id);
     const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
     const sleep = ms => new Promise(r => setTimeout(r, ms));
+    // 4.20.42: junta rajadas de mutações do DOM (o site é React e muda o tempo todo) numa execução só
+    const coalesce = (fn, ms) => { let t = 0; return () => { if (t) return; t = setTimeout(() => { t = 0; try { fn(); } catch (e) { logErr('observer', e); } }, ms); }; };
     const rnd = (a, b) => a + Math.random() * (b - a);
-    const gauss = () => { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
     const txt = el => (el.textContent || '').replace(/\s+/g, ' ').trim();
     // 4.13.3: só mexe no DOM quando o texto realmente mudou (evita redesenhar e o painel pular)
     const setText = (el, v) => { if (el && el.textContent !== v) el.textContent = v; };
@@ -1173,7 +1174,7 @@
             { name: 'extra lento', hold: 500, steps: 20, gap: 50, pre: 520, wait: 5500, settle: 850 }
         ];
         // Começa no ritmo lento; os mesmos ajustes valem para Auto Mangá/HQ, preparo e desfazer.
-        let paceLevel = 1, paceSuccesses = 0, jumpBad = true;
+        let paceLevel = 1, paceSuccesses = 0;
 
         async function dragBy(el, dx, P) {
             const r = el.getBoundingClientRect();
@@ -1237,7 +1238,6 @@
                 const from = ord.indexOf(el);
                 if (from < 0) return -1;
                 if (from === target) return from;
-                const dir = target < from ? -1 : 1;
                 const lvl = Math.min(2, tryN + paceLevel), P = PACE[lvl];
 
                 el.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' });
@@ -2257,7 +2257,6 @@
                 if (!on) { setText(eta, ''); return; }
                 const avg = runtime.times.length ? runtime.times.reduce((a,b)=>a+b,0) / runtime.times.length : 0;
                 const left = Math.max(0, runtime.total - runtime.done);
-                const sec = avg ? Math.round(avg * left / 1000) : 0;
                 const stored = cfg.prepMetrics && cfg.prepMetrics[location.pathname];
                 const base = avg || (stored && stored.avgMs) || 0;
                 const remain = base ? fmtT(Math.round(base * left / 1000)) : 'calculando…';
@@ -3010,10 +3009,10 @@
         }
     }
 
-    // 4.20.38: cada página fica visível por 5 segundos completos antes do avanço.
-    // A espera não é cancelada quando o Ink mostra o botão de próximo capítulo.
-    // A velocidade de rolagem também fica fixa em 1x, sem seletor.
-    const SAFE_PAGE_DWELL_MS = 5000;
+    // 4.20.41: o leitor oficial usa 8 s como espera padrão no registro normal.
+    // Mantemos 10 s por página para dar margem ao registro nativo do Ink.
+    // O tempo vale tanto para o leitor por páginas quanto para a rolagem contínua.
+    const SAFE_PAGE_DWELL_MS = 10000;
     const effSpeed = () => 1;
     function dwellFor(st) { return SAFE_PAGE_DWELL_MS; }
     const userIdle = () => Date.now() - lastUser > 1800;
@@ -3035,7 +3034,7 @@
     const pathOf = h => { try { return new URL(h, location.href).pathname; } catch (e) { return ''; } };
     const normNextText = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
     const RX_END_BTN = /^(?:proxima\s+em\s+\d+\s*(?:s|seg(?:undo)?s?)|proximo\s+capitulo|next\s+chapter|chapter\s+next)$/i;
-    const RX_NEXT_LABEL = /(?:proximo\s+capitulo|proxima\s+leitura|next\s+chapter|chapter\s+next)/i;
+    const RX_NEXT_LABEL = /(?:proximo\s+capitulo|proxima\s+leitura|ler\s+a\s+proxima(?:\s+leitura)?|next\s+chapter|chapter\s+next)/i;
     let endBtnCache = null, endBtnScanAt = 0, endBtnScanPath = '';
 
     function findEndBtn() {
@@ -3071,6 +3070,22 @@
             if (visible(el)) endBtnCache = el;
         }
         return endBtnCache;
+    }
+
+    // A tela "HQ FINALIZADA" é uma página de detalhes/review, não uma página do leitor.
+    // O próprio título basta para encerrar a rolagem: comentários e recomendações nunca
+    // devem ser tratados como páginas do quadrinho. O botão "Ler a próxima" é procurado
+    // separadamente e só é usado quando Auto-próx está ligado.
+    function isFinishedWorkLanding() {
+        // 4.20.42: só olha elementos do SITE. Antes lia o texto da página inteira, e o próprio
+        // painel do Ink escreve "✓ HQ finalizada…" no status, o que travava o início da leitura seguinte.
+        try {
+            for (const el of document.querySelectorAll('.pre-read__kicker,.reader-celebrate__label')) {
+                if (el.closest && el.closest('#ink-panel,#ink-news,#ink-order,#ink-dbg')) continue;
+                if (/^\s*(?:HQ\s+FINALIZADA|VOLUME\s+FINALIZADO)\s*$/i.test(el.textContent || '')) return true;
+            }
+        } catch (e) { }
+        return false;
     }
 
     function findNextEl() {
@@ -3249,12 +3264,59 @@
     }
     const ANX_LBL = ['Ansiedade', 'Ans. normal', 'Ans. crônica'];
 
+    // Identifica a página realmente visível no modo de rolagem.
+    // Primeiro usa o elemento/imagem sob o centro da leitura (o Ink usa
+    // .reader-scroll__page[data-page]); só recorre ao contador textual quando
+    // não existe uma imagem identificável. Assim, contador atrasado não faz
+    // duas imagens diferentes compartilharem o mesmo período de espera.
+    function scrollPageToken(st, el, mode) {
+        let list = [];
+        try { list = document.elementsFromPoint(innerWidth / 2, innerHeight * 0.45); } catch (e) { }
+        const own = '#ink-panel,#ink-eye-el,#ink-news,#ink-order,#ink-dbg,#ink-auto-row';
+        for (const hit of list) {
+            if (!hit || hit === document.body || hit === document.documentElement) continue;
+            if (hit.closest && hit.closest(own)) continue;
+
+            // O leitor contínuo oficial marca cada página como .reader-scroll__page
+            // e mantém o índice em data-page. Use também a origem da imagem como
+            // segunda chave para cobrir leitores/layouts sem índice no DOM.
+            let page = null;
+            try { page = hit.closest && hit.closest('.reader-scroll__page,.comic-page,[data-page-number],[data-current-page]'); } catch (e) { }
+            if (page && !(page.closest && page.closest(own))) {
+                const media = page.querySelector && page.querySelector('img,canvas');
+                const tag = media ? String(media.tagName || '').toUpperCase() : '';
+                const src = tag === 'IMG' ? (media.currentSrc || media.src || '') : '';
+                const dataPage = page.getAttribute('data-page') || page.getAttribute('data-page-number') || page.getAttribute('data-current-page') || '';
+                if (dataPage || src || media) return `pagina-visivel:${dataPage}:${src.slice(-220)}:${tag}`;
+            }
+
+            for (let n = hit; n && n !== document.body; n = n.parentElement) {
+                const tag = String(n.tagName || '').toUpperCase();
+                if (tag !== 'IMG' && tag !== 'CANVAS' && !n.matches('.comic-page,[data-page-number],[data-current-page]')) continue;
+                const r = n.getBoundingClientRect();
+                if (r.width < Math.max(180, innerWidth * 0.25) || r.height < Math.max(180, innerHeight * 0.20)) continue;
+                const src = tag === 'IMG' ? (n.currentSrc || n.src || '') : '';
+                const dataPage = n.getAttribute('data-page-number') || n.getAttribute('data-current-page') || '';
+                return `midia:${tag}:${dataPage}:${src.slice(-220)}`;
+            }
+        }
+        if (st && st.pg != null) return `pagina:${st.pg}/${st.pgt || ''}`;
+        if (st && st.pct != null) return `progresso:${st.pct}`;
+        const top = mode === 'scroll' && el
+            ? (isRoot(el) ? (window.scrollY || el.scrollTop || 0) : el.scrollTop)
+            : (window.scrollY || 0);
+        const stride = Math.max(320, innerHeight * 0.85);
+        return `trecho:${Math.floor(top / stride)}`;
+    }
+
     async function smoothRun(id) {
         if (cfg.voice) return 'cont';
         if (readState().b != null) return 'none';
         let el = scrollerEl(), mode = el ? 'scroll' : 'wheel';
         let pos = el ? el.scrollTop : 0, last = performance.now(), ramp = 0, lastUi = 0, bottomSince = 0, lastH = el ? el.scrollHeight : 0;
         let wacc = 0, sig0 = moveSig(), lastMove = performance.now(), lastMoveCheck = lastMove, triedWheel = !el;
+        let pageToken = scrollPageToken(readState(), el, mode);
+        let pageDwellLeft = SAFE_PAGE_DWELL_MS;
         while (alive(id)) {
             await new Promise(r => requestAnimationFrame(r));
             if (!alive(id)) return 'cont';
@@ -3268,10 +3330,30 @@
                 if (now - lastUi > 400) { lastUi = now; setStatus('⏸ Em pausa…'); }
                 continue;
             }
+            const currentState = readState();
+            const currentPageToken = scrollPageToken(currentState, el, mode);
+            if (currentPageToken !== pageToken) {
+                pageToken = currentPageToken;
+                pageDwellLeft = SAFE_PAGE_DWELL_MS;
+                ramp = 0;
+                if (el && mode === 'scroll') pos = el.scrollTop;
+                wacc = 0;
+                lastMove = now;
+                if (now - lastUi > 200) { lastUi = now; setStatus(`📖 ${stateLabel(currentState)} · próximo em ${(SAFE_PAGE_DWELL_MS / 1000).toFixed(1)}s`); }
+                continue;
+            }
+            if (pageDwellLeft > 0) {
+                pageDwellLeft = Math.max(0, pageDwellLeft - dt);
+                if (now - lastUi > 250) {
+                    lastUi = now;
+                    setStatus(`📖 ${stateLabel(currentState)} · próximo em ${(pageDwellLeft / 1000).toFixed(1)}s`);
+                }
+                continue;
+            }
             if (cfg.auto && findEndBtn()) return 'cont';
             ramp = Math.min(1, ramp + dt / 700);
             const pxs = innerHeight * 0.15 * effSpeed() * (0.25 + 0.75 * ramp);
-            const step = pxs * anxMul(now) * dt / 1000;
+            const step = pxs * dt / 1000; // 1x fixo: sem aceleração/reversão aleatória do modo Ansiedade
             if (mode === 'scroll') {
                 if (!el.isConnected) { el = scrollerEl(); if (!el) { mode = 'wheel'; continue; } pos = el.scrollTop; }
                 if (Math.abs(el.scrollTop - pos) > 3) pos = el.scrollTop;
@@ -3306,12 +3388,24 @@
                 } else bottomSince = 0;
                 lastH = el.scrollHeight;
             }
-            if (now - lastUi > 500) { lastUi = now; setStatus(`${cfg.anx === 2 ? '😰' : cfg.anx === 1 ? '😬' : '📖'} ${stateLabel(readState())} · rolando (${mode})`); }
+            if (now - lastUi > 500) { lastUi = now; setStatus(`📖 ${stateLabel(readState())} · rolando em ritmo fixo (1×)`); }
         }
         return 'cont';
     }
 
     async function mainLoop() {
+        const finishedLandingAtStart = isFinishedWorkLanding();
+        const nextAtStart = finishedLandingAtStart && cfg.auto ? findEndBtn() : null;
+        if (finishedLandingAtStart && !cfg.auto) {
+            setStatus('✓ HQ finalizada. Ative Auto-próx para abrir a próxima leitura, ou entre manualmente em outro capítulo.');
+            return;
+        }
+        if (!isInkReaderRoute() && !(finishedLandingAtStart && cfg.auto && nextAtStart)) {
+            setStatus(finishedLandingAtStart
+                ? '✓ HQ finalizada. Não encontrei o botão “Ler a próxima”.'
+                : '⚠ Abra uma HQ e entre no leitor antes de iniciar a leitura automática.');
+            return;
+        }
         const id = ++runId;
         // Iniciar a leitura é uma ação explícita do usuário; não herda uma pausa
         // causada pelo evento de toque/atalho que acionou este próprio comando.
@@ -3334,6 +3428,23 @@
                     endFails = 0;
                 }
                 if (smoothOff && smoothRetryAt && Date.now() >= smoothRetryAt) smoothOff = false;
+                // Quando o Ink substitui o leitor pela tela "HQ FINALIZADA",
+                // encerra a leitura do capítulo ou usa o botão explícito "Ler a próxima".
+                // Nunca continua rolando a caixa de comentário nem recomendações.
+                if (isFinishedWorkLanding()) {
+                    const next = cfg.auto ? findEndBtn() : null;
+                    if (cfg.auto && next) {
+                        setStatus('✓ HQ finalizada. Abrindo a próxima leitura…');
+                        if (await nextChapter(id, next)) { stuck = 0; endFails = 0; continue; }
+                        if (!alive(id)) break;
+                        finish('✓ HQ finalizada. O botão “Ler a próxima” não respondeu.');
+                        return;
+                    }
+                    finish(cfg.auto
+                        ? '✓ HQ finalizada. Não encontrei o botão “Ler a próxima”.'
+                        : '✓ HQ finalizada. Ative Auto-próx para abrir a próxima leitura.');
+                    return;
+                }
                 if (cfg.auto) {
                     const eb = findEndBtn();
                     if (eb) {
@@ -4209,7 +4320,7 @@
     function applyWork(k) {
         if (!cfg.perWork || !k) return;
         const w = cfg.works[k]; if (!w) return;
-        if (w.speed) cfg.speed = w.speed;
+        cfg.speed = 1; // velocidade fixa também ao restaurar configurações por obra
         if (typeof w.manga === 'boolean' && w.manga !== cfg.manga) { cfg.manga = w.manga; try { OrderBar.sync(); } catch (e) { } }
         saveCfg(); refreshPanel();
     }
@@ -4399,7 +4510,7 @@
     function observeFinishedBooks() {
         if (!document.body || window.__inkBookFinishObserver) return;
         const check = () => detectFinishedBook();
-        window.__inkBookFinishObserver = new MutationObserver(check);
+        window.__inkBookFinishObserver = new MutationObserver(coalesce(check, 250));
         window.__inkBookFinishObserver.observe(document.body, { childList: true, subtree: true });
         check();
     }
@@ -4542,7 +4653,7 @@
         EVENT_MISSIONS.target = today + remaining;
         EVENT_MISSIONS.active = true;
         if (!running) mainLoop();
-        setStatus(`🎯 Leitura iniciada · ${remaining} página(s) restantes conforme o contador do evento; a conclusão de HQs é acompanhada separadamente. Ritmo seguro: cerca de 5 s por página para o Ink registrar.`);
+        setStatus(`🎯 Leitura iniciada · ${remaining} página(s) restantes conforme o contador do evento; a conclusão de HQs é acompanhada separadamente. Ritmo fixo: 10 s por página para dar margem ao registro do Ink.`);
         paintEventMissions();
     }
 
@@ -4608,7 +4719,7 @@
     function observeReadyEventClaims() {
         if (EVENT_AUTO_CLAIM.started || !document.body) return;
         EVENT_AUTO_CLAIM.started = true;
-        EVENT_AUTO_CLAIM.observer = new MutationObserver(processReadyEventClaims);
+        EVENT_AUTO_CLAIM.observer = new MutationObserver(coalesce(processReadyEventClaims, 250));
         EVENT_AUTO_CLAIM.observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'disabled', 'aria-disabled'] });
         processReadyEventClaims();
     }
@@ -4781,6 +4892,27 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.20.42", "d": "2026-11-29", "t": [
+            "Corrige: depois de aparecer \"HQ finalizada\" no painel, a próxima leitura não iniciava (o script lia o próprio texto do painel como se fosse a tela do site)",
+            "Menos uso de CPU e bateria: os avisos de fim de HQ e de missão pronta rodam no máximo 4 vezes por segundo",
+            "Remove código sem uso"
+        ] },
+        { "v": "4.20.41", "d": "2026-11-29", "t": [
+            "A espera automática passa para 10 segundos por página, acima do padrão de 8 segundos usado pelo leitor do Ink no registro normal",
+            "No modo de rolagem, identifica primeiro a imagem/página realmente visível e reinicia a contagem ao trocar de imagem",
+            "A rolagem automática mantém ritmo fixo, sem acelerações ou reversões do modo Ansiedade",
+            "O contador mostra o tempo restante correto e o modo de missões informa o novo ritmo"
+        ] },
+        { "v": "4.20.40", "d": "2026-11-29", "t": [
+            "A tela HQ FINALIZADA encerra a rolagem mesmo se o botão Ler a próxima não for detectado na primeira verificação",
+            "Não percorre comentários ou recomendações como se fossem páginas do quadrinho",
+            "Auto-próx usa o botão Ler a próxima e informa quando ele não responde"
+        ] },
+        { "v": "4.20.39", "d": "2026-11-29", "t": [
+            "No modo de rolagem, segura cada página/imagem por pelo menos 5 segundos antes de continuar",
+            "Reconhece o botão Ler a próxima na tela HQ FINALIZADA e deixa de rolar comentários/recomendações como se fossem páginas do quadrinho",
+            "Impede iniciar o leitor fora de uma tela de leitura válida"
+        ] },
         { "v": "4.20.35", "d": "2026-11-29", "t": [
             "Leitura automática mantém cada página por cerca de 5 s, inclusive no modo de missões, para dar tempo ao Ink de registrar"
         ] },
