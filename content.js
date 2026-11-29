@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.20.12
+// @version      4.20.13
 // @description  Ink Leitor: Painel 2.0 responsivo, leitura automática, OCR/TTS, preparo inteligente, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.20.12';
+    const VERSION = '4.20.13';
 
     /* 4.13.10: programa de PC — "Atualizar" sem fechar o programa.
        O botão Atualizar guarda o arquivo novo no navegador do programa e recarrega a página;
@@ -3871,18 +3871,36 @@
     const metaKey = st => { const c = st.p != null ? st.p : st.pg; return c == null ? null : location.pathname + '#' + c; };
 
     function metaToggle() {
-        if (meta.on) { meta.on = false; metaPaint(); setStatus('Meta desligada'); return; }
-        meta.on = true; meta.done = 0; meta.seen.clear();
-        const k = metaKey(readState()); if (k) meta.seen.add(k);
+        if (meta.on) {
+            meta.on = false;
+            metaPaint();
+            setStatus('🎯 Missão pausada');
+            return;
+        }
+        meta.on = true;
+        meta.done = 0;
+        meta.seen.clear();
+        // A página atual é apenas o ponto de partida; a missão conta as próximas
+        // páginas visitadas, inclusive durante navegação manual (sem iniciar o leitor).
+        const k = metaKey(readState());
+        if (k) meta.seen.add(k);
         metaPaint();
-        if (!running) mainLoop();
+        setStatus(`🎯 Missão iniciada: leia ${cfg.metaGoal} páginas`);
     }
     function metaTick() {
-        if (!meta.on || !running) return;
+        // Não depender de `running`: a missão também deve acompanhar a leitura manual.
+        if (!meta.on || !location.pathname.startsWith('/ler/')) return;
         const k = metaKey(readState());
         if (!k || meta.seen.has(k)) return;
-        meta.seen.add(k); meta.done++;
-        if (meta.done >= cfg.metaGoal) { meta.on = false; finish(`✓ Meta cumprida: ${meta.done} págs`); }
+        meta.seen.add(k);
+        meta.done++;
+        if (meta.done >= cfg.metaGoal) {
+            meta.on = false;
+            metaPaint();
+            const msg = `🏆 Missão cumprida: ${meta.done}/${cfg.metaGoal} páginas`;
+            if (running) finish(msg); else setStatus(msg);
+            return;
+        }
         metaPaint();
     }
     setInterval(metaTick, 500);
@@ -4434,6 +4452,11 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.20.13", "d": "2026-11-28", "t": [
+            "Painel de missão voltou a contar páginas também durante a navegação manual, sem exigir que Ler sozinho esteja ligado",
+            "Ativar uma missão não inicia mais a leitura automática por conta própria",
+            "Ao concluir a meta, o painel atualiza o progresso e encerra a leitura automática somente se ela estiver em execução"
+        ] },
         { "v": "4.20.12", "d": "2026-11-28", "t": [
             "Corrigida a largura efetiva do painel no computador: a regra compacta antiga não reduz mais o Painel 2.0",
             "Aumentado o espaço útil da área de conteúdo e estabilizadas as colunas da navegação lateral",
