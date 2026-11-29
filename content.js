@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.20.8
+// @version      4.20.9
 // @description  Ink Leitor: leitura automática, OCR/TTS, preparo inteligente, fila de capítulos, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.20.8';
+    const VERSION = '4.20.9';
 
     /* 4.13.10: programa de PC — "Atualizar" sem fechar o programa.
        O botão Atualizar guarda o arquivo novo no navegador do programa e recarrega a página;
@@ -4434,6 +4434,11 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.20.9", "d": "2026-11-28", "t": [
+            "Corrigida a detecção do layout do painel em dispositivos com toque, inclusive tablets e computadores com tela sensível ao toque",
+            "O painel agora atualiza o layout automaticamente ao redimensionar a janela ou girar o celular/tablet",
+            "Evitado manter o painel preso ao modo celular ou computador depois de uma mudança de orientação ou tamanho"
+        ] },
         { "v": "4.20.8", "d": "2026-11-28", "t": [
             "Adicionada a skin Avengers: Doomsday ao seletor de aparência",
             "Visual inspirado na identidade verde metálica, aço envelhecido e capa verde escura associada ao Doutor Destino",
@@ -5087,11 +5092,27 @@ border-color:#60765e;box-shadow:0 8px 28px rgba(0,0,0,.62),0 0 0 1px rgba(145,18
     /* ================================================================== *
      * 14. PAINEL
      * ================================================================== */
+    function panelUsesTouchLayout() {
+        const width = Number(window.innerWidth) || document.documentElement.clientWidth || 1024;
+        try { return width < 700 || window.matchMedia('(pointer: coarse)').matches; }
+        catch (e) { return width < 700; }
+    }
+    let panelViewportEventsBound = false;
+    function syncPanelViewport() {
+        const panel = $('ink-panel');
+        if (!panel) return;
+        const mobile = panelUsesTouchLayout();
+        const desiredClass = mobile ? 'mob' : 'cmp';
+        if (panel.classList.contains(desiredClass)) return;
+        panel.classList.toggle('mob', mobile);
+        panel.classList.toggle('cmp', !mobile);
+    }
+
     function buildPanel() {
         if ($('ink-panel')) return;
         const u = document.createElement('div');
         u.id = 'ink-panel';
-        u.classList.add(innerWidth < 700 ? 'mob' : 'cmp');   // mob = celular (toque grande) · cmp = PC/tablet (compacto)
+        u.classList.add(panelUsesTouchLayout() ? 'mob' : 'cmp');   // acompanha largura e tipo de ponteiro
         if (cfg.min) u.classList.add('min');
         u.innerHTML = `
 <div class="ia-head" id="ink-head">
@@ -5315,6 +5336,11 @@ Alt+Shift+I: iniciar preparo · K: parar · J: continuar</div>
   </div>
 </div>`;
         (document.body || document.documentElement).appendChild(u);
+        if (!panelViewportEventsBound) {
+            window.addEventListener('resize', syncPanelViewport, { passive: true });
+            window.addEventListener('orientationchange', syncPanelViewport, { passive: true });
+            panelViewportEventsBound = true;
+        }
 
         // ---- Handlers ----
         $('ink-go').onclick = () => { if (Prep.on) setStatus('⚠ Espere o preparo terminar ou pare-o'); else if (running) stop('Parado.'); else mainLoop(); };
