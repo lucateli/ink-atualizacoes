@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.20.42
+// @version      4.20.43
 // @description  Ink Leitor: Painel 2.0 responsivo, leitura automática, OCR/TTS, preparo inteligente, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.20.42';
+    const VERSION = '4.20.43';
 
     /* Atualização persistente para PC e APK Android.
        O botão Atualizar guarda o script novo no localStorage e recarrega a página;
@@ -1167,7 +1167,8 @@
            retorna gradualmente a um nível mais rápido após uma sequência de acertos. */
         const PACE = [
             // Moderado: páginas responsivas, com gesto curto e confirmação suficiente.
-            { name: 'moderado', hold: 280, steps: 12, gap: 32, pre: 300, wait: 3500, settle: 450 },
+            { name: 'rápido', hold: 120, steps: 8, gap: 18, pre: 140, wait: 2500, settle: 260 },
+            { name: 'moderado', hold: 240, steps: 12, gap: 28, pre: 260, wait: 3500, settle: 420 },
             // Lento: equilíbrio padrão para a maioria das páginas.
             { name: 'lento', hold: 380, steps: 16, gap: 40, pre: 400, wait: 4500, settle: 650 },
             // Extra lento: recuperação para páginas em que o Ink demora a registrar o arraste.
@@ -1238,11 +1239,11 @@
                 const from = ord.indexOf(el);
                 if (from < 0) return -1;
                 if (from === target) return from;
-                const lvl = Math.min(2, tryN + paceLevel), P = PACE[lvl];
+                const lvl = Math.min(PACE.length - 1, tryN + paceLevel), P = PACE[lvl];
 
                 el.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' });
                 // Pausa antes do gesto para o layout/miniatura assentarem.
-                await sleep(180 + tryN * 160);
+                await sleep(60 + tryN * 200);
                 const refreshed = curOrder();
                 const actualFrom = refreshed.indexOf(el);
                 if (actualFrom < 0) return -1;
@@ -1260,8 +1261,8 @@
                 if (now === to) {
                     // Se o Ink confirma, mas demora perto do limite, mantém um ritmo
                     // mais cauteloso; a aceleração só ocorre com respostas consistentemente rápidas.
-                    if (responseMs > P.wait * 0.65 && paceLevel < 2) {
-                        paceLevel = Math.min(2, Math.max(paceLevel, lvl) + 1);
+                    if (responseMs > P.wait * 0.65 && paceLevel < PACE.length - 1) {
+                        paceLevel = Math.min(PACE.length - 1, Math.max(paceLevel, lvl) + 1);
                         paceSuccesses = 0;
                         console.info(`[Ink] resposta lenta (${Math.round(responseMs)} ms); ritmo: ${PACE[paceLevel].name}`);
                     } else if (lvl > paceLevel) {
@@ -1272,7 +1273,7 @@
                         paceSuccesses++;
                         // Depois de 12 gestos confirmados, testa um nível mais rápido.
                         // Se o Ink não acompanhar, a próxima tentativa volta a desacelerar.
-                        if (paceSuccesses >= 12 && paceLevel > 0) {
+                        if (paceSuccesses >= 6 && paceLevel > 0) {
                             paceLevel--;
                             paceSuccesses = 0;
                             console.info(`[Ink] ritmo adaptativo: ${PACE[paceLevel].name}`);
@@ -2098,16 +2099,9 @@
         // Ritmo próprio do Preparar capítulo. A etapa de arraste já usa o PACE extra lento;
         // estas pausas adicionais dão tempo para o leitor redesenhar, salvar e avançar a página.
         const PREP_TIMING = Object.freeze({
-            beforeOrganizer: 900,
-            afterModal: 1100,
-            tilesStable: 850,
-            beforeSave: 1200,
-            afterSave: 1100,
-            betweenPages: 2600,
-            afterPageTurn: 1400,
-            afterSkippedPage: 1000,
-            afterFailure: 1800,
-            startup: 900
+            beforeOrganizer: 500, afterModal: 700, tilesStable: 550, beforeSave: 700,
+            afterSave: 700, betweenPages: 1500, afterPageTurn: 900,
+            afterSkippedPage: 600, afterFailure: 1500, startup: 700
         });
 
         // Devolve 'ok', 'vazia' apenas quando o próprio organizador confirma a página vazia.
@@ -3066,8 +3060,8 @@
         }
         // Alguns layouts do Ink usam um botão de ícone com rel/aria indicando o próximo.
         if (!endBtnCache) {
-            const el = $('a[rel="next"],button[rel="next"],[aria-label*="next" i],[title*="next" i],[aria-label*="próxim" i],[title*="próxim" i]');
-            if (visible(el)) endBtnCache = el;
+            const el = document.querySelector('a[rel="next"],button[rel="next"],[aria-label*="next" i],[title*="next" i],[aria-label*="próxim" i],[title*="próxim" i]');
+            if (el && visible(el)) endBtnCache = el;
         }
         return endBtnCache;
     }
@@ -3230,39 +3224,7 @@
         t.dispatchEvent(new WheelEvent('wheel', { deltaY: dy, deltaMode: 0, bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, view: window }));
     }
 
-    const anx = { until: 0, mul: 1, phase: 'calm', phaseUntil: 0, t0: 0, lvl: 0 };
-    function anxMul(now) {
-        const lvl = cfg.anx | 0;
-        if (!lvl) { anx.until = 0; anx.t0 = 0; anx.lvl = 0; return 1; }
-        if (anx.lvl !== lvl || !anx.t0) { anx.lvl = lvl; anx.t0 = now; anx.until = 0; anx.phase = 'calm'; anx.phaseUntil = now + rnd(8000, 18000); }
-        if (lvl === 1) {
-            if (now > anx.phaseUntil) {
-                if (anx.phase === 'calm') { anx.phase = 'tense'; anx.phaseUntil = now + rnd(6000, 14000); }
-                else { anx.phase = 'calm'; anx.phaseUntil = now + rnd(20000, 45000); }
-                anx.until = 0;
-            }
-            if (now > anx.until) {
-                if (anx.phase === 'calm') { anx.mul = rnd(0.92, 1.08); anx.until = now + rnd(1500, 3000); }
-                else {
-                    const r = Math.random();
-                    if (r < 0.5) { anx.mul = rnd(1.4, 1.9); anx.until = now + rnd(800, 2000); }
-                    else if (r < 0.8) { anx.mul = rnd(0.3, 0.6); anx.until = now + rnd(400, 900); }
-                    else { anx.mul = -rnd(0.6, 1.0); anx.until = now + rnd(250, 450); }
-                }
-            }
-            return anx.mul;
-        }
-        if (now > anx.until) {
-            const r = Math.random();
-            if (r < 0.30) { anx.mul = rnd(1.5, 2.3); anx.until = now + rnd(700, 2200); }
-            else if (r < 0.58) { anx.mul = rnd(0, 0.12); anx.until = now + rnd(600, 1800); }
-            else if (r < 0.78) { anx.mul = -rnd(0.8, 1.6); anx.until = now + rnd(300, 700); }
-            else { anx.mul = rnd(0.55, 1.25); anx.until = now + rnd(300, 800); }
-        }
-        const fadiga = 1 - Math.min(0.3, (now - anx.t0) / 600000);
-        return anx.mul * (anx.mul > 0 ? fadiga : 1);
-    }
-    const ANX_LBL = ['Ansiedade', 'Ans. normal', 'Ans. crônica'];
+    
 
     // Identifica a página realmente visível no modo de rolagem.
     // Primeiro usa o elemento/imagem sob o centro da leitura (o Ink usa
@@ -3427,6 +3389,10 @@
                     stuck = 0;
                     endFails = 0;
                 }
+                if (!isInkReaderRoute() && !isFinishedWorkLanding()) {
+                    finish('⏸ Você saiu do leitor. Abra uma HQ e toque em Ler sozinho.');
+                    return;
+                }
                 if (smoothOff && smoothRetryAt && Date.now() >= smoothRetryAt) smoothOff = false;
                 // Quando o Ink substitui o leitor pela tela "HQ FINALIZADA",
                 // encerra a leitura do capítulo ou usa o botão explícito "Ler a próxima".
@@ -3506,7 +3472,15 @@
                     _cache.t = 0;
                     setStatus('↻ Avanço não confirmado. Rechecando o leitor e tentando novamente…');
                 }
-                if (stuck >= 10) { finish('Não consegui avançar após várias tentativas.'); return; }
+                if (stuck >= 10) {
+                    if (cfg.auto && (findEndBtn() || nearEnd(readState()))) {
+                        setStatus('✓ Fim provável. Tentando o próximo capítulo…');
+                        if (await nextChapter(id)) { stuck = 0; continue; }
+                        if (!alive(id)) break;
+                    }
+                    finish('Não consegui avançar após várias tentativas. Confira o contador do leitor.');
+                    return;
+                }
             }
         } catch (e) {
             logErr('mainLoop', e);
@@ -3545,7 +3519,10 @@
             if (wakeLockPromise === request) wakeLockPromise = null;
         }
     }
-    document.addEventListener('visibilitychange', () => { if (running && !document.hidden) keepAwake(true); });
+    document.addEventListener('visibilitychange', () => {
+        if (!running) return;
+        if (!document.hidden) { keepAwake(true); _cache.t = 0; _camCache.at = 0; }
+    });
 
     /* ================================================================== *
      *  9. VOZ / TTS
@@ -4260,7 +4237,8 @@
             KeyP: () => $('ink-go') && $('ink-go').click(),
             KeyV: () => toggleVoice(),
             KeyR: () => repeatLine(),
-            KeyS: () => favAdd()
+            KeyS: () => favAdd(),
+            KeyF: () => toggleFocus()
         }[e.code];
         if (!f) return;
         e.preventDefault(); e.stopPropagation(); f();
@@ -4460,6 +4438,7 @@
         const lines = [
             `Hoje: ${t.pages} págs · ${fmtT(t.secs)}`,
             `🎯 Meta diária: ${Math.min(t.pages, cfg.dailyGoal)}/${cfg.dailyGoal} páginas`,
+            `Últimos 7 dias: ${weekTotals().p} págs · ${fmtT(weekTotals().s)}`,
             `Total: ${tp} págs · ${fmtT(ts)}`,
             `🔥 Sequência: ${sr} dia${sr === 1 ? '' : 's'}`
         ];
@@ -4770,6 +4749,57 @@
     }
     function toggleFull() { cfg.full = !cfg.full; saveCfg(); applyFull(); refreshPanel(); }
 
+    /* ---- 4.20.43: modo foco ---- */
+    function toggleFocus() {
+        const p = $('ink-panel'); if (!p) return;
+        let b = $('ink-focus-back');
+        if (p.style.display !== 'none') {
+            p.style.display = 'none';
+            if (!b) {
+                b = document.createElement('button');
+                b.id = 'ink-focus-back'; b.type = 'button'; b.textContent = '🎯';
+                b.title = 'Mostrar painel (Alt+Shift+F)';
+                b.style.cssText = 'position:fixed;right:10px;bottom:10px;width:34px;height:34px;border-radius:50%;border:0;opacity:.35;z-index:2147483000;background:#344b36;color:#fff;cursor:pointer';
+                b.onclick = toggleFocus;
+                document.body.appendChild(b);
+            }
+            b.style.display = '';
+        } else {
+            p.style.display = '';
+            if (b) b.style.display = 'none';
+        }
+    }
+
+    /* ---- 4.20.43: exportar histórico de leitura (CSV) ---- */
+    async function exportHistory() {
+        const rows = [['obra', 'titulo', 'pagina', 'total', 'caminho', 'data']];
+        for (const [obra, items] of Object.entries(cfg.readHistory || {})) {
+            for (const it of items) rows.push([obra, it.label || '', it.page != null ? it.page : '', it.total != null ? it.total : '', it.path || '', it.t ? new Date(it.t).toISOString() : '']);
+        }
+        if (rows.length < 2) { setStatus('Histórico vazio'); return; }
+        const csv = rows.map(r => r.map(c => '"' + String(c).replace(/"/g, '""') + '"').join(',')).join('\n');
+        if (nativeApp()) { shareText(csv); return; }
+        try {
+            const u = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+            const a = document.createElement('a'); a.href = u; a.download = 'ink-historico.csv';
+            document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000);
+            setStatus('💾 ink-historico.csv baixado');
+        } catch (e) {
+            setStatus(await copyText(csv) ? '📋 Histórico copiado (CSV)' : '⚠ Não consegui exportar');
+        }
+    }
+
+    /* ---- 4.20.43: resumo dos últimos 7 dias ---- */
+    function weekTotals() {
+        let p = 0, s = 0;
+        for (let i = 0; i < 7; i++) {
+            const d = new Date(); d.setDate(d.getDate() - i);
+            const x = cfg.stats.days[dkey(d)];
+            if (x) { p += x.pages || 0; s += x.secs || 0; }
+        }
+        return { p, s };
+    }
+
     /* ================================================================== *
      * 12b. ATUALIZAÇÃO (compara com o content.js do GitHub)
      *  Extensão: o botão "Atualizar" pede ao bg.js para baixar o arquivo novo; depois F5.
@@ -4892,6 +4922,13 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.20.43", "d": "2026-11-30", "t": [
+            "Arrumar bolhas: novo ritmo rápido, pausas menores e retorno ao ritmo lento se o Ink não confirmar o arraste",
+            "Preparar capítulo com pausas menores entre as etapas",
+            "Ler sozinho: corrigida a busca do botão de próximo, para ao sair do leitor e tenta o próximo capítulo antes de desistir",
+            "Novos: modo foco (Alt+Shift+F), exportar histórico em CSV e resumo dos últimos 7 dias",
+            "Removido o modo Ansiedade, que não tinha mais efeito"
+        ] },
         { "v": "4.20.42", "d": "2026-11-29", "t": [
             "Corrige: depois de aparecer \"HQ finalizada\" no painel, a próxima leitura não iniciava (o script lia o próprio texto do painel como se fosse a tela do site)",
             "Menos uso de CPU e bateria: os avisos de fim de HQ e de missão pronta rodam no máximo 4 vezes por segundo",
@@ -5874,7 +5911,7 @@ border-color:#60765e;box-shadow:0 8px 28px rgba(0,0,0,.62),0 0 0 1px rgba(145,18
   <div class="ia-pane" data-pane="read">
     <button class="ia-cont" id="ink-cont" hidden><span></span></button>
     <button class="ia-go" id="ink-go">${ICO.play}<span>Ler sozinho</span></button>
-    <div class="ia-sec">Ritmo automático fixo: 5 segundos por página</div>
+    <div class="ia-sec">Ritmo automático fixo: 10 segundos por página</div>
     <details class="ia-fold" id="ink-event-missions" open>
       <summary>🎯 Missões de eventos</summary>
       <div id="ink-event-missions-status" class="ia-mstat">Detectando missões de leitura…</div>
@@ -5909,7 +5946,7 @@ border-color:#60765e;box-shadow:0 8px 28px rgba(0,0,0,.62),0 0 0 1px rgba(145,18
       <summary>Mais atalhos</summary>
       <div class="ia-grid">
         <button class="ia-chip" id="ink-perf">⚡<span>Leve</span></button>
-        <button class="ia-chip" id="ink-anx">😬<span id="ink-anx-l">Ansiedade</span></button>
+        <button class="ia-chip" id="ink-focus" title="Esconde o painel (Alt+Shift+F)">🎯<span>Modo foco</span></button>
         <button class="ia-chip" id="ink-full">⛶<span>Tela cheia</span></button>
         <button class="ia-chip" id="ink-girl">👧<span>Menina</span></button>
         <button class="ia-chip" id="ink-sharec">🔗<span>Compartilhar</span></button>
@@ -6064,6 +6101,7 @@ Alt+Shift+I: iniciar preparo · K: parar · J: continuar</div>
       <div class="ia-sec">Marcadores</div><div id="ink-bookmark-list"></div>
       <div class="ia-sec">Ler depois</div><div id="ink-later-list"></div>
       <div class="ia-sec">Histórico desta obra</div><div id="ink-history-list"></div>
+      <div class="ia-row"><button class="ia-chip" id="ink-hist-export">💾 Exportar histórico (CSV)</button></div>
     </details>
     <details class="ia-fold">
       <summary>💾 Backup completo</summary>
@@ -6151,9 +6189,9 @@ Alt+Shift+I: iniciar preparo · K: parar · J: continuar</div>
         $('ink-eye').onclick = toggleEye;
         $('ink-girl').onclick = () => { cfg.girl = !cfg.girl; saveCfg(); applyTheme(); };
         $('ink-perf').onclick = () => { cfg.perf = !isPerf(); saveCfg(); tickStop(); applyTheme(); refreshPanel(); };
-        $('ink-anx').onclick = () => { cfg.anx = ((cfg.anx | 0) + 1) % 3; saveCfg(); refreshPanel(); };
         $('ink-full').onclick = toggleFull;
         $('ink-sharec').onclick = shareChapter;
+        $('ink-focus').onclick = toggleFocus;
         $('ink-skipintro').onclick = () => { SkipIntro.now(); };
         $$('[data-skin]', u).forEach(b => b.onclick = () => { cfg.skin = b.dataset.skin; saveCfg(); applyTheme(); });
         $('ink-meta-btn').onclick = metaToggle;
@@ -6235,6 +6273,7 @@ Alt+Shift+I: iniciar preparo · K: parar · J: continuar</div>
         $('ink-fav-add').onclick = favAdd;
         $('ink-bookmark-add').onclick = bookmarkAdd;
         $('ink-later-add').onclick = laterAddCurrent;
+        $('ink-hist-export').onclick = exportHistory;
         favPaint(); bookmarkPaint(); laterPaint(); historyPaint(); PrepQueue.paint();
         $('ink-prep-sim').classList.toggle('on', !!cfg.prepSimMode);
         $('ink-prep-notify').textContent = cfg.prepNotify === false ? '🔕 Avisos: desligados' : '🔔 Avisos: ligados';
@@ -6673,8 +6712,6 @@ Alt+Shift+I: iniciar preparo · K: parar · J: continuar</div>
         const vo = $('ink-voice'); if (vo) vo.classList.toggle('on', cfg.voice);
         const pe = $('ink-perf'); if (pe) pe.classList.toggle('on', isPerf());
         const ey = $('ink-eye'); if (ey) ey.classList.toggle('on', cfg.eye);
-        const ax = $('ink-anx'); if (ax) ax.classList.toggle('on', (cfg.anx | 0) > 0);
-        setText($('ink-anx-l'), ANX_LBL[cfg.anx | 0] || ANX_LBL[0]);
         setText($('ink-vr'), String(cfg.vrate) + '×');
         setText($('ink-eyel'), Math.round(cfg.eyeLvl * 100) + '%');
         setText($('ink-meta-val'), String(cfg.metaGoal));
