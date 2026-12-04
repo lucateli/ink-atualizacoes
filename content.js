@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.20.48
+// @version      4.20.49
 // @description  Ink Leitor: Painel 2.0 responsivo, leitura automática, OCR/TTS, preparo inteligente, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.20.48';
+    const VERSION = '4.20.49';
 
     /* Atualização persistente para PC e APK Android.
        O botão Atualizar guarda o script novo no localStorage e recarrega a página;
@@ -3287,6 +3287,7 @@
         let wacc = 0, sig0 = moveSig(), lastMove = performance.now(), lastMoveCheck = lastMove, triedWheel = !el;
         let pageToken = scrollPageToken(readState(), el, mode);
         let pageDwellLeft = SAFE_PAGE_DWELL_MS;
+        let tokenAt = 0, currentState = readState(), currentPageToken = pageToken;
         while (alive(id)) {
             await new Promise(r => requestAnimationFrame(r));
             if (!alive(id)) return 'cont';
@@ -3300,8 +3301,7 @@
                 if (now - lastUi > 400) { lastUi = now; setStatus(pausedMsg()); }
                 continue;
             }
-            const currentState = readState();
-            const currentPageToken = scrollPageToken(currentState, el, mode);
+            if (now - tokenAt >= 120) { tokenAt = now; currentState = readState(); currentPageToken = scrollPageToken(currentState, el, mode); }
             if (currentPageToken !== pageToken) {
                 pageToken = currentPageToken;
                 pageDwellLeft = SAFE_PAGE_DWELL_MS;
@@ -3314,6 +3314,7 @@
             }
             if (pageDwellLeft > 0) {
                 pageDwellLeft = Math.max(0, pageDwellLeft - dt);
+                lastMove = now; lastMoveCheck = now; // inkfix-espera: esperar na página não é rolagem travada
                 if (now - lastUi > 250) {
                     lastUi = now;
                     setStatus(`📖 ${stateLabel(currentState)} · próximo em ${(pageDwellLeft / 1000).toFixed(1)}s`);
@@ -3486,8 +3487,9 @@
         }
     }
 
-    const finish = msg => { running = false; runId++; cancelSpeech(); musDuck(false); setStatus(msg); refreshPanel(); keepAwake(false); kaStop(); };
-    const stop = msg => { if (!running) return; running = false; runId++; cancelSpeech(); musDuck(false); setStatus(msg || 'Parado.'); refreshPanel(); keepAwake(false); kaStop(); };
+    function missaoOff() { try { EVENT_MISSIONS.active = false; EVENT_MISSIONS.target = 0; paintEventMissions(); } catch (e) { } }
+    const finish = msg => { missaoOff(); running = false; runId++; cancelSpeech(); musDuck(false); setStatus(msg); refreshPanel(); keepAwake(false); kaStop(); };
+    const stop = msg => { if (!running) return; missaoOff(); running = false; runId++; cancelSpeech(); musDuck(false); setStatus(msg || 'Parado.'); refreshPanel(); keepAwake(false); kaStop(); };
 
     let wakeLock = null, wakeLockPromise = null, wakeLockWanted = false;
     async function keepAwake(on) {
@@ -4035,7 +4037,16 @@
      * 12. MISSÕES
      * ================================================================== */
     const meta = { on: false, done: 0, seen: new Set() };
-    const metaKey = st => { const c = st.p != null ? st.p : st.pg; return c == null ? null : location.pathname + '#' + c; };
+    // inkfix-paginas: sem contador de texto (modo rolagem), usa o índice da página sob o centro da tela
+    const domPage = () => {
+        try {
+            const e = siteAt(innerWidth / 2, innerHeight * 0.45);
+            const p = e && e.closest && e.closest('.reader-scroll__page[data-page]');
+            const n = p ? parseInt(p.getAttribute('data-page'), 10) : NaN;
+            return Number.isFinite(n) ? n : null;
+        } catch (x) { return null; }
+    };
+    const metaKey = st => { const c = st.p != null ? st.p : (st.pg != null ? st.pg : domPage()); return c == null ? null : location.pathname + '#' + c; };
 
     function metaToggle() {
         if (meta.on) {
@@ -4110,7 +4121,7 @@
     let _lastRec = '';
     const READ_RESUME = { busy: false };
     function trackRead() {
-        if (READ_RESUME.busy || document.hidden || !location.pathname.startsWith('/ler/')) return;
+        if (READ_RESUME.busy || Prep.on || document.hidden || !location.pathname.startsWith('/ler/')) return;
         const st = readState();
         const label = stateLabel(st);
         const path = location.pathname + location.search;
@@ -4522,6 +4533,20 @@
         if (!force && (document.hidden || isInkReaderRoute())) return EVENT_MISSIONS.items;
         if (!force && now - EVENT_MISSIONS.lastScan < 1800) return EVENT_MISSIONS.items;
         EVENT_MISSIONS.lastScan = now;
+        // inkfix-missoes: checagem barata antes da varredura pesada
+        if (!force) {
+            let talvez = true;
+            try {
+                const quick = /(?:ler|leia|leitura|read|reading)[^\d]{0,90}\d{1,4}\s*(?:p[aá]g|pages?)|\d{1,4}\s*(?:p[aá]g|pages?)[\s\S]{0,90}(?:ler|leia|leitura|read|reading)|(?:terminar|termine|concluir|conclua|finalizar|finalize|complete|finish)[\s\S]{0,90}\d{1,3}\s*(?:hq|quadrinho|mang|volume|edi[cç]|issue|comic|book)|\d{1,3}\s*(?:hq|quadrinho|mang|volume|edi[cç]|issue|comic|book)[\s\S]{0,90}(?:terminar|concluir|finalizar|complete|finish)/i;
+                let hay = '';
+                for (const c of document.body.children) { if (c.matches && c.matches(INK_OWN)) continue; hay += ' ' + (c.textContent || ''); }
+                talvez = quick.test(hay);
+            } catch (e) { talvez = true; }
+            if (!talvez) {
+                if (EVENT_MISSIONS.items.length) { EVENT_MISSIONS.items = []; paintEventMissions(); }
+                return EVENT_MISSIONS.items;
+            }
+        }
         const found = [], seen = new Set();
         for (const root of eventScanRoots()) {
             let elements = [];
@@ -4640,7 +4665,7 @@
             if (k && !STAT.seen.has(k)) { STAT.seen.add(k); if (STAT.seen.size > 1) t.pages++; }
             if (STAT.n % 5 === 0) mediaMeta();
         }
-        if (running && STAT.n % 10 === 0) { pruneStats(); saveCfg(); }
+        if (running && STAT.n % 30 === 0) { pruneStats(); saveCfg(); }
         if (running && cfg.tab === 'more' && !cfg.min && !document.hidden && STAT.n % 3 === 0) statsPaint();
         if (STAT.n % 3 === 0) scanEventMissions();
         if (EVENT_MISSIONS.active && running) {
@@ -4873,6 +4898,15 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.20.49", "d": "2026-12-03", "t": [
+            "Corrige a rolagem automática: a espera de 10 s por página era lida como \"rolagem travada\", então o leitor largava a rolagem suave e caía no avanço por teclas (a contagem ficava parada em 0.1s e a espera dobrava)",
+            "Menos CPU e bateria na rolagem automática: a página visível e o contador passam a ser lidos a cada 120 ms em vez de a cada quadro",
+            "Menos CPU e bateria fora do leitor: a busca de missões de evento agora começa com uma checagem barata e só faz a varredura pesada quando a página realmente fala de missões",
+            "Corrige o botão de missões: ao pausar ou terminar a leitura, o modo missão agora desliga junto (antes ficava como \"Parar missões\" e podia parar uma leitura normal depois)",
+            "Corrige o botão Continuar: preparar um capítulo não grava mais as páginas do preparo como se fossem leitura (antes o ponto onde você parou era trocado pela página 1)",
+            "Menos gravações no armazenamento durante a leitura (a cada 30 s em vez de 10 s)",
+            "Corrige as metas e estatísticas no modo rolagem: quando o contador de texto não aparece, a página lida passa a ser identificada pela própria imagem na tela (meta diária, missão de páginas e \"Hoje: N págs\" voltam a andar)"
+        ] },
         { "v": "4.20.48", "d": "2026-12-03", "t": [
             "A atualização agora recusa um content.js duplicado (colado duas vezes no GitHub) e avisa o motivo, em vez de instalar um arquivo com o dobro do tamanho",
             "O status de pausa agora diz o motivo: aba em segundo plano, Arrumar as bolhas aberto ou você mexeu na tela",
