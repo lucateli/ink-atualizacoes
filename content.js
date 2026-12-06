@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.21.0
+// @version      4.22.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -39,8 +39,8 @@
     };
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
-    window.__inkState = window.__inkState || { version: '4.21.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0 };
-    window.__inkState.version = '4.21.0';
+    window.__inkState = window.__inkState || { version: '4.22.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0 };
+    window.__inkState.version = '4.22.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.21.0';
+    const VERSION = '4.22.0';
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
         catch (e) { return innerWidth < 700; }
@@ -954,42 +954,45 @@
             buttons: type === 'pointerup' ? 0 : 1
         });
 
-        async function dragBy(el, dx, hold) {
+        async function dragBy(el, dx, retry = false) {
             const r = el.getBoundingClientRect();
             const x0 = r.left + r.width / 2, y = r.top + r.height / 2;
-            // o toque real cai no elemento de dentro (miniatura); o evento sobe até o quadrado
+            // O toque real cai na miniatura; o evento sobe até o quadrado.
             const hit = document.elementFromPoint(x0, y);
             const t = hit && el.contains(hit) ? hit : el;
+            const steps = retry ? 12 : 9;
             t.dispatchEvent(pev('pointerdown', x0, y));
-            await sleep(hold);
-            const steps = 14;
+            await sleep(retry ? 110 : 28);
             for (let i = 1; i <= steps; i++) {
                 t.dispatchEvent(pev('pointermove', x0 + dx * i / steps, y));
-                await sleep(16);
+                await sleep(retry ? 12 : 8);
             }
-            await sleep(70);
+            await sleep(retry ? 55 : 35);
             t.dispatchEvent(pev('pointerup', x0 + dx, y));
-            await sleep(200);
+            // Tempo curto para o Ink processar a troca; a posição é sempre conferida depois.
+            await sleep(retry ? 135 : 85);
         }
 
-        // troca a bolha com a vizinha da esquerda, com as duas visíveis na fileira
+        // troca a bolha com a vizinha da esquerda; primeira tentativa rápida,
+        // segunda mais conservadora para leitores/dispositivos que processam drag lentamente.
         async function stepLeft(el) {
-            const from = curOrder().indexOf(el);
-            if (from <= 0) return true;
-            for (let tryN = 0; tryN < 4; tryN++) {
+            const initialIndex = curOrder().indexOf(el);
+            for (let tryN = 0; tryN < 3; tryN++) {
+                const from = curOrder().indexOf(el);
+                if (from <= 0) return true;
                 el.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' });
-                await sleep(tryN ? 90 : 55);
-                const prev = curOrder()[from - 1];
+                await sleep(tryN ? 45 : 24);
+                const current = curOrder();
+                const prev = current[from - 1];
                 if (!prev) return false;
                 const target = prev.getBoundingClientRect(), me = el.getBoundingClientRect();
-                const dx = (target.left + target.width / 2) - (me.left + me.width / 2) - (6 + tryN * 14);
-                await dragBy(el, dx, tryN ? 420 : 55);
-                await sleep(40);
+                const dx = (target.left + target.width / 2) - (me.left + me.width / 2) - (tryN ? 12 : 6);
+                await dragBy(el, dx, tryN > 0);
                 const now = curOrder().indexOf(el);
                 if (now === from - 1) return true;
                 if (now !== from) { console.warn('[Ink] arraste foi pra posição', now + 1, 'em vez de', from); return false; }
             }
-            console.warn('[Ink] a bolha na posição', from + 1, 'não se mexeu');
+            console.warn('[Ink] a bolha na posição', initialIndex + 1, 'não se mexeu');
             return false;
         }
 
@@ -3231,6 +3234,11 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.22.0", "d": "2026-12-06", "t": [
+            "Organização das bolhas mais rápida: arraste inicial otimizado com menos etapas e pausas menores",
+            "Confirmação da posição após cada arraste e segunda tentativa mais lenta para preservar a confiabilidade",
+            "Redução do tempo de espera ao rolar e localizar a próxima bolha"
+        ] },
         { "v": "4.21.0", "d": "2026-12-06", "t": [
             "Painel de diagnóstico com estado da leitura, página, método aprendido e erros recentes",
             "Exportação de diagnóstico para facilitar suporte e correções",
