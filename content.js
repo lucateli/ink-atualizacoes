@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.20.0
+// @version      4.21.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -38,6 +38,9 @@
         } catch (x) { }
     };
     window.__inkErrs = ERRS;
+    // Estado central simples para painel, diagnóstico e integrações futuras.
+    window.__inkState = window.__inkState || { version: '4.21.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0 };
+    window.__inkState.version = '4.21.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -78,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.20.0';
+    const VERSION = '4.21.0';
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
         catch (e) { return innerWidth < 700; }
@@ -159,7 +162,11 @@
     ];
     const curLang = () => OCR_LANGS.find(l => l.id === cfg.ocrLang) || OCR_LANGS[0];
 
-    const setStatus = msg => { const el = $('ink-status'); if (el && el.textContent !== msg) el.textContent = msg; };
+    const setStatus = msg => {
+        const value = String(msg == null ? '' : msg);
+        const el = $('ink-status'); if (el && el.textContent !== value) el.textContent = value;
+        try { window.__inkState.status = value; window.__inkState.statusAt = Date.now(); } catch (e) { }
+    };
 
     /* ---- Por obra: lembra velocidade e direção de cada obra ---- */
     const RX_OBRA = /(manga|manhwa|hq|comic|obra|capitulo|titulo|series)/i;
@@ -2060,7 +2067,9 @@
 
     async function mainLoop() {
         const id = ++runId;
-        running = true; refreshPanel(); keepAwake(true); sleepArm(); kaStart();
+        running = true;
+        window.__inkState.running = true; window.__inkState.startedAt = Date.now(); window.__inkState.lastAction = 'início da leitura';
+        refreshPanel(); diagPaint(); keepAwake(true); sleepArm(); kaStart();
         // Opcionalmente minimiza o painel ao começar a ler
         if (cfg.autoMin && !cfg.min) {
             cfg.min = true; saveCfg(); applyMin();
@@ -2097,6 +2106,8 @@
                     }
                 }
                 const st = readState();
+                window.__inkState.page = stateLabel(st);
+                window.__inkState.method = cfg.manga ? (cfg.methodM || '') : (cfg.method || '');
                 if (cfg.voice) await narrate(st, id);
                 else await humanWait(dwellFor(st), st, id);
                 if (!alive(id)) break;
@@ -2108,7 +2119,7 @@
                 const end = nearEnd(before);
                 const ok = await advancePage(before, end, id);
                 if (!alive(id)) break;
-                if (ok) { stuck = 0; continue; }
+                if (ok) { stuck = 0; window.__inkState.lastAction = 'página avançada'; window.__inkState.page = stateLabel(readState()); continue; }
                 if (end) {
                     await sleep(900);
                     if (alive(id) && await advancePage(readState(), true, id)) { stuck = 0; continue; }
@@ -2124,6 +2135,7 @@
                 // Recuperação ao travar — esquece o método e tenta de novo
                 stuck++;
                 if (stuck === 2 && cfg.retryStuck !== false) {
+                    window.__inkState.lastRecovery = Date.now(); window.__inkState.lastAction = 'recuperação automática';
                     setStatus('🔄 Travou — tentando outro jeito de avançar…');
                     forgetMethod();
                     await sleep(400);
@@ -2135,12 +2147,12 @@
             logErr('mainLoop', e);
             finish('⚠ Erro interno na leitura (veja o console: [Ink])');
         } finally {
-            if (id === runId) { running = false; refreshPanel(); keepAwake(false); kaStop(); }
+            if (id === runId) { running = false; window.__inkState.running = false; refreshPanel(); diagPaint(); keepAwake(false); kaStop(); }
         }
     }
 
-    const finish = msg => { running = false; runId++; cancelSpeech(); musDuck(false); setStatus(msg); refreshPanel(); keepAwake(false); kaStop(); };
-    const stop = msg => { if (!running) return; running = false; runId++; cancelSpeech(); musDuck(false); setStatus(msg || 'Parado.'); refreshPanel(); keepAwake(false); kaStop(); };
+    const finish = msg => { running = false; window.__inkState.running = false; window.__inkState.lastAction = 'fim da leitura'; runId++; cancelSpeech(); musDuck(false); setStatus(msg); refreshPanel(); diagPaint(); keepAwake(false); kaStop(); };
+    const stop = msg => { if (!running) return; running = false; window.__inkState.running = false; window.__inkState.lastAction = 'leitura parada'; runId++; cancelSpeech(); musDuck(false); setStatus(msg || 'Parado.'); refreshPanel(); diagPaint(); keepAwake(false); kaStop(); };
 
     let wakeLock = null;
     async function keepAwake(on) {
@@ -3020,6 +3032,49 @@
         vals.forEach(v => { const s = document.createElement('span'); s.style.height = Math.max(6, Math.round(v / mx * 100)) + '%'; s.title = fmtT(v); bars.appendChild(s); });
         box.appendChild(bars);
     }
+    function diagSnapshot() {
+        let st = {};
+        try { st = readState() || {}; } catch (e) { }
+        const method = cfg.manga ? cfg.methodM : cfg.method;
+        return {
+            version: VERSION,
+            running: !!running,
+            status: String(window.__inkState.status || '').slice(0, 180),
+            page: stateLabel(st),
+            path: location.pathname,
+            mode: cfg.vert ? 'Vertical' : (cfg.manga ? 'Mangá' : 'HQ'),
+            method: method || 'Ainda não aprendido',
+            performance: isPerf() ? 'Leve' : 'Normal',
+            hidden: !!document.hidden,
+            errors: ERRS.length,
+            lastError: ERRS.length ? ERRS[ERRS.length - 1].msg : 'Nenhum',
+            lastRecovery: window.__inkState.lastRecovery ? new Date(window.__inkState.lastRecovery).toLocaleTimeString() : 'Nenhuma',
+            lastAction: window.__inkState.lastAction || 'Nenhuma'
+        };
+    }
+    function diagPaint() {
+        const box = $('ink-diag'); if (!box) return;
+        const d = diagSnapshot();
+        const lines = [
+            `${d.running ? '▶ Leitura ativa' : '⏸ Leitura parada'} · ${d.mode}`,
+            `Página: ${d.page}`,
+            `Método: ${d.method}`,
+            `Desempenho: ${d.performance} · Aba oculta: ${d.hidden ? 'sim' : 'não'}`,
+            `Erros registrados: ${d.errors}`,
+            `Última ação: ${d.lastAction}`,
+            `Última recuperação: ${d.lastRecovery}`,
+            `Status: ${d.status || 'Sem mensagens'}`,
+            d.errors ? `Último erro: ${d.lastError}` : ''
+        ].filter(Boolean);
+        box.textContent = lines.join('\n');
+        box.style.whiteSpace = 'pre-line';
+    }
+    async function copyDiagnostics() {
+        const d = diagSnapshot();
+        const payload = { app: 'Ink Leitor', ...d, userAgent: navigator.userAgent, errors: ERRS.slice(-10).map(e => ({ onde: e.onde, msg: e.msg, hora: new Date(e.t).toISOString() })) };
+        const ok = await copyText(JSON.stringify(payload, null, 2));
+        setStatus(ok ? '📋 Diagnóstico copiado. Envie para analisar o problema.' : '⚠ Não consegui copiar o diagnóstico');
+    }
     function statTick() {
         STAT.n++;
         if (running && !paused()) {
@@ -3176,6 +3231,14 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.21.0", "d": "2026-12-06", "t": [
+            "Painel de diagnóstico com estado da leitura, página, método aprendido e erros recentes",
+            "Exportação de diagnóstico para facilitar suporte e correções",
+            "Recuperação manual em um toque: pausa a leitura, limpa caches de avanço e reaprende o método",
+            "Estado central da leitura compartilhado entre painel, motor e diagnóstico",
+            "Atualização dos indicadores de diagnóstico somente quando a aba Mais está aberta",
+            "Barra de progresso do capítulo na aba Ler, usando os contadores reais do leitor"
+        ] },
         { "v": "4.20.0", "d": "2026-12-06", "t": [
             "Limpeza estrutural do código e remoção de anotações históricas obsoletas, sem retirar recursos",
             "Detecção e ativação do Bubble Zoom reforçadas no preparo de páginas"
@@ -3454,6 +3517,10 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
 #ink-panel.run .ia-go{background:var(--ib-card);box-shadow:inset 0 0 0 2px var(--ib-ac);color:var(--ib-txt)}
 #ink-panel .ia-cont{display:flex;justify-content:flex-start;width:100%;min-height:var(--h);margin-top:var(--g);padding:4px 10px;border-radius:var(--r);box-shadow:inset 0 0 0 1px var(--ib-ac);font-weight:700}
 #ink-panel .ia-cont span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#ink-panel .ia-progress{margin-top:var(--g);padding:2px 1px}
+#ink-panel .ia-progress-label{font-size:.82em;color:var(--ib-dim);margin-bottom:4px}
+#ink-panel .ia-progress-track{height:5px;border-radius:8px;background:var(--ib-card);overflow:hidden}
+#ink-panel .ia-progress-fill{height:100%;width:0;background:var(--ib-ac);border-radius:8px;transition:width .2s ease}
 
 #ink-panel .ia-row{display:flex;gap:var(--g);margin-top:var(--g);align-items:stretch}
 #ink-panel .ia-chip{flex-direction:column;gap:2px;min-height:var(--h);padding:3px;border-radius:var(--r);background:var(--ib-card);color:var(--ib-txt);font-size:.88em;font-weight:600;text-align:center}
@@ -3480,7 +3547,8 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
 #ink-panel .ia-inp:focus{border-color:var(--ib-ac)}
 #ink-panel .ia-inp::placeholder{color:var(--ib-dim)}
 #ink-panel textarea.ia-inp{min-height:54px;resize:none;font-size:.9em}
-#ink-panel .ia-statbox{margin-top:var(--g);padding:7px 10px;border-radius:var(--r);background:var(--ib-card);line-height:1.55}
+#ink-panel .ia-statbox{margin-top:var(--g);padding:7px 10px;border-radius:var(--r);background:var(--ib-card);line-height:1.55;overflow-wrap:anywhere}
+#ink-panel #ink-diag{font-size:.88em;max-height:190px;overflow:auto;user-select:text}
 #ink-panel .ia-bars{display:flex;align-items:flex-end;gap:3px;height:30px;margin-top:5px}
 #ink-panel .ia-bars span{flex:1;background:var(--ib-ac);border-radius:3px 3px 0 0}
 
@@ -3584,6 +3652,10 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
 
   <div class="ia-pane" data-pane="read">
     <button class="ia-cont" id="ink-cont" hidden><span></span></button>
+    <div class="ia-progress" id="ink-progress-wrap" hidden aria-label="Progresso do capítulo">
+      <div class="ia-progress-label" id="ink-progress-label"></div>
+      <div class="ia-progress-track"><div class="ia-progress-fill" id="ink-progress-fill"></div></div>
+    </div>
     <button class="ia-go" id="ink-go">${ICO.play}<span>Ler sozinho</span></button>
     <div class="ia-row"><button class="ia-chip" id="ink-prep" title="Arruma e salva as bolhas de todas as páginas">🧰 Preparar capítulo</button></div>
     <div class="ia-row" id="ink-tmj-row" hidden><button class="ia-chip" id="ink-tmj-sort" title="Organiza e salva automaticamente todas as páginas do capítulo com a ordem Turma da Mônica Jovem" style="background:#168c73;color:#fff;font-weight:800">⚡ TMJ automático · capítulo inteiro</button></div>
@@ -3772,6 +3844,14 @@ Alt+Shift+R: repetir fala
 Alt+Shift+S: salvar favorito
 Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
     </details>
+    <details class="ia-fold" id="ink-diag-fold">
+      <summary>🩺 Diagnóstico e estabilidade</summary>
+      <div class="ia-statbox" id="ink-diag" aria-live="polite">Carregando diagnóstico…</div>
+      <div class="ia-row">
+        <button class="ia-chip" id="ink-diag-copy">📋 Copiar diagnóstico</button>
+        <button class="ia-chip" id="ink-diag-reset">♻ Recuperar leitura</button>
+      </div>
+    </details>
     <details class="ia-fold">
       <summary>💾 Backup</summary>
     <textarea class="ia-inp" id="ink-bk" spellcheck="false" placeholder="Exporte aqui, ou cole um backup e toque em Importar"></textarea>
@@ -3905,7 +3985,17 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         };
         $('ink-pause-').onclick = () => stepPause(-1);
         $('ink-pause+').onclick = () => stepPause(1);
-        $('ink-forget').onclick = () => { forgetMethod(); setStatus('♻ Método de página resetado — vai reaprender'); };
+        $('ink-forget').onclick = () => { forgetMethod(); setStatus('♻ Método de página resetado — vai reaprender'); diagPaint(); };
+        $('ink-diag-copy').onclick = copyDiagnostics;
+        $('ink-diag-reset').onclick = () => {
+            if (Prep.on) { setStatus('⚠ Pare o preparo antes de recuperar a leitura'); return; }
+            if (running) stop('⏸ Leitura pausada para recuperação.');
+            forgetMethod(); _frozen = 0;
+            try { _cache.ctr = _cache.pg = _cache.pct = null; _cache.t = 0; } catch (e) { }
+            window.__inkState.lastRecovery = Date.now();
+            setStatus('♻ Recuperação aplicada. Toque em Ler sozinho para continuar.');
+            diagPaint();
+        };
         $('ink-media').onclick = () => { cfg.media = cfg.media === false; saveCfg(); if (cfg.media === false) kaStop(); else if (running) kaStart(); refreshPanel(); };
         const sel = $('ink-ocrl');
         OCR_LANGS.forEach(l => { const o = document.createElement('option'); o.value = l.id; o.textContent = l.nome; sel.appendChild(o); });
@@ -3976,7 +4066,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         if (tu) tu.classList.toggle('hide', t !== 'tune');
         if (x) x.classList.toggle('hide', t !== 'more');
         if (m) m.classList.toggle('ghost', t !== 'music'); // fica fora da tela (não some) p/ o YouTube continuar tocando
-        if (t === 'more') statsPaint();
+        if (t === 'more') { statsPaint(); diagPaint(); }
         applyPos();
     }
     function applyMin() {
@@ -4341,8 +4431,24 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
             sel.appendChild(o);
         });
     }
+    function progressPaint() {
+        const wrap = $('ink-progress-wrap'); if (!wrap) return;
+        let st = {}; try { st = readState() || {}; } catch (e) { }
+        let current = 0, total = 0, pct = null;
+        if (Number.isFinite(st.p) && Number.isFinite(st.pt) && st.pt > 0) { current = st.p; total = st.pt; }
+        else if (Number.isFinite(st.pg) && Number.isFinite(st.pgt) && st.pgt > 0) { current = st.pg; total = st.pgt; }
+        else if (Number.isFinite(st.pct)) pct = Math.max(0, Math.min(100, st.pct));
+        if (total > 0) pct = Math.max(0, Math.min(100, current / total * 100));
+        wrap.hidden = pct == null;
+        if (pct == null) return;
+        const label = $('ink-progress-label'), fill = $('ink-progress-fill');
+        const text = total > 0 ? `Capítulo: ${current}/${total} · ${Math.round(pct)}%` : `Capítulo: ${Math.round(pct)}%`;
+        if (label && label.textContent !== text) label.textContent = text;
+        if (fill) fill.style.width = pct.toFixed(1) + '%';
+    }
     function refreshPanel() {
         const u = $('ink-panel'); if (!u) return;
+        progressPaint();
         u.classList.toggle('run', running);
         u.classList.toggle('lite', isPerf());
         const g = $('ink-go');
@@ -4431,6 +4537,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         if (!cfg.seenVer) { cfg.seenVer = VERSION; saveCfg(); }
         else if (cfg.seenVer !== VERSION) setTimeout(() => { if (!$('ink-news')) openNews(); }, 2500);
         newsDot();
+        diagPaint();
         setTimeout(() => checkUpdate(false), 4000);
         setInterval(() => checkUpdate(false), 6 * 3600 * 1000);
         // o site é SPA: reavalia a barra de capítulos, o filtro de olho, a obra atual e o "continuar" ao navegar
@@ -4440,7 +4547,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                 workTick(); eyeAutoTick();
                 if (document.hidden) return;
                 siteTick();
-                if (!cfg.min) { OrderBar.build(); applyEye(); contPaint(); }
+                if (!cfg.min) { OrderBar.build(); applyEye(); contPaint(); if (cfg.tab === 'more') diagPaint(); if (cfg.tab === 'read') progressPaint(); }
             } catch (e) { }
         }, isPerf() || cfg.min ? 2200 : 1500);
         // grava onde você está lendo (mais espaçado no modo leve / minimizado)
