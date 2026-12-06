@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.18.0
+// @version      4.18.1
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -78,7 +78,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.18.0';
+    const VERSION = '4.18.1';
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
         catch (e) { return innerWidth < 700; }
@@ -672,20 +672,26 @@
         // Identifica a obra pelo título atual da página/leitor.
         // O botão TMJ só aparece e só funciona quando a obra atual é Turma da Mônica Jovem.
         const RX_TMJ = /turma\s+da\s+monica\s+jovem/i;
+        let tmjCachePath = '', tmjCacheAt = 0, tmjCacheValue = false;
         function normTitle(value) {
             return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
         }
         function isTMJWork() {
-            if (!location.pathname.startsWith('/ler/')) return false;
-            const parts = [location.pathname, document.title || ''];
+            const path = location.pathname;
+            const now = Date.now();
+            if (path === tmjCachePath && now - tmjCacheAt < 1200) return tmjCacheValue;
+            tmjCachePath = path;
+            tmjCacheAt = now;
+            if (!path.startsWith('/ler/')) return (tmjCacheValue = false);
+            const parts = [path, document.title || ''];
             try {
                 if (document.body) {
                     const copy = document.body.cloneNode(true);
                     copy.querySelectorAll('#ink-panel,#ink-news,#ink-eye-el,#ink-order,#ink-dbg,#ink-auto-row,.bz-order,script,style,noscript').forEach(el => el.remove());
-                    parts.push((copy.innerText || copy.textContent || '').slice(0, 3500));
+                    parts.push((copy.innerText || copy.textContent || '').slice(0, 5000));
                 }
             } catch (e) { }
-            return RX_TMJ.test(normTitle(parts.join(' ')));
+            return (tmjCacheValue = RX_TMJ.test(normTitle(parts.join(' '))));
         }
 
         // TMJ: leitura ocidental (esquerda→direita, cima→baixo), mesmo sendo mangá.
@@ -1030,7 +1036,7 @@
         }
         const halt = () => { if (working) stopAsked = true; };
 
-        return { start, findModal, getTiles, arrange, halt, get isOpen() { return isOpen; } };
+        return { start, findModal, getTiles, arrange, isTMJWork, halt, get isOpen() { return isOpen; } };
     })();
 
     /* ================================================================== *
@@ -1176,6 +1182,36 @@
             setStatus(t);
             const e = $('ink-prep-st'); if (e) e.textContent = t;
         }
+        async function arrangeTMJFromPanel(say) {
+            if (on) throw new Error('o preparo do capítulo já está em andamento');
+            if (!location.pathname.startsWith('/ler/')) throw new Error('abra um capítulo primeiro');
+            if (!BubbleSorter.isTMJWork()) throw new Error('este botão só funciona em Turma da Mônica Jovem');
+
+            let modal = BubbleSorter.findModal();
+            if (!modal) {
+                const gear = gearBtn();
+                if (!gear) throw new Error('não achei a engrenagem das bolhas; mostre os controles da leitura');
+                gear.click();
+                const openedAt = Date.now();
+                while (!(modal = BubbleSorter.findModal()) && Date.now() - openedAt < 5000) await sleep(120);
+                if (!modal) throw new Error('a engrenagem não abriu Arrumar as bolhas');
+            }
+
+            // Espera as miniaturas pararem de mudar antes de calcular a ordem.
+            let lastCount = -1, stableSince = Date.now();
+            const waitUntil = Date.now() + 10000;
+            while (Date.now() < waitUntil) {
+                const count = BubbleSorter.getTiles().length;
+                if (count !== lastCount) { lastCount = count; stableSince = Date.now(); }
+                if (count > 0 && Date.now() - stableSince >= 900) break;
+                await sleep(120);
+            }
+            if (BubbleSorter.getTiles().length < 1) throw new Error('não encontrei balões nesta página');
+            const ok = await BubbleSorter.arrange('tmj', say);
+            if (ok) say('✓ TMJ organizada. Confira os números e toque em Salvar no organizador.');
+            return ok;
+        }
+
         async function start(resume) {
             if (on) { on = false; BubbleSorter.halt(); report('⏹ Parando…'); return; }
             if (!location.pathname.startsWith('/ler/')) { report('⚠ Abra um capítulo primeiro'); return; }
@@ -1238,7 +1274,7 @@
         // Esc também para o preparo
         document.addEventListener('keydown', e => { if (on && e.key === 'Escape') { on = false; BubbleSorter.halt(); } }, true);
 
-        return { start, paint, get on() { return on; } };
+        return { start, paint, arrangeTMJFromPanel, get on() { return on; } };
     })();
 
     /* ================================================================== *
@@ -2802,6 +2838,10 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.18.1", "d": "2026-12-06", "t": [
+            "Botão Turma da Mônica Jovem adicionado ao painel lateral, visível somente nessa obra",
+            "O botão abre o organizador, aplica a ordem TMJ e deixa a confirmação de Salvar com você"
+        ] },
         { "v": "4.18.0", "d": "2026-12-06", "t": [
             "Novo botão exclusivo para Turma da Mônica Jovem, exibido somente nessa obra",
             "Ordenação TMJ própria: esquerda para a direita e de cima para baixo, separando balões empilhados"
@@ -3178,6 +3218,8 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
     <button class="ia-cont" id="ink-cont" hidden><span></span></button>
     <button class="ia-go" id="ink-go">${ICO.play}<span>Ler sozinho</span></button>
     <div class="ia-row"><button class="ia-chip" id="ink-prep" title="Arruma e salva as bolhas de todas as páginas">🧰 Preparar capítulo</button></div>
+    <div class="ia-row" id="ink-tmj-row" hidden><button class="ia-chip" id="ink-tmj-sort" title="Abre Arrumar as bolhas e aplica a ordem exclusiva de Turma da Mônica Jovem" style="background:#168c73;color:#fff;font-weight:800">↔ Turma da Mônica Jovem</button></div>
+    <div id="ink-tmj-status" style="font-size:.85em;line-height:1.35;color:#8fd9c1"></div>
     <div class="ia-row" hidden><button class="ia-chip" id="ink-prep-go">▶ Continuar</button></div>
     <div id="ink-prep-st" style="font-size:.85em;line-height:1.35"></div>
     <div class="ia-row ia-step">
@@ -3372,6 +3414,26 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         $('ink-mini-go').onclick = $('ink-go').onclick;
         $('ink-prep').onclick = () => Prep.start();
         $('ink-prep-go').onclick = () => Prep.start(true);
+        $('ink-tmj-sort').onclick = async () => {
+            const b = $('ink-tmj-sort'), st = $('ink-tmj-status');
+            if (!b || b.disabled) return;
+            b.disabled = true;
+            b.textContent = '⏳ Arrumando TMJ…';
+            if (st) st.textContent = 'Abrindo o organizador de balões…';
+            try {
+                await Prep.arrangeTMJFromPanel(msg => {
+                    if (st) st.textContent = msg;
+                    setStatus(msg);
+                });
+            } catch (e) {
+                const msg = '⚠ ' + (e && e.message ? e.message : e);
+                if (st) st.textContent = msg;
+                setStatus(msg);
+            } finally {
+                b.disabled = false;
+                b.textContent = '↔ Turma da Mônica Jovem';
+            }
+        };
         $('ink-upd-chk').onclick = () => checkUpdate(true);
         $('ink-news-btn').onclick = () => openNews();
         $('ink-min').onclick = () => { cfg.min = !cfg.min; saveCfg(); applyMin(); };
@@ -3926,6 +3988,8 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
             const sp = ma.querySelector('span');
             if (sp) sp.textContent = cfg.vert ? 'Vertical' : (cfg.manga ? 'Mangá' : 'HQ');
         }
+        const tmjRow = $('ink-tmj-row');
+        if (tmjRow) tmjRow.hidden = !BubbleSorter.isTMJWork();
         const au = $('ink-auto'); if (au) au.classList.toggle('on', cfg.auto);
         const vo = $('ink-voice'); if (vo) vo.classList.toggle('on', cfg.voice);
         const pe = $('ink-perf'); if (pe) pe.classList.toggle('on', isPerf());
