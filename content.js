@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.18.2
+// @version      4.18.3
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -78,7 +78,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.18.2';
+    const VERSION = '4.18.3';
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
         catch (e) { return innerWidth < 700; }
@@ -1072,29 +1072,100 @@
             }
         }
 
-        const zoomBtn = () => $$('button,[role=button]').find(b => !mine(b) && /bubble\s*zoom/i.test(`${b.getAttribute('aria-label') || ''} ${b.title || ''}`));
-        const zoomIsOn = () => { const b = zoomBtn(); return !!b && /desligar/i.test(`${b.getAttribute('aria-label') || ''} ${b.title || ''}`); };
+        // O Ink alterna o rótulo do Bubble Zoom entre "Ligar" e "Desligar".
+        // Alguns layouts colocam o rótulo no texto, outros em title/aria-label/data-tooltip.
+        const zoomLabel = b => [b && b.textContent, b && b.getAttribute('aria-label'), b && b.title,
+            b && b.getAttribute('data-tooltip'), b && b.getAttribute('data-tip')].filter(Boolean).join(' ');
+        const zoomBtn = () => $$('button,[role=button],[role=switch]').find(b =>
+            !mine(b) && visible(b) && /bubble\s*zoom|zoom\s*(?:de\s*)?bal[aã]o/i.test(zoomLabel(b)));
+        function zoomState(b) {
+            if (!b) return null;
+            const label = zoomLabel(b);
+            if (/(desligar|desativar|disable|turn off)/i.test(label)) return true;
+            if (/(ligar|ativar|enable|turn on)/i.test(label)) return false;
+            for (const a of ['aria-pressed', 'aria-checked', 'aria-selected']) {
+                const v = b.getAttribute(a);
+                if (v === 'true') return true;
+                if (v === 'false') return false;
+            }
+            if (/(^|\s|--|__)(is-)?(active|on|selected|ativo)(\s|$)/i.test(b.getAttribute('class') || '')) return true;
+            return null;
+        }
+        const zoomIsOn = () => zoomState(zoomBtn()) === true;
         async function setZoom(want) {
-            if (zoomIsOn() === want) return;
             const b = zoomBtn();
-            if (!b) throw new Error('não achei o botão do Bubble Zoom (mostre os controles da leitura)');
+            if (!b) return false; // em alguns layouts o Zoom não tem controle nomeado; ainda tentamos abrir a engrenagem
+            const state = zoomState(b);
+            if (state === want) return true;
+            if (state == null) return false; // não alterna um botão cujo estado não foi identificado
             b.click();
-            if (!await waitFor(() => zoomIsOn() === want, 3000)) throw new Error('o Bubble Zoom não respondeu');
+            return !!(await waitFor(() => zoomState(zoomBtn()) === want, 3500));
         }
 
-        // a engrenagem fica na mesma barra do "4×", depois do − e do +
+        // A engrenagem fica à direita do controle de ampliação (ex.: − 4× + ⚙).
+        // A versão anterior aceitava o primeiro grupo com 3–4 botões, o que podia
+        // selecionar um controle vizinho quando o site montava barras aninhadas.
         function gearBtn() {
-            const named = $$('button').find(b => !mine(b) && visible(b) && /arrumar.*bolha|ajustar.*bolha|editar.*bolha/i.test(`${b.getAttribute('aria-label') || ''} ${b.title || ''}`));
+            const named = $$('button,[role=button]').find(b => !mine(b) && visible(b) &&
+                /arrumar.*bolha|ajustar.*bolha|editar.*bolha|ordem.*bolha/i.test(zoomLabel(b)));
             if (named) return named;
-            for (const z of $$('body *')) {
-                if (z.childElementCount || mine(z) || !/^\d+(?:[.,]\d+)?\s*[×x]$/.test(txt(z)) || !visible(z)) continue;
+
+            const candidates = [];
+            for (const z of $$('span,div,p').filter(e => !e.childElementCount && !mine(e) && visible(e) &&
+                /^\d+(?:[.,]\d+)?\s*[×x]$/i.test(txt(e)))) {
+                const zr = z.getBoundingClientRect();
                 let box = z.parentElement;
-                for (let i = 0; i < 3 && box; i++, box = box.parentElement) {
-                    const bs = $$('button', box).filter(visible);
-                    if (bs.length >= 3 && bs.length <= 4) return bs[bs.length - 1];
+                for (let depth = 0; depth < 5 && box && box !== document.body; depth++, box = box.parentElement) {
+                    if (mine(box)) break;
+                    const br = box.getBoundingClientRect();
+                    if (br.width > innerWidth * 0.85 || br.height > 150) continue;
+                    const bs = $$('button,[role=button]', box).filter(b => !mine(b) && visible(b));
+                    if (bs.length < 3 || bs.length > 5) continue;
+                    const right = bs.map(b => ({ b, r: b.getBoundingClientRect() }))
+                        .filter(x => x.r.left >= zr.left + zr.width * 0.35)
+                        .sort((a, b) => a.r.right - b.r.right);
+                    if (right.length >= 2) candidates.push({ button: right[right.length - 1].b, depth, width: br.width });
                 }
             }
-            return null;
+            candidates.sort((a, b) => a.depth - b.depth || a.width - b.width);
+            if (candidates.length) return candidates[0].button;
+
+            // Último fallback: botão compacto com ícone de engrenagem na barra do leitor.
+            const iconButtons = $$('button,[role=button]').filter(b => {
+                if (mine(b) || !visible(b)) return false;
+                const r = b.getBoundingClientRect();
+                if (r.width > 64 || r.height > 64 || r.width < 18 || r.height < 18) return false;
+                const label = zoomLabel(b);
+                return /gear|settings|configura|ajustes|engrenagem/i.test(label) ||
+                    !!b.querySelector('svg[class*="gear"],svg[class*="setting"],[data-lucide*="settings"],[data-icon*="gear"]');
+            });
+            return iconButtons[0] || null;
+        }
+
+        async function openArrangeModal(say) {
+            let modal = BubbleSorter.findModal();
+            if (modal) return modal;
+            if (say) say('🔎 Abrindo o modo de zoom das bolhas…');
+            // Tenta ativar o Bubble Zoom, mas não bloqueia a abertura da engrenagem
+            // quando o Ink usa um layout sem rótulo/estado acessível para esse botão.
+            await setZoom(true);
+            await sleep(180);
+            let gear = await waitFor(gearBtn, 4000);
+            if (!gear) throw new Error('não achei a engrenagem ao lado do zoom (mostre os controles da leitura)');
+            gear.click();
+            modal = await waitFor(() => BubbleSorter.findModal(), 4500);
+            if (!modal) {
+                // O primeiro botão pode ser um controle irmão em barras aninhadas;
+                // refaz a busca após a atualização do DOM e tenta mais uma vez.
+                await sleep(250);
+                const retry = gearBtn();
+                if (retry && retry !== gear) {
+                    retry.click();
+                    modal = await waitFor(() => BubbleSorter.findModal(), 3000);
+                }
+            }
+            if (!modal) throw new Error('cliquei na engrenagem, mas o Ink não abriu “Arrumar as bolhas”');
+            return modal;
         }
 
         // anda UMA página (dir = 1 próxima, -1 anterior), com o zoom desligado
@@ -1142,21 +1213,20 @@
 
         // devolve 'ok', 'vazia' (sem balões) ou 'falhou'
         async function doPage(page, say) {
-            await setZoom(true);
-            const c = await waitFor(() => { const x = counter(); return x && x.p === page && x.b != null ? x : null; }, 7000);
-            if (!c) return 'vazia';
-            const gear = await waitFor(gearBtn, 3000);
-            if (!gear) throw new Error('não achei a engrenagem das bolhas');
-            gear.click();
-            if (!await waitFor(() => BubbleSorter.findModal(), 5000)) throw new Error('a engrenagem não abriu Arrumar as bolhas');
-            // espera as bolhas terminarem de carregar (mesma quantidade por um tempinho)
-            // 4.14.0: um pouco mais de paciência em páginas lentas
+            const c = await waitFor(() => { const x = counter(); return x && x.p === page ? x : null; }, 7000);
+            if (!c || c.b == null) return 'vazia';
+            // Abre explicitamente o modo Zoom/Arrumar as bolhas antes de chamar o sorter.
+            await openArrangeModal(m => say(`Página ${page}: ${m}`));
+            // Aguarda as miniaturas serem criadas e estabilizarem. Não tenta ordenar
+            // uma lista vazia ou ainda incompleta, evitando avançar sem organizar.
             let last = -1, since = 0;
-            await waitFor(() => {
+            const loaded = await waitFor(() => {
                 const n = BubbleSorter.getTiles().length;
                 if (n !== last) { last = n; since = Date.now(); }
-                return n > 0 && Date.now() - since > 1100;
-            }, 10000);
+                return n > 0 && Date.now() - since >= 1100 ? n : null;
+            }, 12000);
+            if (!loaded) throw new Error(`o modo de zoom abriu, mas os balões da página ${page} não carregaram`);
+            check();
             // TMJ sempre usa a ordem ocidental própria, mesmo se o site estiver no modo Mangá.
             const orderMode = BubbleSorter.isTMJWork() ? 'tmj' : (cfg.manga ? 'manga' : 'hq');
             const ok = await BubbleSorter.arrange(orderMode, m => say(`Pág ${page}: ${m}`));
@@ -2856,10 +2926,15 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.18.3", "d": "2026-12-06", "t": [
+            "Preparo TMJ abre explicitamente o modo Zoom e a tela Arrumar as bolhas em cada página",
+            "Detecção da engrenagem reforçada para diferentes barras e layouts do leitor",
+            "A automação só organiza e avança depois que as miniaturas dos balões carregam"
+        ] },
         { "v": "4.18.2", "d": "2026-12-06", "t": [
-            "Atalho TMJ no painel agora prepara o capítulo inteiro automaticamente",
+            "Atalho TMJ no painel prepara o capítulo inteiro automaticamente",
             "Cada página usa a ordem exclusiva da Turma da Mônica Jovem e é salva automaticamente após a ordenação bem-sucedida",
-            "O botão retoma o preparo de onde parou, sem abrir o organizador nem salvar página por página manualmente"
+            "O botão retoma o preparo de onde parou"
         ] },
         { "v": "4.18.1", "d": "2026-12-06", "t": [
             "Botão Turma da Mônica Jovem adicionado ao painel lateral, visível somente nessa obra",
