@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.20.52
+// @version      4.20.53
 // @description  Ink Leitor: Painel 2.0 responsivo, leitura automática, OCR/TTS, preparo inteligente, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.20.52';
+    const VERSION = '4.20.53';
 
     /* Atualização persistente para PC e APK Android.
        O botão Atualizar guarda o script novo no localStorage e recarrega a página;
@@ -1556,9 +1556,10 @@
                         say('🔎 Lendo cada balão…');
                         const rows = await auditBubbleOCR();
                         const good = rows.filter(x => x.text).length;
-                        const reportText = rows.map(x => `${x.n}. ${x.text || '[sem texto reconhecido]'} (${x.confidence}%)`).join('  |  ').slice(0,1600);
-                        say(`OCR: ${good}/${rows.length} balões com texto reconhecido. ${reportText}`);
-                        console.info('[Ink] OCR por balão', rows);
+                        const audit = analyzeBubbleSequence(rows);
+                        const reportText = rows.map(x => `${x.n}. ${x.text || '[sem texto reconhecido]'} (${x.confidence}%)`).join('  |  ').slice(0,1050);
+                        say(`OCR: ${good}/${rows.length} balões reconhecidos. ${audit.notes.join(' | ')}. ${reportText}`);
+                        console.info('[Ink] auditoria textual TMJ', { rows, audit });
                     } catch (err) { say('⚠ OCR: ' + (err.message || err)); }
                     finally { working = false; ocrBtn.disabled = false; learnBtn.disabled = false; }
                 });
@@ -3854,6 +3855,40 @@
         return results;
     }
 
+    // Analisa o texto reconhecido sem mudar a ordem automaticamente.
+    // Serve para apontar duplicatas, OCR fraco e possíveis falas que continuam
+    // a frase anterior; esses sinais exigem conferência humana em HQs complexas.
+    function analyzeBubbleSequence(rows) {
+        const clean = value => String(value || '').toLocaleLowerCase('pt-BR')
+            .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+            .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/\s+/g, ' ');
+        const normalized = rows.map(r => clean(r.text));
+        const seen = new Map(), duplicate = new Set(), weak = [], continuations = [];
+        normalized.forEach((t, i) => {
+            if (t.length >= 5) {
+                if (seen.has(t)) { duplicate.add(i); duplicate.add(seen.get(t)); }
+                else seen.set(t, i);
+            }
+            if (!t || Number(rating(rows[i])) < 55) weak.push(i);
+        });
+        const startsLikeContinuation = /^(e |mas |porque |que |quando |entao |ai |so que |por isso |tambem |daí |daqui |ou )/i;
+        const endsOpen = /[,;:]$|\b(de|do|da|dos|das|com|para|por|que|e|mas)$/i;
+        for (let i = 1; i < rows.length; i++) {
+            const prev = String(rows[i-1].text || '').trim();
+            const cur = String(rows[i].text || '').trim();
+            if (prev && cur && (endsOpen.test(prev) || startsLikeContinuation.test(clean(cur)))) {
+                continuations.push({ from:i, reason: endsOpen.test(prev) ? 'fala anterior parece incompleta' : 'começo pode continuar a fala anterior' });
+            }
+        }
+        const notes = [];
+        if (weak.length) notes.push(`${weak.length} balão(ões) com OCR fraco/sem texto: ${weak.map(i=>i+1).join(', ')}`);
+        if (duplicate.size) notes.push(`possíveis textos duplicados: ${[...duplicate].sort((a,b)=>a-b).map(i=>i+1).join(', ')}`);
+        if (continuations.length) notes.push(`possíveis continuidades entre balões: ${continuations.map(x=>`${x.from} (${x.reason})`).join('; ')}`);
+        if (!notes.length) notes.push('nenhum alerta textual óbvio; isso não garante que a sequência esteja correta');
+        return { notes, weak:weak.map(i=>i+1), duplicates:[...duplicate].map(i=>i+1), continuations };
+        function rating(row) { return Number(row && row.confidence) || 0; }
+    }
+
     async function ocrView() {
         for (let i = 0; i < 3; i++) {
             const t = await ocrOnce();
@@ -5029,6 +5064,10 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.20.53", "d": "2026-12-06", "t": [
+            "Auditoria textual do OCR: aponta balões sem texto ou com confiança baixa, possíveis textos duplicados e possíveis continuações de fala",
+            "Relatório do OCR reúne alertas para revisão humana sem alterar a ordem automaticamente, evitando mudanças arriscadas em páginas complexas"
+        ] },
         { "v": "4.20.52", "d": "2026-12-06", "t": [
             "OCR individual dos balões no organizador: recorta cada balão e mostra texto/confiança para conferência, sem inventar ordem semântica",
             "Botão Aprender ordem memoriza a correção manual por capítulo e número exato da página; pode reaplicar ao retornar",
