@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.24.2
+// @version      4.24.3
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.24.2';
+    const VERSION = '4.24.3';
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
         catch (e) { return innerWidth < 700; }
@@ -950,54 +950,54 @@
             if (mode === 'tmj') return orderTMJBoxes(pts);
             if (pts.length <= 1) return pts.map(p => p.el);
 
-            // altura média para limiares adaptativos (funciona em páginas densas ou com zoom diferente)
-            const hs = pts.map(p => Math.max(8, p.bx.b - p.bx.t));
-            const avgH = hs.reduce((a, b) => a + b, 0) / hs.length;
-            const rowTol = avgH * 0.55;   // tolerância de fileira (centro ou overlap)
-            const stackOx = 0.32;        // overlap horizontal mínimo para considerar "empilhadas"
-
-            // 1) agrupa em fileiras (bandas horizontais de painéis)
+            // HQ ocidental: agrupa por faixas usando os próprios balões como
+            // referência. Não usa a caixa total da fileira, pois um balão alto
+            // poderia unir duas fileiras diferentes (erro comum em páginas de HQ).
+            const hs = pts.map(p => Math.max(8, p.bx.b - p.bx.t)).sort((a, b) => a - b);
+            const medianH = hs[Math.floor(hs.length / 2)] || 8;
+            const stackOx = 0.32;
+            const centerY = p => (p.bx.t + p.bx.b) / 2;
+            const height = p => Math.max(1, p.bx.b - p.bx.t);
+            const overlapY = (a, b) => Math.max(0, Math.min(a.bx.b, b.bx.b) - Math.max(a.bx.t, b.bx.t));
             const byTop = pts.slice().sort((a, b) => a.bx.t - b.bx.t || a.bx.l - b.bx.l);
             const rows = [];
             for (const it of byTop) {
-                const cy = (it.bx.t + it.bx.b) / 2;
-                let placed = false;
+                let best = null, bestScore = Infinity;
                 for (const row of rows) {
-                    const rowCy = (row.t + row.b) / 2;
-                    const ov = Math.min(row.b, it.bx.b) - Math.max(row.t, it.bx.t);
-                    if (Math.abs(cy - rowCy) < rowTol || ov > avgH * 0.28) {
-                        row.items.push(it);
-                        row.t = Math.min(row.t, it.bx.t);
-                        row.b = Math.max(row.b, it.bx.b);
-                        placed = true;
-                        break;
+                    // Comparar com cada elemento evita o efeito de encadeamento
+                    // causado por uma faixa cuja altura vai crescendo sem limite.
+                    let score = Infinity;
+                    for (const other of row.items) {
+                        const dy = Math.abs(centerY(it) - centerY(other));
+                        const overlap = overlapY(it, other) / Math.min(height(it), height(other));
+                        const topGap = Math.abs(it.bx.t - other.bx.t);
+                        const sameBand = dy <= medianH * 0.48 ||
+                            (overlap >= 0.42 && dy <= medianH * 0.95) ||
+                            topGap <= medianH * 0.30;
+                        if (sameBand) score = Math.min(score, dy / medianH + (1 - overlap) * 0.12);
                     }
+                    if (score < bestScore) { best = row; bestScore = score; }
                 }
-                if (!placed) rows.push({ t: it.bx.t, b: it.bx.b, items: [it] });
+                if (best) best.items.push(it);
+                else rows.push({ items: [it] });
             }
-            rows.sort((a, b) => a.t - b.t);
+            const rowTop = row => row.items.reduce((n, p) => n + p.bx.t, 0) / row.items.length;
+            rows.sort((a, b) => rowTop(a) - rowTop(b));
 
             const cx = p => (p.bx.l + p.bx.r) / 2;
-            // HQ = esquerda→direita ; mangá = direita→esquerda
-            const dir = (a, b) => mode === 'manga' ? cx(b) - cx(a) : cx(a) - cx(b);
-
-            // 2) dentro da fileira: ordena horizontalmente, depois agrupa colunas de balões empilhados
             const empilhadas = (a, b) => {
                 const ox = Math.min(a.bx.r, b.bx.r) - Math.max(a.bx.l, b.bx.l);
                 const minW = Math.min(a.bx.r - a.bx.l, b.bx.r - b.bx.l);
                 return ox > minW * stackOx;
             };
-
-            return rows.flatMap(r => {
-                const sorted = r.items.slice().sort(dir);
+            return rows.flatMap(row => {
+                const sorted = row.items.slice().sort((a, b) => cx(a) - cx(b) || a.bx.t - b.bx.t);
                 const cols = [];
                 for (const it of sorted) {
                     const col = cols.find(c => c.some(o => empilhadas(o, it)));
-                    if (col) col.push(it);
-                    else cols.push([it]);
+                    if (col) col.push(it); else cols.push([it]);
                 }
-                // dentro de cada coluna (empilhados): sempre cima → baixo
-                return cols.flatMap(c => c.sort((a, b) => a.bx.t - b.bx.t));
+                return cols.flatMap(c => c.sort((a, b) => a.bx.t - b.bx.t || cx(a) - cx(b)));
             }).map(p => p.el);
         }
 
