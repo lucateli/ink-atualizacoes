@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.20.53
+// @version      4.20.55
 // @description  Ink Leitor: Painel 2.0 responsivo, leitura automática, OCR/TTS, preparo inteligente, histórico, metas e backup
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -27,7 +27,7 @@
     'use strict';
     if (window.__ink) return;
     window.__ink = true;
-    const VERSION = '4.20.53';
+    const VERSION = '4.20.55';
 
     /* Atualização persistente para PC e APK Android.
        O botão Atualizar guarda o script novo no localStorage e recarrega a página;
@@ -136,7 +136,7 @@
     const DEFAULTS = {
         speed: 1.5, auto: true, voice: false, vrate: 1, vname: '',
         dict: '', favs: [], prep: null, prepDone: {}, tintaStop: false,               // 4.10.0: pronúncia e favoritos
-        manga: false, method: '', methodM: '',
+        manga: false, method: '', methodM: '', navMethodGuardVer: '',
         girl: false, skin: 'gato',
         eye: false, eyeLvl: 0.25,
         perf: null, anx: 0, metaGoal: 10,
@@ -159,7 +159,6 @@
         prepSimMode: false, prepMetrics: {}, prepReports: {}, prepSimReports: {}, prepUndo: {}, prepQueue: [], prepQueueAuto: false, prepQueueSim: false,
         prepNotify: true, prepNotifications: false, prepAutoPace: true, prepScanAlt: false,
         readHistory: {}, bookmarks: [], readLater: [], dailyGoal: 10,
-        tmjLearned: {}, tmjReviewAmbiguous: true,
     };
     // A cópia profunda evita que alterações em cfg modifiquem os objetos de DEFAULTS.
     const cfg = JSON.parse(JSON.stringify(DEFAULTS));
@@ -174,7 +173,7 @@
         const boolKeys = [
             'auto','voice','tintaStop','manga','girl','eye','min','perWork','eyeAuto','media',
             'skipJunk','full','skipIntro','prepSimMode','prepQueueAuto','prepQueueSim',
-            'prepNotify','prepNotifications','prepAutoPace','prepScanAlt','ytShow','duck','tmjReviewAmbiguous'
+            'prepNotify','prepNotifications','prepAutoPace','prepScanAlt','ytShow','duck'
         ];
         boolKeys.forEach(key => { cfg[key] = toBool(cfg[key], DEFAULTS[key]); });
         cfg.perf = cfg.perf == null ? null : toBool(cfg.perf, IS_MOBILE);
@@ -200,7 +199,7 @@
         setNumber('sleepCaps', 0, 1000, true);
 
         const stringKeys = [
-            'dict','vname','method','methodM','skin','tab','musicUrl','musicKey','ytUrl','seenVer','updSkip'
+            'dict','vname','method','methodM','navMethodGuardVer','skin','tab','musicUrl','musicKey','ytUrl','seenVer','updSkip'
         ];
         stringKeys.forEach(key => {
             if (typeof cfg[key] !== 'string') cfg[key] = typeof DEFAULTS[key] === 'string' ? DEFAULTS[key] : '';
@@ -209,7 +208,7 @@
         if (!['por','por+eng','eng','jpn'].includes(cfg.ocrLang)) cfg.ocrLang = DEFAULTS.ocrLang;
 
         const objectKeys = [
-            'works','prepDone','prepMetrics','prepReports','prepSimReports','prepUndo','readHistory','tmjLearned'
+            'works','prepDone','prepMetrics','prepReports','prepSimReports','prepUndo','readHistory'
         ];
         objectKeys.forEach(key => { if (!isRecord(cfg[key])) cfg[key] = {}; });
         if (!isRecord(cfg.stats) || !isRecord(cfg.stats.days)) cfg.stats = { days: {} };
@@ -461,6 +460,16 @@
             saveCfgDurable().catch(e => logErr('config-save-async', e));
         }, 150);
     };
+    // 4.20.54: métodos antigos podiam ter sido memorizados como "bons" após um salto
+    // de várias páginas, porque versões anteriores aceitavam qualquer mudança no contador.
+    // Limpa apenas essa memória de navegação uma vez; as demais configurações são preservadas.
+    if (cfg.navMethodGuardVer !== VERSION) {
+        cfg.method = '';
+        cfg.methodM = '';
+        cfg.navMethodGuardVer = VERSION;
+        saveCfg();
+    }
+
     const isPerf = () => cfg.perf == null ? IS_MOBILE : !!cfg.perf;
 
     const SKINS = [
@@ -852,9 +861,10 @@
      * ================================================================== */
     const sendKey = (k, code, kc) => {
         const t = document.activeElement || document.body;
-        const o = { key: k, code, keyCode: kc, which: kc, bubbles: true, cancelable: true };
+        // Alguns leitores reagem a keydown e keyup; enviar ambos pode duplicar o avanço.
+        // Um único keydown representa um único comando de navegação.
+        const o = { key: k, code, keyCode: kc, which: kc, bubbles: true, cancelable: true, repeat: false };
         t.dispatchEvent(new KeyboardEvent('keydown', o));
-        t.dispatchEvent(new KeyboardEvent('keyup', o));
         return true;
     };
 
@@ -870,10 +880,10 @@
 
     const clickAt = (x, y) => {
         const t = siteAt(x, y) || document.body;
-        const o = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, view: window, button: 0 };
-        ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(tp => {
-            t.dispatchEvent(tp.startsWith('pointer') ? new PointerEvent(tp, { ...o, pointerId: 1, pointerType: 'mouse', isPrimary: true }) : new MouseEvent(tp, o));
-        });
+        // Um clique lógico, não uma sequência artificial de pointer/mouse/click.
+        // Alguns leitores escutam mais de um desses eventos e avançam várias vezes.
+        const o = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, view: window, button: 0, buttons: 0 };
+        t.dispatchEvent(new MouseEvent('click', o));
         return true;
     };
 
@@ -891,7 +901,9 @@
         };
         if (!send('touchstart', x0)) return false;
         const W = r.width * 0.5;
-        for (let i = 1; i <= 5; i++) send('touchmove', x0 + dir * W * i / 5);
+        // Um único movimento ultrapassa o limiar do gesto. Vários touchmove
+        // sintéticos podem ser interpretados como vários avanços pelo leitor.
+        send('touchmove', x0 + dir * W);
         send('touchend', x0 + dir * W);
         return true;
     };
@@ -1382,27 +1394,7 @@
                 for (let j = 0; j < i; j++) if (seq[j] < seq[i]) dp[i] = Math.max(dp[i], dp[j] + 1);
                 lis = Math.max(lis, dp[i]);
             }
-            // Índice de confiança geométrica: penaliza miniaturas que se sobrepõem muito.
-            // É um sinal de revisão, não uma afirmação de que a ordem semântica foi entendida.
-            let maxOverlap = 0, overlapPairs = 0;
-            for (let a = 0; a < pts.length; a++) for (let b = a + 1; b < pts.length; b++) {
-                const A = pts[a].bx, B = pts[b].bx;
-                const iw = Math.max(0, Math.min(A.r, B.r) - Math.max(A.l, B.l));
-                const ih = Math.max(0, Math.min(A.b, B.b) - Math.max(A.t, B.t));
-                const inter = iw * ih;
-                const aa = Math.max(0.0001, (A.r-A.l)*(A.b-A.t));
-                const ba = Math.max(0.0001, (B.r-B.l)*(B.b-B.t));
-                const ratio = inter / Math.min(aa, ba);
-                maxOverlap = Math.max(maxOverlap, ratio);
-                if (ratio > 0.18) overlapPairs++;
-            }
-            const geometrySource = fail ? 'overlay' : 'thumbnail';
-            let confidence = geometrySource === 'thumbnail' ? 0.96 : 0.78;
-            confidence -= Math.min(0.45, maxOverlap * 0.55);
-            confidence -= Math.min(0.18, overlapPairs * 0.035);
-            confidence = Math.max(0.1, Math.min(0.99, confidence));
-            return { total: tiles.length, moves: Math.max(0, tiles.length - lis), order, current,
-                confidence: Math.round(confidence * 100), geometrySource, maxOverlap: Math.round(maxOverlap * 100) };
+            return { total: tiles.length, moves: Math.max(0, tiles.length - lis), order, current };
         }
         function verifyOrder(mode) {
             const result = inspect(mode);
@@ -1521,8 +1513,6 @@
             const prev = mk('👁 Prévia', 'Mostra a nova ordem sem mover nada');
             const und = mk('↶ Desfazer', 'Volta à ordem de antes do último Auto');
             const halt = mk('⏹ Parar', 'Interrompe o arraste');
-            const ocrBtn = mk('🔎 OCR dos balões', 'Lê cada balão separadamente para conferência; não altera a ordem');
-            const learnBtn = mk('🧠 Aprender ordem', 'Guarda a ordem manual desta página para reaplicar depois');
             halt.hidden = true;
             // só uma operação por vez
             const job = async fn => {
@@ -1530,12 +1520,12 @@
                 await SmartOrganizer.run('sorter', async () => {
                     if (working) return;
                     working = true; stopAsked = false; clearPreview();
-                    [btn, tog, prev, und, ocrBtn, learnBtn].forEach(b => b.disabled = true);
+                    [btn, tog, prev, und].forEach(b => b.disabled = true);
                     halt.hidden = false;
                     try { await fn(); } catch (err) { say('⚠ ' + (err.message || err)); }
                     finally {
                         working = false; stopAsked = false;
-                        [btn, tog, prev, und, ocrBtn, learnBtn].forEach(b => b.disabled = false);
+                        [btn, tog, prev, und].forEach(b => b.disabled = false);
                         halt.hidden = true;
                         paint();
                     }
@@ -1546,43 +1536,10 @@
             prev.onclick = e => { e.preventDefault(); if ($$('.ink-prev').length) { clearPreview(); say(''); } else job(() => run(mode(), say, true)); };
             und.onclick = e => { e.preventDefault(); job(() => undo(say)); };
             halt.onclick = e => { e.preventDefault(); stopAsked = true; say('⏹ Parando…'); };
-            ocrBtn.onclick = async e => {
-                e.preventDefault();
-                if (working || Prep.on) { say('⚠ Aguarde o preparo terminar ou pare-o antes de analisar'); return; }
-                await SmartOrganizer.run('sorter', async () => {
-                    if (working) return;
-                    working = true; ocrBtn.disabled = true; learnBtn.disabled = true;
-                    try {
-                        say('🔎 Lendo cada balão…');
-                        const rows = await auditBubbleOCR();
-                        const good = rows.filter(x => x.text).length;
-                        const audit = analyzeBubbleSequence(rows);
-                        const reportText = rows.map(x => `${x.n}. ${x.text || '[sem texto reconhecido]'} (${x.confidence}%)`).join('  |  ').slice(0,1050);
-                        say(`OCR: ${good}/${rows.length} balões reconhecidos. ${audit.notes.join(' | ')}. ${reportText}`);
-                        console.info('[Ink] auditoria textual TMJ', { rows, audit });
-                    } catch (err) { say('⚠ OCR: ' + (err.message || err)); }
-                    finally { working = false; ocrBtn.disabled = false; learnBtn.disabled = false; }
-                });
-            };
-            learnBtn.onclick = e => {
-                e.preventDefault();
-                if (working || Prep.on) { say('⚠ Aguarde o preparo terminar ou pare-o antes de memorizar'); return; }
-                const page = Prep.currentPage ? Prep.currentPage() : null;
-                if (!page) { say('⚠ Não consegui identificar o número da página; não salvei o aprendizado'); return; }
-                const keys = snapshot();
-                if (!keys.length) { say('⚠ Não há balões para aprender'); return; }
-                const key = `${location.pathname}#${page}`;
-                cfg.tmjLearned = cfg.tmjLearned || {};
-                cfg.tmjLearned[key] = { keys, count:keys.length, savedAt:Date.now() };
-                const entries = Object.entries(cfg.tmjLearned).sort((a,b)=>(b[1].savedAt||0)-(a[1].savedAt||0)).slice(0,120);
-                cfg.tmjLearned = Object.fromEntries(entries);
-                saveCfg();
-                say(`🧠 Ordem desta página (${page}) memorizada: ${keys.length} balões. Será reaplicada quando voltar a esta página.`);
-            };
             tog.addEventListener('click', clearPreview);
             const extra = document.createElement('div');
             extra.style.cssText = 'display:flex;gap:8px;flex:1 1 100%;';
-            extra.append(prev, und, halt, ocrBtn, learnBtn);
+            extra.append(prev, und, halt);
             row.append(btn, tog, extra, msg);
             const hint = $$('p,div,span', modal).find(e => e.childElementCount === 0 && /arraste pra mudar/i.test(e.textContent || ''));
             const re = $$('button', modal).find(b => /^reescanear$/i.test(txt(b)));
@@ -1610,7 +1567,7 @@
         }
         const halt = () => { if (working) stopAsked = true; };
 
-        return { start, findModal, getTiles, arrange, inspect, verifyOrder, snapshot, restoreSnapshot, overlayBoxes, halt, get isOpen() { return isOpen; } };
+        return { start, findModal, getTiles, arrange, inspect, verifyOrder, snapshot, restoreSnapshot, halt, get isOpen() { return isOpen; } };
     })();
 
     /* ================================================================== *
@@ -2090,37 +2047,29 @@
         }
 
         // anda UMA página (dir = 1 próxima, -1 anterior), com o zoom desligado
-        // 4.13.7: tenta trocar de página com o zoom ligado (sem ligar/desligar a cada página).
-        // Se o site não trocar assim, aprende (zoomBad) e volta a desligar o zoom antes de trocar.
-        let learned = {}, zoomBad = false;
+        // Um único comando por página, com espera suficiente para o Ink responder.
+        // Em uma retomada, start() já desliga o Bubble Zoom antes de voltar ao trabalho.
+        let learned = {};
         async function step(dir) {
-            if (zoomBad || !zoomIsOn()) {
-                await setZoom(false);
-                return stepRun(dir, 1200);
-            }
-            try { return await stepRun(dir, 500); }
-            catch (e) {
-                if (e === STOP) throw e;
-                zoomBad = true;
-                await setZoom(false);
-                return stepRun(dir, 1200);
-            }
+            return stepRun(dir, 5200);
         }
         async function stepRun(dir, ms) {
             const from = await waitFor(counter, 4000);
             if (!from) throw new Error('não li o número da página');
             const fwd = cfg.manga ? MANGA : WEST, bwd = cfg.manga ? WEST : MANGA;
-            const list = [...(dir > 0 ? fwd : bwd), 'PageDown', 'botao'].filter(n => dir > 0 || (n !== 'PageDown' && n !== 'botao'));
-            if (learned[dir]) list.unshift(learned[dir]);
-            for (const name of list) {
-                check();
-                try { if (!METHODS[name]()) continue; } catch (e) { continue; }
-                const now = await waitFor(() => { const c = counter(); return c && c.p !== from.p ? c : null; }, ms);
-                if (!now) continue;
-                if (now.p === from.p + dir) { learned[dir] = name; return; }
-                throw new Error(`a página pulou de ${from.p} para ${now.p}`);
-            }
-            throw new Error(`não consegui sair da página ${from.p}`);
+            const choices = dir > 0 ? fwd : bwd;
+            const name = learned[dir] && choices.includes(learned[dir]) ? learned[dir] : choices[0];
+            if (!name || typeof METHODS[name] !== 'function') throw new Error('não encontrei um método seguro para virar a página');
+            check();
+            let sent = false;
+            try { sent = !!METHODS[name](); }
+            catch (e) { throw new Error(`falha ao enviar o comando ${name}: ${e.message || e}`); }
+            if (!sent) throw new Error(`o comando ${name} não pôde ser enviado`);
+
+            const now = await waitFor(() => { const c = counter(); return c && c.p !== from.p ? c : null; }, ms);
+            if (!now) throw new Error(`não confirmei a virada da página ${from.p}. Enviei apenas um comando e não vou repetir para evitar pular páginas.`);
+            if (now.p === from.p + dir) { learned[dir] = name; return; }
+            throw new Error(`a página pulou de ${from.p} para ${now.p}. Parei sem enviar outro comando.`);
         }
         async function goTo(target, say) {
             for (let n = 0; n < 600; n++) {
@@ -2203,22 +2152,6 @@
                 throw new Error(`o organizador abriu, mas não confirmou os balões da página ${page}; não vou marcá-la como vazia`);
             }
             const before = BubbleSorter.snapshot();
-            // Reaplica uma correção manual aprendida para esta página exata do capítulo.
-            // Não generaliza a posição de balões de uma página para outra.
-            const learnedKey = `${location.pathname}#${page}`;
-            const learnedPage = cfg.tmjLearned && cfg.tmjLearned[learnedKey];
-            if (!options.simulate && learnedPage && Array.isArray(learnedPage.keys) && learnedPage.keys.length === tilesReady) {
-                say(`Pág ${page}: aplicando ordem aprendida…`);
-                const restored = await BubbleSorter.restoreSnapshot(learnedPage.keys, m => say(`Pág ${page}: ${m}`));
-                const nowKeys = BubbleSorter.snapshot();
-                if (restored && nowKeys.length === learnedPage.keys.length && nowKeys.every((k, i) => k === learnedPage.keys[i])) {
-                    await closeModal(/^salvar$/i);
-                    await sleep(PREP_TIMING.afterSave);
-                    say(`Pág ${page}: correção aprendida aplicada e conferida`);
-                    return { result: 'ok', before, learned: true };
-                }
-                say(`Pág ${page}: a correção aprendida não encaixou; usando análise geométrica`);
-            }
             if (options.simulate) {
                 const info = BubbleSorter.inspect(cfg.manga ? 'manga' : 'hq');
                 await closeModal(/^cancelar$/i);
@@ -2227,11 +2160,6 @@
                 return { result: 'simulado', moves: info.moves, total: info.total, before };
             }
             const mode = cfg.manga ? 'manga' : 'hq';
-            const audit = BubbleSorter.inspect(mode);
-            if (options.tmj && cfg.tmjReviewAmbiguous && (!audit || audit.confidence < 58)) {
-                throw new Error(`página ${page} exige revisão: confiança geométrica ${audit ? audit.confidence + '%' : 'indisponível'}; não vou salvar nem avançar automaticamente`);
-            }
-            if (options.tmj && audit) say(`Pág ${page}: análise geométrica ${audit.confidence}% (${audit.geometrySource === 'thumbnail' ? 'miniaturas' : 'marcadores'})`);
             const ok = await BubbleSorter.arrange(mode, m => say(`Pág ${page}: ${m}`));
             check();
             if (!ok) { await closeModal(/^cancelar$/i); await sleep(700); return { result: 'falhou', before }; }
@@ -2405,7 +2333,6 @@
             if (BubbleSorter.findModal()) { report('⚠ Feche Arrumar as bolhas antes de começar'); return; }
             const from = resume ? pending() : null;
             const simulation = !!options.simulate;
-            const tmjProfile = !!options.tmj;
             if (resume && !from) { paint(); return; }
             // recomeçar com progresso salvo pede um segundo toque
             if (!resume && !simulation && pending()) {
@@ -2419,7 +2346,7 @@
             if (restartZero && cfg.prepDone && cfg.prepDone[location.pathname]) { const d = { ...cfg.prepDone }; delete d[location.pathname]; cfg.prepDone = d; saveCfg(); }
             if (!from && !simulation) cfg.prep = null;
             if (running) stop('Leitura parada para preparar o capítulo');
-            on = true; learned = {}; zoomBad = false; ctrEl = null; counterSearchCache = null; lastCounterSearch = 0; gearCache = null; gearSearchAt = 0;
+            on = true; learned = {}; ctrEl = null; counterSearchCache = null; lastCounterSearch = 0; gearCache = null; gearSearchAt = 0;
             lastCounterDiagnostic = 'busca iniciada';
             runStarted = Date.now(); activePage = 0;
             runtime = { total: 0, done: 0, times: [], simulated: simulation, retries: 0 };
@@ -2516,7 +2443,7 @@
                     const pageT0 = performance.now();
                     let r = null, pageFailure = null;
                     try {
-                        r = await doPageWithRetry(page, detail, { simulate: simulation, tmj: tmjProfile });
+                        r = await doPageWithRetry(page, detail, { simulate: simulation });
                     } catch (e) {
                         if (e === STOP || e === TINTA || location.pathname !== path) throw e;
                         pageFailure = String(e && (e.message || e) || 'falha desconhecida').slice(0, 220);
@@ -2538,17 +2465,25 @@
                             pm.samples = [...(pm.samples || []), elapsed].slice(-60);
                             pm.avgMs = pm.samples.reduce((a,b)=>a+b,0) / Math.max(1, pm.samples.length);
                             pm.lastAt = Date.now(); cfg.prepMetrics[path] = pm;
-                            await keep(page + 1);
+                            // O checkpoint aponta para a página que falhou: nunca avance
+                            // sem confirmação de que a página atual foi salva.
+                            await keep(page);
                         }
-                        report(`⚠ Página ${page} falhou (${pageFailure}). Vou tentar a próxima.`);
-                        if (page < total) {
-                            await sleep(PREP_TIMING.afterFailure);
-                            await step(1);
-                            await sleep(PREP_TIMING.afterPageTurn);
-                        }
-                        continue;
+                        report(`⏸ Página ${page} falhou (${pageFailure}). Preparo pausado nesta página; corrija e use Continuar.`);
+                        throw new Error(`página ${page} não foi confirmada: ${pageFailure}`);
                     }
-                    const result = typeof r === 'string' ? r : r.result;
+                    const result = typeof r === 'string' ? r : r && r.result;
+                    if (!simulation && result !== 'ok' && result !== 'vazia') {
+                        const reason = result === 'falhou'
+                            ? 'o organizador não confirmou o salvamento'
+                            : `resultado inesperado do organizador (${String(result)})`;
+                        if (!failed.includes(page)) failed.push(page);
+                        pageErrors[page] = reason;
+                        // Resultado desconhecido também é falha: checkpoint na mesma página.
+                        await keep(page);
+                        report(`⏸ Página ${page}: ${reason}. Preparo pausado para evitar pular conteúdo.`);
+                        throw new Error(`página ${page} não foi confirmada: ${reason}`);
+                    }
                     if (simulation) {
                         if (result === 'simulado') simulatedMoves += r.moves || 0;
                         else if (result === 'vazia') empty.push(page);
@@ -2735,7 +2670,7 @@
             else if (e.code === 'KeyJ' && !on && pending()) { e.preventDefault(); startExclusive(true); }
         }, true);
 
-        return { start: startExclusive, stop: stopPrep, currentPage: () => { const c = counter(); return c ? c.p : null; }, retryFailed: () => SmartOrganizer.run('chapter', () => retryFailed()), rollback: () => SmartOrganizer.run('chapter', () => rollback()), resumeToPage, copyReport, reportText, paint, progressPaint, get on() { return on; } };
+        return { start: startExclusive, stop: stopPrep, retryFailed: () => SmartOrganizer.run('chapter', () => retryFailed()), rollback: () => SmartOrganizer.run('chapter', () => rollback()), resumeToPage, copyReport, reportText, paint, progressPaint, get on() { return on; } };
     })();
 
     /* ================================================================== *
@@ -3040,49 +2975,74 @@
     document.addEventListener('wheel', noteUserActivity, { capture: true, passive: true });
     document.addEventListener('keydown', noteUserActivity, true);
 
-    const prog = s => s.b != null ? s.p * 100000 + s.b : (s.pg != null ? s.pg : (s.pct != null ? s.pct : null));
+    // Só um contador explícito de páginas pode confirmar uma virada.
+    // Percentual, balões e mudança de imagem/câmera não provam que foi UMA página.
+    const pageProg = s => {
+        if (s && Number.isInteger(s.p) && s.p > 0) return { page: s.p, total: Number.isInteger(s.pt) ? s.pt : null };
+        if (s && Number.isInteger(s.pg) && s.pg > 0) return { page: s.pg, total: Number.isInteger(s.pgt) ? s.pgt : null };
+        return null;
+    };
 
     async function waitChange(before, id, maxMs) {
-        const t0 = performance.now(), p0 = prog(before);
+        const t0 = performance.now(), origin = pageProg(before);
+        // Sem página atual explícita, não é seguro disparar/encadear navegação automática.
+        if (!origin) return false;
+        let candidate = null, stable = 0;
         while (performance.now() - t0 < maxMs) {
             await sleep(isPerf() ? 70 : 40);
             if (!alive(id)) return false;
-            const s = readState(), pn = prog(s);
-            if (p0 != null && pn != null) {
-                if (pn > p0) { _frozen = 0; return true; }
-                if (s.cam !== before.cam && performance.now() - t0 > 450) {
-                    if (++_frozen >= 2) {
-                        [_cache.ctr, _cache.pg, _cache.pct].forEach(e => { if (e) _bad.add(e); });
-                        _cache.ctr = _cache.pg = _cache.pct = null; _cache.t = 0; _frozen = 0;
-                    }
-                    return true;
-                }
-            } else if (s.sig !== before.sig) return true;
+            const current = pageProg(readState());
+            if (!current) { stable = 0; continue; }
+
+            // A contagem do capítulo não deve mudar durante uma virada comum.
+            if (origin.total != null && current.total != null && current.total !== origin.total) return false;
+
+            const delta = Math.abs(current.page - origin.page);
+            if (delta === 1) {
+                // Aceita contadores crescentes OU decrescentes, mas só uma página exata.
+                // Três leituras consecutivas evitam aceitar valores transitórios da animação.
+                if (current.page === candidate) stable++;
+                else { candidate = current.page; stable = 1; }
+                if (stable >= 3) { _frozen = 0; return true; }
+                continue;
+            }
+            if (delta === 0) { candidate = null; stable = 0; continue; }
+
+            // Qualquer salto de duas ou mais páginas encerra esta tentativa.
+            // Nunca trata 4 -> 7 como uma virada válida.
+            return false;
         }
         return false;
     }
 
-    async function advancePage(before, onlyLearned, id) {
-        // Envia somente UM comando por tentativa. Antes, se o Ink demorasse a
-        // atualizar os contadores, o script disparava ArrowRight, clique e swipe
-        // em sequência; quando o leitor processava os eventos atrasados, pulava
-        // duas ou três páginas.
-        const names = Object.keys(METHODS).filter(n => cfg.manga ? !WEST.includes(n) : !MANGA.includes(n));
-        const learned = cfg.manga ? cfg.methodM : cfg.method;
-        const name = learned && names.includes(learned) ? learned : names[0];
-        if (!name || !alive(id)) return false;
-        let sent = false;
-        try { sent = !!METHODS[name](); } catch (e) { return false; }
-        if (!sent) return false;
+    let advanceBusy = false;
+    async function advancePage(before, id) {
+        // Uma única tentativa por vez. Nunca alterna entre tecla, clique e swipe
+        // enquanto o Ink ainda pode estar processando o comando anterior.
+        if (advanceBusy || !alive(id)) return false;
+        advanceBusy = true;
+        try {
+            const names = Object.keys(METHODS).filter(n => cfg.manga ? !WEST.includes(n) : !MANGA.includes(n));
+            const learned = cfg.manga ? cfg.methodM : cfg.method;
+            const name = learned && names.includes(learned) ? learned : names[0];
+            if (!name) return false;
 
-        // Dá tempo para o leitor atualizar a página sem disparar outro método.
-        const ok = await waitChange(before, id, 2600);
-        if (ok) {
-            const k = cfg.manga ? 'methodM' : 'method';
-            if (cfg[k] !== name) { cfg[k] = name; saveCfg(); }
-            return true;
+            let sent = false;
+            try { sent = !!METHODS[name](); } catch (e) { logErr('advancePage.' + name, e); }
+            if (!sent) return false;
+
+            // Aguarda o leitor confirmar a troca. O prazo maior evita que uma
+            // resposta lenta seja confundida com falha e provoque um segundo avanço.
+            const ok = await waitChange(before, id, 5200);
+            if (ok && alive(id)) {
+                const k = cfg.manga ? 'methodM' : 'method';
+                if (cfg[k] !== name) { cfg[k] = name; saveCfg(); }
+                return true;
+            }
+            return false;
+        } finally {
+            advanceBusy = false;
         }
-        return false;
     }
 
     async function settle(id) {
@@ -3243,25 +3203,13 @@
         try {
             await sleep(350);
             if (!alive(id) || routeKey() !== from) return false;
-            let el = pre && isUsableNext(pre) ? pre : findNextEl();
+            const el = pre && isUsableNext(pre) ? pre : findNextEl();
             if (!isUsableNext(el)) { console.info('[Ink] próximo capítulo não encontrado/visível'); return false; }
             try { el.scrollIntoView({ block: 'nearest', inline: 'center' }); } catch (e) { }
-            // Primeiro tenta o clique DOM normal; não dispara clique de coordenadas
-            // se o site já iniciou a navegação ou removeu o botão.
-            try { el.click(); } catch (e) { logErr('nextChapter.click', e); }
-            if (await waitForRouteChange(from, id, 2800)) {
-                if (visited.has(location.pathname)) return false;
-                await waitForReaderReady(id, 8000);
-                if (!alive(id)) return false;
-                sleepChapter();
-                return true;
-            }
-            if (!alive(id) || routeKey() !== from || !isUsableNext(el)) return false;
-            const r = el.getBoundingClientRect();
-            // Fallback de toque usado no Android; só após confirmar que o DOM
-            // continua na mesma rota e que o alvo ainda está disponível.
-            clickAt(r.left + r.width / 2, r.top + r.height / 2);
-            if (!(await waitForRouteChange(from, id, 5000))) return false;
+            // Um único clique. Um segundo clique após timeout poderia concluir junto
+            // com o primeiro e saltar um capítulo se o site respondesse atrasado.
+            try { el.click(); } catch (e) { logErr('nextChapter.click', e); return false; }
+            if (!(await waitForRouteChange(from, id, 5200))) return false;
             if (visited.has(location.pathname)) return false;
             await waitForReaderReady(id, 8000);
             if (!alive(id)) return false;
@@ -3469,7 +3417,6 @@
         smoothRetryAt = 0;
         let activePath = location.pathname + location.search;
         refreshPanel(); keepAwake(true); sleepArm(); kaStart();
-        let stuck = 0, endFails = 0;
         visited.clear();
         try {
             while (alive(id)) {
@@ -3478,8 +3425,6 @@
                     activePath = currentPath;
                     smoothOff = false; // tenta novamente no capítulo recém-aberto
                     smoothRetryAt = 0;
-                    stuck = 0;
-                    endFails = 0;
                 }
                 if (smoothOff && smoothRetryAt && Date.now() >= smoothRetryAt) smoothOff = false;
                 // Quando o Ink substitui o leitor pela tela "HQ FINALIZADA",
@@ -3489,7 +3434,7 @@
                     const next = cfg.auto ? findEndBtn() : null;
                     if (cfg.auto && next) {
                         setStatus('✓ HQ finalizada. Abrindo a próxima leitura…');
-                        if (await nextChapter(id, next)) { stuck = 0; endFails = 0; continue; }
+                        if (await nextChapter(id, next)) { continue; }
                         if (!alive(id)) break;
                         finish('✓ HQ finalizada. O botão “Ler a próxima” não respondeu.');
                         return;
@@ -3503,10 +3448,10 @@
                     const eb = findEndBtn();
                     if (eb) {
                         setStatus('✓ Fim do capítulo. Próximo…');
-                        if (await nextChapter(id, eb)) { stuck = 0; endFails = 0; continue; }
+                        if (await nextChapter(id, eb)) { continue; }
                         if (!alive(id)) break;
-                        if (++endFails >= 3) { finish('✓ Fim, mas "Próxima" não respondeu.'); return; }
-                        await sleep(1000); continue;
+                        finish('⚠ O botão de próximo capítulo não confirmou a navegação. Parei sem repetir o clique.');
+                        return;
                     }
                 }
                 if (!cfg.voice && !smoothOff) {
@@ -3519,7 +3464,7 @@
                         if (cfg.auto && findEndBtn()) continue;
                         if (cfg.auto) {
                             setStatus('✓ Fim. Próximo…');
-                            if (await nextChapter(id)) { stuck = 0; continue; }
+                            if (await nextChapter(id)) { continue; }
                             if (!alive(id)) break;
                             finish('✓ Fim, mas próximo cap. não encontrado.'); return;
                         }
@@ -3536,31 +3481,20 @@
                 await sleep(rnd(30, 140));
                 const before = readState();
                 const end = nearEnd(before);
-                const ok = await advancePage(before, end, id);
+                const ok = await advancePage(before, id);
                 if (!alive(id)) break;
-                if (ok) { stuck = 0; continue; }
+                if (ok) { continue; }
                 if (end) {
-                    await sleep(900);
-                    if (alive(id) && await advancePage(readState(), true, id)) { stuck = 0; continue; }
-                    if (!alive(id)) break;
-                    if (cfg.auto) {
-                        setStatus('✓ Fim. Próximo…');
-                        if (await nextChapter(id)) { stuck = 0; continue; }
-                        if (!alive(id)) break;
-                        finish('✓ Fim, mas próximo cap. não encontrado.'); return;
-                    }
-                    finish('✓ Chegou ao fim.'); return;
+                    // O botão de próximo capítulo é tratado antes do avanço. Se o
+                    // comando de página não foi confirmado, não encadeia outra ação.
+                    finish('⚠ Fim provável do capítulo, mas não confirmei a virada. Parei sem repetir o comando.');
+                    return;
                 }
-                // Evita encerrar a leitura por 3 falhas seguidas de detecção/avanço
-                // (contadores do Ink podem sumir ou atualizar com atraso no Android).
-                // A cada 3 falhas, invalida os caches e tenta novamente; só encerra
-                // após uma sequência longa sem qualquer sinal de progresso.
-                if (++stuck === 3) {
-                    _cache.ctr = _cache.pg = _cache.pct = null;
-                    _cache.t = 0;
-                    setStatus('↻ Avanço não confirmado. Rechecando o leitor e tentando novamente…');
-                }
-                if (stuck >= 10) { finish('Não consegui avançar após várias tentativas.'); return; }
+                // O comando já foi enviado, mas não houve confirmação após a
+                // janela completa. Repeti-lo poderia executar junto com um evento
+                // atrasado e pular páginas; por segurança, para e informa o motivo.
+                finish('⚠ Não consegui confirmar o avanço. Parei para evitar pular páginas; confira o método de avanço.');
+                return;
             }
         } catch (e) {
             logErr('mainLoop', e);
@@ -3804,89 +3738,6 @@
         if (letters < 2) return true;
         const bad = w => w.length <= 1 || RX_ONO.test(w) || /^(\p{L})\1{2,}$/iu.test(w) || (w.length >= 3 && !/[aeiouyáéíóúâêôãõà]/i.test(w));
         return toks.filter(bad).length / toks.length >= 0.7;
-    }
-
-    // OCR por balão: usa as caixas numeradas que o próprio organizador desenha
-    // e a captura autorizada pela extensão. O texto serve para revisão; não inventa
-    // uma sequência semântica nem altera a ordem sozinho.
-    async function auditBubbleOCR() {
-        if (!BubbleSorter.findModal()) throw new Error('abra Arrumar as bolhas antes de analisar');
-        const tiles = BubbleSorter.getTiles();
-        if (!tiles.length) throw new Error('não encontrei miniaturas de balões');
-        const boxes = BubbleSorter.overlayBoxes(tiles.length);
-        if (!boxes) throw new Error('não consegui localizar as caixas numeradas da página');
-        const worker = await ocrWorker();
-        const shot = await captureRetry();
-        if (typeof shot !== 'string' || !shot) throw new Error('captura de tela vazia');
-        const img = new Image(); img.src = shot; await img.decode();
-        const kx = img.naturalWidth / innerWidth, ky = img.naturalHeight / innerHeight;
-        const results = [];
-        for (let i = 1; i <= tiles.length; i++) {
-            const b = boxes[i];
-            if (!b) { results.push({ n:i, text:'', confidence:0 }); continue; }
-            const pad = 10;
-            const x = Math.max(0, Math.floor(b.l * kx - pad));
-            const y = Math.max(0, Math.floor(b.t * ky - pad));
-            const right = Math.min(img.naturalWidth, Math.ceil(b.r * kx + pad));
-            const bottom = Math.min(img.naturalHeight, Math.ceil(b.b * ky + pad));
-            const w = right - x, h = bottom - y;
-            if (w < 8 || h < 8) { results.push({ n:i, text:'', confidence:0 }); continue; }
-            const scale = Math.min(3, Math.max(1.6, 900 / Math.max(w, h)));
-            const c = document.createElement('canvas'); c.width = Math.round(w * scale); c.height = Math.round(h * scale);
-            const g = c.getContext('2d', { willReadFrequently:true });
-            if (!g) throw new Error('não consegui preparar o recorte OCR');
-            g.fillStyle = '#fff'; g.fillRect(0,0,c.width,c.height);
-            g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
-            g.drawImage(img,x,y,w,h,0,0,c.width,c.height);
-            // Contraste local simples, sem alterar a captura original.
-            try {
-                const id = g.getImageData(0,0,c.width,c.height), d = id.data;
-                for (let q=0;q<d.length;q+=4) {
-                    const v = 0.299*d[q] + 0.587*d[q+1] + 0.114*d[q+2];
-                    const z = v < 150 ? Math.max(0,v*0.82) : Math.min(255, 190+(v-150)*0.72);
-                    d[q]=d[q+1]=d[q+2]=z;
-                }
-                g.putImageData(id,0,0);
-            } catch (e) { /* filtros de canvas podem estar indisponíveis; OCR continua */ }
-            const rr = await worker.recognize(c, {}, { text:true, blocks:true });
-            const textValue = String(rr.data && rr.data.text || '').replace(/\s+/g,' ').trim().slice(0,260);
-            results.push({ n:i, text:textValue, confidence:Math.round(Number(rr.data && rr.data.confidence) || 0) });
-        }
-        return results;
-    }
-
-    // Analisa o texto reconhecido sem mudar a ordem automaticamente.
-    // Serve para apontar duplicatas, OCR fraco e possíveis falas que continuam
-    // a frase anterior; esses sinais exigem conferência humana em HQs complexas.
-    function analyzeBubbleSequence(rows) {
-        const clean = value => String(value || '').toLocaleLowerCase('pt-BR')
-            .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-            .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/\s+/g, ' ');
-        const normalized = rows.map(r => clean(r.text));
-        const seen = new Map(), duplicate = new Set(), weak = [], continuations = [];
-        normalized.forEach((t, i) => {
-            if (t.length >= 5) {
-                if (seen.has(t)) { duplicate.add(i); duplicate.add(seen.get(t)); }
-                else seen.set(t, i);
-            }
-            if (!t || Number(rating(rows[i])) < 55) weak.push(i);
-        });
-        const startsLikeContinuation = /^(e |mas |porque |que |quando |entao |ai |so que |por isso |tambem |daí |daqui |ou )/i;
-        const endsOpen = /[,;:]$|\b(de|do|da|dos|das|com|para|por|que|e|mas)$/i;
-        for (let i = 1; i < rows.length; i++) {
-            const prev = String(rows[i-1].text || '').trim();
-            const cur = String(rows[i].text || '').trim();
-            if (prev && cur && (endsOpen.test(prev) || startsLikeContinuation.test(clean(cur)))) {
-                continuations.push({ from:i, reason: endsOpen.test(prev) ? 'fala anterior parece incompleta' : 'começo pode continuar a fala anterior' });
-            }
-        }
-        const notes = [];
-        if (weak.length) notes.push(`${weak.length} balão(ões) com OCR fraco/sem texto: ${weak.map(i=>i+1).join(', ')}`);
-        if (duplicate.size) notes.push(`possíveis textos duplicados: ${[...duplicate].sort((a,b)=>a-b).map(i=>i+1).join(', ')}`);
-        if (continuations.length) notes.push(`possíveis continuidades entre balões: ${continuations.map(x=>`${x.from} (${x.reason})`).join('; ')}`);
-        if (!notes.length) notes.push('nenhum alerta textual óbvio; isso não garante que a sequência esteja correta');
-        return { notes, weak:weak.map(i=>i+1), duplicates:[...duplicate].map(i=>i+1), continuations };
-        function rating(row) { return Number(row && row.confidence) || 0; }
     }
 
     async function ocrView() {
@@ -5064,20 +4915,24 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
-        { "v": "4.20.53", "d": "2026-12-06", "t": [
-            "Auditoria textual do OCR: aponta balões sem texto ou com confiança baixa, possíveis textos duplicados e possíveis continuações de fala",
-            "Relatório do OCR reúne alertas para revisão humana sem alterar a ordem automaticamente, evitando mudanças arriscadas em páginas complexas"
+        { "v": "4.20.55", "d": "2026-12-06", "t": [
+            "Preparar capítulo agora pausa na mesma página quando o processamento falha; não avança para a próxima sem confirmação",
+            "O checkpoint é salvo apontando para a página pendente, permitindo continuar nela depois de corrigir o problema",
+            "Resultados inesperados do organizador também são tratados como falha e não como página concluída"
         ] },
-        { "v": "4.20.52", "d": "2026-12-06", "t": [
-            "OCR individual dos balões no organizador: recorta cada balão e mostra texto/confiança para conferência, sem inventar ordem semântica",
-            "Botão Aprender ordem memoriza a correção manual por capítulo e número exato da página; pode reaplicar ao retornar",
-            "Auditoria geométrica informa confiança estimada e sobreposição; no perfil TMJ, baixa confiança interrompe antes de salvar/avançar",
-            "Mantém proteção de página: correção aprendida só é aplicada quando a quantidade e a sequência dos identificadores coincidem"
+        { "v": "4.20.54", "d": "2026-12-03", "t": [
+            "A leitura automática só confirma uma página exata de diferença (N → N±1), em contadores crescentes ou decrescentes; saltos não são aceitos",
+            "A confirmação exige três leituras estáveis do contador e interrompe o avanço quando não há número de página confiável",
+            "Apaga uma única vez os métodos de navegação antigos que poderiam ter sido memorizados após um salto de páginas; preserva as demais configurações"
         ] },
-        { "v": "4.20.51", "d": "2026-12-06", "t": [
-            "Novo botão Preparar TMJ no painel: ativa explicitamente o sentido ocidental (esquerda → direita) e inicia o preparo do capítulo",
-            "O perfil TMJ desliga a simulação e usa o ritmo adaptativo seguro; mantém as verificações existentes antes de salvar e avançar",
-            "O botão Preparar TMJ também funciona como parada rápida enquanto o preparo está em execução"
+        { "v": "4.20.53", "d": "2026-12-03", "t": [
+            "Corrige outro caminho de avanço duplicado em Preparar capítulo: agora envia um único comando e aguarda até confirmar a virada",
+            "Remove o segundo clique automático no próximo capítulo quando o primeiro demora a responder",
+            "A confirmação da leitura aceita contador de página crescente ou decrescente e exige duas leituras estáveis"
+        ] },
+        { "v": "4.20.51", "d": "2026-12-03", "t": [
+            "Corrige avanços múltiplos: o swipe envia um único movimento e o clique um único evento",
+            "O leitor não repete um comando sem confirmação, evitando saltos quando o Ink demora a responder"
         ] },
         { "v": "4.20.49", "d": "2026-12-03", "t": [
             "Corrige a rolagem automática: a espera de 10 s por página era lida como \"rolagem travada\", então o leitor largava a rolagem suave e caía no avanço por teclas (a contagem ficava parada em 0.1s e a espera dobrava)",
@@ -6132,8 +5987,7 @@ border-color:#60765e;box-shadow:0 8px 28px rgba(0,0,0,.62),0 0 0 1px rgba(145,18
       <div class="ia-row"><button class="ia-chip" id="ink-event-missions-scan">↻ Atualizar missões</button><button class="ia-chip" id="ink-event-missions-start" disabled>▶ Ler para cumprir missões</button><button class="ia-chip" id="ink-event-missions-all">⚡ Atualizar + resgatar</button></div>
       <div class="ia-mstat">Compatível com eventos que exibem metas de leitura na página. A coleta de XP/recompensas continua no botão oficial do evento.</div>
     </details>
-    <div class="ia-row"><button class="ia-chip" id="ink-prep" title="Arruma e salva as bolhas de todas as páginas">🧰 Preparar capítulo</button><button class="ia-chip" id="ink-prep-tmj" title="Perfil Turma da Mônica Jovem: leitura ocidental, da esquerda para a direita; prepara o capítulo inteiro">🟣 Preparar TMJ</button></div>
-    <div class="ia-row"><button class="ia-chip" id="ink-prep-scan" title="Alterna para detecção por estabilidade do contador, sem depender da linha vermelha">🔴 Varredura: normal</button></div>
+    <div class="ia-row"><button class="ia-chip" id="ink-prep" title="Arruma e salva as bolhas de todas as páginas">🧰 Preparar capítulo</button><button class="ia-chip" id="ink-prep-scan" title="Alterna para detecção por estabilidade do contador, sem depender da linha vermelha">🔴 Varredura: normal</button></div>
     <div class="ia-row"><button class="ia-chip" id="ink-tinta" title="Para o preparo quando o site avisar que as Tintas de hoje acabaram; continue depois em Continuar">⏸ Parar se as Tintas acabarem</button></div>
     <div class="ia-row" hidden><button class="ia-chip" id="ink-prep-go">▶ Continuar</button></div>
     <div class="ia-pst" id="ink-prep-st" hidden></div>
@@ -6364,18 +6218,6 @@ Alt+Shift+I: iniciar preparo · K: parar · J: continuar</div>
         };
         scanEventMissions();
         $('ink-prep').onclick = () => Prep.start(false, { simulate: cfg.prepQueueAuto ? !!cfg.prepQueueSim : !!cfg.prepSimMode });
-        $('ink-prep-tmj').onclick = () => {
-            // TMJ usa leitura ocidental (esquerda → direita), não a ordem de mangá.
-            // O preparo continua usando o fluxo protegido: conferir página, abrir o organizador,
-            // aguardar miniaturas estáveis, validar a ordem, salvar e só então avançar.
-            if (Prep.on) { Prep.stop(); return; }
-            cfg.manga = false;
-            cfg.prepSimMode = false;
-            cfg.prepAutoPace = true;
-            saveCfg(); workSave(); refreshPanel();
-            setStatus('🟣 Perfil TMJ ativado: leitura da esquerda para a direita. Iniciando preparo seguro…');
-            Prep.start(false, { simulate: false, tmj: true });
-        };
         $('ink-prep-scan').onclick = () => {
             cfg.prepScanAlt = !cfg.prepScanAlt;
             saveCfg();
