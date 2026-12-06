@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.19.0
+// @version      4.19.1
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -78,7 +78,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.19.0';
+    const VERSION = '4.19.1';
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
         catch (e) { return innerWidth < 700; }
@@ -1242,8 +1242,19 @@
         // Alguns layouts colocam o rótulo no texto, outros em title/aria-label/data-tooltip.
         const zoomLabel = b => [b && b.textContent, b && b.getAttribute('aria-label'), b && b.title,
             b && b.getAttribute('data-tooltip'), b && b.getAttribute('data-tip')].filter(Boolean).join(' ');
-        const zoomBtn = () => $$('button,[role=button],[role=switch]').find(b =>
-            !mine(b) && visible(b) && /bubble\s*zoom|zoom\s*(?:de\s*)?bal[aã]o/i.test(zoomLabel(b)));
+        // Localiza o controle Bubble Zoom em diferentes versões do leitor.
+        // Alguns layouts mostram apenas "Zoom", um ícone ou usam data-state.
+        const zoomBtn = () => {
+            const buttons = $$('button,[role=button],[role=switch]').filter(b =>
+                !mine(b) && visible(b) && /zoom/i.test(zoomLabel(b) + ' ' +
+                    (b.getAttribute('data-testid') || '') + ' ' + (b.getAttribute('data-state') || '')));
+            const exact = buttons.find(b => /bubble\s*zoom|zoom\s*(?:de\s*)?bal[aã]o/i.test(zoomLabel(b)));
+            if (exact) return exact;
+            return buttons.find(b => {
+                const r = b.getBoundingClientRect();
+                return r.width <= 100 && r.height <= 100;
+            }) || buttons[0] || null;
+        };
         function zoomState(b) {
             if (!b) return null;
             const label = zoomLabel(b);
@@ -1254,18 +1265,30 @@
                 if (v === 'true') return true;
                 if (v === 'false') return false;
             }
-            if (/(^|\s|--|__)(is-)?(active|on|selected|ativo)(\s|$)/i.test(b.getAttribute('class') || '')) return true;
+            const state = [b.getAttribute('class'), b.getAttribute('data-state'),
+                b.getAttribute('data-active')].filter(Boolean).join(' ');
+            if (/(^|\s|--|__)(is-)?(active|on|selected|ativo|checked)(\s|$)/i.test(state)) return true;
+            if (/(^|\s|--|__)(inactive|off|disabled|unchecked)(\s|$)/i.test(state)) return false;
             return null;
         }
         const zoomIsOn = () => zoomState(zoomBtn()) === true;
         async function setZoom(want) {
             const b = zoomBtn();
-            if (!b) return false; // em alguns layouts o Zoom não tem controle nomeado; ainda tentamos abrir a engrenagem
+            if (!b) return false;
             const state = zoomState(b);
             if (state === want) return true;
-            if (state == null) return false; // não alterna um botão cujo estado não foi identificado
+            // Quando o site não expõe o estado, tenta um clique no controle
+            // identificado pelo rótulo Zoom e confirma a mudança no próprio DOM.
             b.click();
-            return !!(await waitFor(() => zoomState(zoomBtn()) === want, 3500));
+            const changed = await waitFor(() => {
+                const current = zoomBtn();
+                if (!current) return null;
+                const next = zoomState(current);
+                if (next === want) return true;
+                if (state != null && next != null && next !== state) return next === want;
+                return null;
+            }, 3500);
+            return changed === true;
         }
 
         // A engrenagem fica à direita do controle de ampliação (ex.: − 4× + ⚙).
