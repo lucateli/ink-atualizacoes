@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.24.1
+// @version      4.24.2
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.24.1', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0 };
-    window.__inkState.version = '4.24.1';
+    window.__inkState.version = '4.24.2';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.24.1';
+    const VERSION = '4.24.2';
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
         catch (e) { return innerWidth < 700; }
@@ -435,6 +435,59 @@
             setInterval(auto, 900);
         }
         return { now, start };
+    })();
+
+    /* ================================================================== *
+     *  3c. FECHAR AVISO DE INSTALAÇÃO NO MOBILE
+     *  Fecha somente o cartão "Instale o Ink" usando o botão "Entendi".
+     *  Não fecha outros diálogos nem interfere no leitor.
+     * ================================================================== */
+    const MobileInstallNotice = (() => {
+        if (!IS_MOBILE) return { start() {} };
+        let queued = false;
+        const attempted = new WeakMap();
+        const norm = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+        const visible = el => {
+            if (!el || !el.isConnected) return false;
+            const r = el.getBoundingClientRect();
+            if (r.width < 2 || r.height < 2) return false;
+            const cs = getComputedStyle(el);
+            return cs.display !== 'none' && cs.visibility !== 'hidden' && parseFloat(cs.opacity || '1') > 0.05;
+        };
+        function findNotice() {
+            const all = $$('body *').filter(el => el.children.length === 0 && norm(el.textContent).includes('instale o ink') && visible(el));
+            for (const heading of all) {
+                let box = heading;
+                for (let i = 0; i < 8 && box && box !== document.body; i++, box = box.parentElement) {
+                    const content = norm(box.textContent);
+                    if (content.includes('instale o ink') && content.includes('entendi') && content.length < 1800) return box;
+                }
+            }
+            return null;
+        }
+        function closeNotice() {
+            const box = findNotice();
+            if (!box) return;
+            const n = attempted.get(box) || 0;
+            if (n >= 5) return;
+            const buttons = $$('button,[role="button"],a,[tabindex]', box);
+            const btn = buttons.find(el => visible(el) && norm(el.textContent) === 'entendi');
+            if (!btn) return;
+            attempted.set(box, n + 1);
+            try { btn.click(); } catch (e) { logErr('mobile-install-dismiss', e); }
+        }
+        function schedule() {
+            if (queued) return;
+            queued = true;
+            setTimeout(() => { queued = false; try { closeNotice(); } catch (e) { logErr('mobile-install-dismiss', e); } }, 250);
+        }
+        function start() {
+            if (SAFE) return;
+            schedule();
+            new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'aria-hidden'] });
+            setInterval(schedule, 1800);
+        }
+        return { start };
     })();
 
     /* ================================================================== *
@@ -4549,6 +4602,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         OrderBar.build();
         mediaInit();
         SkipIntro.start();
+        MobileInstallNotice.start();
         if (window.InkNative && cfg.full) applyFull();
         // voltou do botão "Continuar": avisa onde você tinha parado
         try {
