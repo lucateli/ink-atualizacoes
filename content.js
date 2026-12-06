@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.24.0
+// @version      4.24.1
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -39,8 +39,8 @@
     };
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
-    window.__inkState = window.__inkState || { version: '4.24.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0 };
-    window.__inkState.version = '4.24.0';
+    window.__inkState = window.__inkState || { version: '4.24.1', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0 };
+    window.__inkState.version = '4.24.1';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.24.0';
+    const VERSION = '4.24.1';
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
         catch (e) { return innerWidth < 700; }
@@ -114,7 +114,7 @@
         // Preferências de continuidade e recursos adicionais
         last: null,                       // onde parou: { path, label, t }
         perWork: true, works: {}, tmjModes: {}, tmjLearned: {}, prepHistory: [], // preferências e histórico por obra
-        prepAutoStart: false, tmjAutoStart: false, tmjOcrAssist: false, tmjFast: false, tmjReviewAmbiguous: true,
+        prepAutoStart: true, tmjAutoStart: false, tmjOcrAssist: false, tmjFast: false, tmjReviewAmbiguous: true,
         sleepMin: 0, sleepCaps: 0,        // timer de sono (minutos / capítulos)
         eyeAuto: false, eyeFrom: 20, eyeTo: 7,
         media: true,                      // controles na tela de bloqueio
@@ -138,7 +138,9 @@
     if (!cfg.tmjModes || typeof cfg.tmjModes !== 'object' || Array.isArray(cfg.tmjModes)) cfg.tmjModes = {};
     if (!cfg.tmjLearned || typeof cfg.tmjLearned !== 'object' || Array.isArray(cfg.tmjLearned)) cfg.tmjLearned = {};
     if (!Array.isArray(cfg.prepHistory)) cfg.prepHistory = [];
-    cfg.prepAutoStart = !!cfg.prepAutoStart;
+    // Auto-preparar fica ligado por padrão; migra a versão 4.24.0, que o introduziu desligado.
+    if (cfg.seenVer === '4.24.0') cfg.prepAutoStart = true;
+    cfg.prepAutoStart = cfg.prepAutoStart !== false;
     cfg.tmjAutoStart = !!cfg.tmjAutoStart;
     cfg.tmjOcrAssist = !!cfg.tmjOcrAssist;
     cfg.tmjFast = !!cfg.tmjFast;
@@ -147,6 +149,7 @@
 
     let _saveT;
     const saveCfg = () => { clearTimeout(_saveT); _saveT = setTimeout(() => { try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch (e) { } }, 150); };
+    if (cfg.seenVer === '4.24.0') saveCfg();
     const isPerf = () => cfg.perf == null ? IS_MOBILE : !!cfg.perf;
 
     const SKINS = [
@@ -3235,6 +3238,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { v: '4.24.1', d: '2026-12-06', t: ['Auto-preparar agora vem ativado por padrão e inicia ao abrir um capítulo', 'Não depende mais do contador interno para detectar a abertura do capítulo', 'Aguarda o leitor carregar e tenta iniciar o preparo automaticamente'] },
         { v: '4.24.0', d: '2026-12-06', t: ['Novo Auto-preparar: inicia Preparar capítulo automaticamente ao abrir HQ ou mangá', 'Funciona uma vez por capítulo, aguarda o leitor carregar e respeita o botão Parar', 'O modo HQ, Mangá ou TMJ é detectado pelo próprio preparo'] },
         { "v": "4.23.0", "d": "2026-12-06", "t": [
             "Velocidade intermediária ao organizar as bolhas, com arraste mais suave",
@@ -4570,27 +4574,39 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         }, isPerf() || cfg.min ? 2200 : 1500);
         // grava onde você está lendo (mais espaçado no modo leve / minimizado)
         setInterval(() => { try { if (!document.hidden) trackRead(); } catch (e) { } }, isPerf() || cfg.min ? 5000 : 2500);
-        // Auto-preparo geral: opcional, uma vez por capítulo. O modo HQ/Mangá/TMJ é detectado pelo Prep.
+        // Auto-preparo geral: detecta troca de capítulo mesmo quando o Ink navega como SPA.
+        // Não exige readState/contador nesta etapa: Prep.start() já espera o contador real aparecer.
         let autoPrepPath = '';
+        let autoPrepTimer = 0;
+        let autoPrepBusy = false;
+        const autoPrepEnabled = () => !!(cfg.prepAutoStart || (cfg.tmjAutoStart && BubbleSorter.isTMJWork()));
         setInterval(() => {
             try {
-                const enabled = cfg.prepAutoStart || (cfg.tmjAutoStart && BubbleSorter.isTMJWork());
-                if (!enabled || Prep.on || running || document.hidden) return;
-                if (!location.pathname.startsWith('/ler/')) { autoPrepPath = ''; return; }
-                if (location.pathname === autoPrepPath) return;
-                const st = readState();
-                if (st.b == null && st.pg == null && st.pct == null) return;
-                const targetPath = location.pathname;
-                autoPrepPath = targetPath;
-                setTimeout(() => {
-                    if ((cfg.prepAutoStart || (cfg.tmjAutoStart && BubbleSorter.isTMJWork())) &&
-                        !Prep.on && !running && location.pathname === targetPath && !document.hidden) {
-                        setStatus('🧰 Iniciando preparo automático do capítulo…');
-                        Prep.start();
-                    }
-                }, 1300);
-            } catch (e) { logErr('prep-auto-start', e); }
-        }, 1000);
+                const path = location.pathname;
+                if (!path.startsWith('/ler/')) {
+                    autoPrepPath = ''; autoPrepBusy = false;
+                    if (autoPrepTimer) { clearTimeout(autoPrepTimer); autoPrepTimer = 0; }
+                    return;
+                }
+                if (!autoPrepEnabled() || Prep.on || document.hidden) return;
+                if (path === autoPrepPath || autoPrepBusy) return;
+                autoPrepPath = path;
+                autoPrepBusy = true;
+                if (autoPrepTimer) clearTimeout(autoPrepTimer);
+                const targetPath = path;
+                autoPrepTimer = setTimeout(async () => {
+                    autoPrepTimer = 0;
+                    try {
+                        if (!autoPrepEnabled() || Prep.on || location.pathname !== targetPath || document.hidden) {
+                            autoPrepBusy = false; return;
+                        }
+                        setStatus('🧰 Aguardando o leitor para preparar o capítulo…');
+                        await Prep.start();
+                    } catch (e) { logErr('prep-auto-start-run', e); }
+                    finally { autoPrepBusy = false; }
+                }, 2200);
+            } catch (e) { autoPrepBusy = false; logErr('prep-auto-start', e); }
+        }, 500);
         // Auto-iniciar leitura ao entrar em um capítulo
         let autoPath = '';
         setInterval(() => {
