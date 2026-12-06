@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.22.0
+// @version      4.23.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -39,8 +39,8 @@
     };
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
-    window.__inkState = window.__inkState || { version: '4.22.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0 };
-    window.__inkState.version = '4.22.0';
+    window.__inkState = window.__inkState || { version: '4.23.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0 };
+    window.__inkState.version = '4.23.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.22.0';
+    const VERSION = '4.23.0';
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
         catch (e) { return innerWidth < 700; }
@@ -960,28 +960,28 @@
             // O toque real cai na miniatura; o evento sobe até o quadrado.
             const hit = document.elementFromPoint(x0, y);
             const t = hit && el.contains(hit) ? hit : el;
-            const steps = retry ? 12 : 9;
+            // Perfil intermediário: movimento suave e pausas suficientes para o Ink registrar.
+            const steps = retry ? 16 : 12;
             t.dispatchEvent(pev('pointerdown', x0, y));
-            await sleep(retry ? 110 : 28);
+            await sleep(retry ? 180 : 70);
             for (let i = 1; i <= steps; i++) {
                 t.dispatchEvent(pev('pointermove', x0 + dx * i / steps, y));
-                await sleep(retry ? 12 : 8);
+                await sleep(retry ? 18 : 12);
             }
-            await sleep(retry ? 55 : 35);
+            await sleep(retry ? 80 : 50);
             t.dispatchEvent(pev('pointerup', x0 + dx, y));
-            // Tempo curto para o Ink processar a troca; a posição é sempre conferida depois.
-            await sleep(retry ? 135 : 85);
+            // Aguarda o site processar a troca antes de conferir a posição.
+            await sleep(retry ? 230 : 150);
         }
 
-        // troca a bolha com a vizinha da esquerda; primeira tentativa rápida,
-        // segunda mais conservadora para leitores/dispositivos que processam drag lentamente.
+        // troca a bolha com a vizinha da esquerda, em velocidade intermediária.
         async function stepLeft(el) {
             const initialIndex = curOrder().indexOf(el);
             for (let tryN = 0; tryN < 3; tryN++) {
                 const from = curOrder().indexOf(el);
                 if (from <= 0) return true;
                 el.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' });
-                await sleep(tryN ? 45 : 24);
+                await sleep(tryN ? 70 : 40);
                 const current = curOrder();
                 const prev = current[from - 1];
                 if (!prev) return false;
@@ -3234,6 +3234,11 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.23.0", "d": "2026-12-06", "t": [
+            "Velocidade intermediária ao organizar as bolhas, com arraste mais suave",
+            "Pausas maiores para o Ink registrar cada movimento antes da conferência",
+            "Segunda tentativa mais lenta para casos em que o site demora a responder"
+        ] },
         { "v": "4.22.0", "d": "2026-12-06", "t": [
             "Organização das bolhas mais rápida: arraste inicial otimizado com menos etapas e pausas menores",
             "Confirmação da posição após cada arraste e segunda tentativa mais lenta para preservar a confiabilidade",
