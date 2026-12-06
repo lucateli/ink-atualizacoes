@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.23.0
+// @version      4.24.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -39,8 +39,8 @@
     };
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
-    window.__inkState = window.__inkState || { version: '4.23.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0 };
-    window.__inkState.version = '4.23.0';
+    window.__inkState = window.__inkState || { version: '4.24.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0 };
+    window.__inkState.version = '4.24.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.23.0';
+    const VERSION = '4.24.0';
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
         catch (e) { return innerWidth < 700; }
@@ -114,7 +114,7 @@
         // Preferências de continuidade e recursos adicionais
         last: null,                       // onde parou: { path, label, t }
         perWork: true, works: {}, tmjModes: {}, tmjLearned: {}, prepHistory: [], // preferências e histórico por obra
-        tmjAutoStart: false, tmjOcrAssist: false, tmjFast: false, tmjReviewAmbiguous: true,
+        prepAutoStart: false, tmjAutoStart: false, tmjOcrAssist: false, tmjFast: false, tmjReviewAmbiguous: true,
         sleepMin: 0, sleepCaps: 0,        // timer de sono (minutos / capítulos)
         eyeAuto: false, eyeFrom: 20, eyeTo: 7,
         media: true,                      // controles na tela de bloqueio
@@ -138,6 +138,7 @@
     if (!cfg.tmjModes || typeof cfg.tmjModes !== 'object' || Array.isArray(cfg.tmjModes)) cfg.tmjModes = {};
     if (!cfg.tmjLearned || typeof cfg.tmjLearned !== 'object' || Array.isArray(cfg.tmjLearned)) cfg.tmjLearned = {};
     if (!Array.isArray(cfg.prepHistory)) cfg.prepHistory = [];
+    cfg.prepAutoStart = !!cfg.prepAutoStart;
     cfg.tmjAutoStart = !!cfg.tmjAutoStart;
     cfg.tmjOcrAssist = !!cfg.tmjOcrAssist;
     cfg.tmjFast = !!cfg.tmjFast;
@@ -3234,6 +3235,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { v: '4.24.0', d: '2026-12-06', t: ['Novo Auto-preparar: inicia Preparar capítulo automaticamente ao abrir HQ ou mangá', 'Funciona uma vez por capítulo, aguarda o leitor carregar e respeita o botão Parar', 'O modo HQ, Mangá ou TMJ é detectado pelo próprio preparo'] },
         { "v": "4.23.0", "d": "2026-12-06", "t": [
             "Velocidade intermediária ao organizar as bolhas, com arraste mais suave",
             "Pausas maiores para o Ink registrar cada movimento antes da conferência",
@@ -3697,6 +3699,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
         <button class="ia-chip" id="ink-sharec">🔗<span>Compartilhar</span></button>
         <button class="ia-chip" id="ink-skipintro" title="Fecha avisos e novidades que o site abre ao entrar">⏭<span>Pular telas</span></button>
         <button class="ia-chip" id="ink-tmj-mode" title="Força o modo Turma da Mônica Jovem só nesta obra">🟢<span>TMJ: Auto</span></button>
+        <button class="ia-chip" id="ink-prep-autostart" title="Prepara e salva automaticamente o capítulo ao abrir HQ ou mangá">🧰<span>Auto-preparar</span></button>
         <button class="ia-chip" id="ink-tmj-autostart" title="Inicia o preparo automaticamente ao abrir capítulo TMJ">🚀<span>Auto-início</span></button>
         <button class="ia-chip" id="ink-tmj-ocr" title="Usa OCR opcional para conferir cobertura de texto; não muda a ordem">🔎<span>OCR auxiliar</span></button>
         <button class="ia-chip" id="ink-tmj-fast" title="Reduz pausas entre operações, mantendo verificações">⚡<span>Rápido</span></button>
@@ -3894,6 +3897,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
             const label = mode === 'on' ? 'Sim (forçado)' : mode === 'off' ? 'Não (desativado)' : 'Automático';
             setStatus('TMJ nesta obra: ' + label);
         };
+        $('ink-prep-autostart').onclick = () => { cfg.prepAutoStart = !cfg.prepAutoStart; saveCfg(); refreshPanel(); setStatus(cfg.prepAutoStart ? '🧰 Preparar capítulo iniciará automaticamente ao abrir HQ ou mangá' : 'Auto-preparar desligado'); };
         $('ink-tmj-autostart').onclick = () => { cfg.tmjAutoStart = !cfg.tmjAutoStart; saveCfg(); refreshPanel(); setStatus(cfg.tmjAutoStart ? '🚀 Preparo TMJ iniciará ao abrir um capítulo reconhecido' : 'Auto-início TMJ desligado'); };
         $('ink-tmj-ocr').onclick = () => { cfg.tmjOcrAssist = !cfg.tmjOcrAssist; saveCfg(); refreshPanel(); setStatus(cfg.tmjOcrAssist ? '🔎 OCR auxiliar ligado (requer Tesseract/captura da extensão)' : 'OCR auxiliar desligado'); };
         $('ink-tmj-fast').onclick = () => { cfg.tmjFast = !cfg.tmjFast; saveCfg(); refreshPanel(); setStatus(cfg.tmjFast ? '⚡ Pausas curtas; verificações de segurança continuam' : 'Modo seguro de velocidade ativado'); };
@@ -4483,6 +4487,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         if (tmjRow) tmjRow.hidden = !BubbleSorter.isTMJWork();
         const tmjControls = ['ink-tmj-autostart','ink-tmj-ocr','ink-tmj-fast','ink-tmj-review'].map($).filter(Boolean);
         tmjControls.forEach(b => { b.hidden = !BubbleSorter.isTMJWork(); });
+        const prepAut = $('ink-prep-autostart'); if (prepAut) prepAut.classList.toggle('on', !!cfg.prepAutoStart);
         const tmjAut = $('ink-tmj-autostart'); if (tmjAut) tmjAut.classList.toggle('on', !!cfg.tmjAutoStart);
         const tmjOcr = $('ink-tmj-ocr'); if (tmjOcr) tmjOcr.classList.toggle('on', !!cfg.tmjOcrAssist);
         const tmjFast = $('ink-tmj-fast'); if (tmjFast) tmjFast.classList.toggle('on', !!cfg.tmjFast);
@@ -4565,28 +4570,32 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         }, isPerf() || cfg.min ? 2200 : 1500);
         // grava onde você está lendo (mais espaçado no modo leve / minimizado)
         setInterval(() => { try { if (!document.hidden) trackRead(); } catch (e) { } }, isPerf() || cfg.min ? 5000 : 2500);
-        // Auto-preparo TMJ: opcional, desligado por padrão e uma vez por capítulo.
-        let tmjAutoPath = '';
+        // Auto-preparo geral: opcional, uma vez por capítulo. O modo HQ/Mangá/TMJ é detectado pelo Prep.
+        let autoPrepPath = '';
         setInterval(() => {
             try {
-                if (!cfg.tmjAutoStart || Prep.on || running || document.hidden) return;
-                if (!location.pathname.startsWith('/ler/')) { tmjAutoPath = ''; return; }
-                if (location.pathname === tmjAutoPath || !BubbleSorter.isTMJWork()) return;
+                const enabled = cfg.prepAutoStart || (cfg.tmjAutoStart && BubbleSorter.isTMJWork());
+                if (!enabled || Prep.on || running || document.hidden) return;
+                if (!location.pathname.startsWith('/ler/')) { autoPrepPath = ''; return; }
+                if (location.pathname === autoPrepPath) return;
                 const st = readState();
                 if (st.b == null && st.pg == null && st.pct == null) return;
-                tmjAutoPath = location.pathname;
+                const targetPath = location.pathname;
+                autoPrepPath = targetPath;
                 setTimeout(() => {
-                    if (cfg.tmjAutoStart && !Prep.on && !running && location.pathname === tmjAutoPath && BubbleSorter.isTMJWork()) {
-                        setStatus('🚀 Iniciando preparo TMJ automático…'); Prep.startTMJ();
+                    if ((cfg.prepAutoStart || (cfg.tmjAutoStart && BubbleSorter.isTMJWork())) &&
+                        !Prep.on && !running && location.pathname === targetPath && !document.hidden) {
+                        setStatus('🧰 Iniciando preparo automático do capítulo…');
+                        Prep.start();
                     }
                 }, 1300);
-            } catch (e) { logErr('tmj-auto-start', e); }
+            } catch (e) { logErr('prep-auto-start', e); }
         }, 1000);
         // Auto-iniciar leitura ao entrar em um capítulo
         let autoPath = '';
         setInterval(() => {
             try {
-                if (!cfg.autoStart || running || Prep.on || document.hidden) return;
+                if (!cfg.autoStart || running || Prep.on || document.hidden || cfg.prepAutoStart || (cfg.tmjAutoStart && BubbleSorter.isTMJWork())) return;
                 if (!location.pathname.startsWith('/ler/')) { autoPath = ''; return; }
                 if (location.pathname === autoPath) return;
                 // espera o leitor carregar um pouco antes de começar
