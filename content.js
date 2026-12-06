@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.18.3
+// @version      4.18.4
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -78,7 +78,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.18.3';
+    const VERSION = '4.18.4';
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
         catch (e) { return innerWidth < 700; }
@@ -110,7 +110,7 @@
         ytUrl: '', ytShow: true, duck: true, updSkip: '',
         // novidades 4.5.0
         last: null,                       // onde parou: { path, label, t }
-        perWork: true, works: {},         // velocidade/direção lembradas por obra
+        perWork: true, works: {}, tmjModes: {}, // preferências de leitura e modo TMJ por obra
         sleepMin: 0, sleepCaps: 0,        // timer de sono (minutos / capítulos)
         eyeAuto: false, eyeFrom: 20, eyeTo: 7,
         media: true,                      // controles na tela de bloqueio
@@ -130,7 +130,8 @@
     };
     const cfg = { ...DEFAULTS };
     try { Object.assign(cfg, JSON.parse(localStorage.getItem(CFG_KEY) || '{}')); } catch (e) { }
-    if (!cfg.works || typeof cfg.works !== 'object') cfg.works = {};
+    if (!cfg.works || typeof cfg.works !== 'object' || Array.isArray(cfg.works)) cfg.works = {};
+    if (!cfg.tmjModes || typeof cfg.tmjModes !== 'object' || Array.isArray(cfg.tmjModes)) cfg.tmjModes = {};
     if (!cfg.stats || typeof cfg.stats !== 'object' || !cfg.stats.days) cfg.stats = { days: {} };
 
     let _saveT;
@@ -669,70 +670,107 @@
             return out;
         }
 
-        // Identifica a obra pelo título atual da página/leitor.
-        // O botão TMJ só aparece e só funciona quando a obra atual é Turma da Mônica Jovem.
-        const RX_TMJ = /turma\s+da\s+monica\s+jovem/i;
-        let tmjCachePath = '', tmjCacheAt = 0, tmjCacheValue = false;
+        // Identifica a obra pelo endereço e pelo título real do capítulo.
+        // Não varre/clona o body inteiro: isso evita custo e falsos positivos em "Próximas leituras".
+        const RX_TMJ = /\bturma\s+da\s+monica\s+jovem\b/i;
+        let tmjCacheKey = '', tmjCacheAt = 0, tmjCacheValue = false;
         function normTitle(value) {
-            return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+            let v = String(value || '');
+            try { v = decodeURIComponent(v); } catch (e) { }
+            return v.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+                .replace(/[-_./]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+        }
+        function tmjMode() {
+            const key = workKey() || location.pathname || '_current';
+            const value = cfg.tmjModes && cfg.tmjModes[key];
+            return value === 'on' || value === 'off' ? value : 'auto';
+        }
+        function cycleTMJMode() {
+            const key = workKey() || location.pathname || '_current';
+            const current = tmjMode();
+            const next = current === 'auto' ? 'on' : current === 'on' ? 'off' : 'auto';
+            if (!cfg.tmjModes || typeof cfg.tmjModes !== 'object') cfg.tmjModes = {};
+            if (next === 'auto') delete cfg.tmjModes[key];
+            else cfg.tmjModes[key] = next;
+            const keys = Object.keys(cfg.tmjModes);
+            if (keys.length > 200) keys.slice(0, keys.length - 200).forEach(k => delete cfg.tmjModes[k]);
+            tmjCacheKey = '';
+            saveCfg();
+            return next;
         }
         function isTMJWork() {
             const path = location.pathname;
-            const now = Date.now();
-            if (path === tmjCachePath && now - tmjCacheAt < 1200) return tmjCacheValue;
-            tmjCachePath = path;
-            tmjCacheAt = now;
-            if (!path.startsWith('/ler/')) return (tmjCacheValue = false);
-            const parts = [path, document.title || ''];
-            try { parts.push(sessionStorage.getItem('ink_work_title') || ''); } catch (e) { }
-            try {
-                if (document.body) {
-                    const copy = document.body.cloneNode(true);
-                    copy.querySelectorAll('#ink-panel,#ink-news,#ink-eye-el,#ink-order,#ink-dbg,#ink-auto-row,.bz-order,script,style,noscript').forEach(el => el.remove());
-                    parts.push((copy.innerText || copy.textContent || '').slice(0, 5000));
+            if (!path.startsWith('/ler/')) return false;
+
+            const override = tmjMode();
+            if (override === 'on') return true;
+            if (override === 'off') return false;
+
+            let savedTitle = '';
+            try { savedTitle = sessionStorage.getItem('ink_work_title') || ''; } catch (e) { }
+            const headings = [];
+            // Títulos principais do leitor. Evita h3/cartões de "Próximas leituras".
+            for (const el of $$('h1,h2,[data-title]')) {
+                if (!el || el.closest('#ink-panel,#ink-news,#ink-eye-el,#ink-order,#ink-dbg,#ink-auto-row,nav,footer,aside,[class*="next" i],[class*="related" i],[class*="recommend" i],[aria-label*="próximas" i]')) continue;
+                let related = false, parent = el;
+                for (let depth = 0; depth < 4 && parent && parent !== document.body; depth++, parent = parent.parentElement) {
+                    const parentText = normTitle(txt(parent));
+                    if (parentText.length <= 220 && /pr[oó]ximas leituras|leituras recomendadas|recomendados para voc[eê]/i.test(parentText)) { related = true; break; }
                 }
-            } catch (e) { }
-            return (tmjCacheValue = RX_TMJ.test(normTitle(parts.join(' '))));
+                if (related) continue;
+                let r; try { r = el.getBoundingClientRect(); } catch (e) { continue; }
+                if (r.width < 2 || r.height < 2) continue;
+                const t = txt(el);
+                if (t && t.length <= 120) headings.push(t);
+                if (headings.length >= 8) break;
+            }
+            const signature = [path, document.title || '', savedTitle, ...headings].join('|');
+            const now = Date.now();
+            if (signature === tmjCacheKey && now - tmjCacheAt < 900) return tmjCacheValue;
+            tmjCacheKey = signature;
+            tmjCacheAt = now;
+
+            const candidates = [path, document.title || '', savedTitle, ...headings];
+            return (tmjCacheValue = candidates.some(v => RX_TMJ.test(normTitle(v))));
         }
 
-        // TMJ: leitura ocidental (esquerda→direita, cima→baixo), mesmo sendo mangá.
-        // Agrupa balões na mesma faixa pela proximidade vertical/overlap real e separa
-        // balões empilhados na mesma coluna para não trocar a ordem de cima para baixo.
+        // TMJ: leitura ocidental (esquerda→direita, cima→baixo).
+        // Aceita alturas diferentes na mesma faixa, mas mantém balões empilhados
+        // na mesma coluna em ordem vertical.
         function orderTMJBoxes(pts) {
             if (pts.length <= 1) return pts.map(p => p.el);
             const EPS = 1e-6;
             const heights = pts.map(p => Math.max(EPS, p.bx.b - p.bx.t)).sort((a, b) => a - b);
             const medianH = heights[Math.floor(heights.length / 2)] || EPS;
-            const byTop = pts.slice().sort((a, b) => {
-                const ay = (a.bx.t + a.bx.b) / 2, by = (b.bx.t + b.bx.b) / 2;
-                return ay - by || a.bx.l - b.bx.l;
-            });
             const centerY = p => (p.bx.t + p.bx.b) / 2;
+            const height = p => Math.max(EPS, p.bx.b - p.bx.t);
+            const width = p => Math.max(EPS, p.bx.r - p.bx.l);
+            const verticalOverlap = (a, b) => Math.max(0, Math.min(a.bx.b, b.bx.b) - Math.max(a.bx.t, b.bx.t));
+            const horizontalOverlap = (a, b) => Math.max(0, Math.min(a.bx.r, b.bx.r) - Math.max(a.bx.l, b.bx.l));
+            const byTop = pts.slice().sort((a, b) => a.bx.t - b.bx.t || a.bx.l - b.bx.l);
             const rows = [];
 
             for (const it of byTop) {
                 const cy = centerY(it);
-                const ih = Math.max(EPS, it.bx.b - it.bx.t);
-                const iw = Math.max(EPS, it.bx.r - it.bx.l);
                 let best = null, bestScore = Infinity;
-
                 for (const row of rows) {
-                    const gap = Math.abs(cy - row.cy);
-                    let overlapRatio = 0;
-                    const stackedInSameColumn = row.items.some(other => {
-                        const ox = Math.max(0, Math.min(other.bx.r, it.bx.r) - Math.max(other.bx.l, it.bx.l));
-                        const minW = Math.max(EPS, Math.min(other.bx.r - other.bx.l, iw));
-                        const otherH = Math.max(EPS, other.bx.b - other.bx.t);
-                        const oy = Math.max(0, Math.min(other.bx.b, it.bx.b) - Math.max(other.bx.t, it.bx.t));
-                        overlapRatio = Math.max(overlapRatio, oy / Math.max(EPS, Math.min(ih, otherH)));
-                        return ox / minW >= 0.58 && Math.abs(centerY(other) - cy) > medianH * 0.26;
-                    });
-                    const sameRow = !stackedInSameColumn && (gap <= medianH * 0.42 || overlapRatio >= 0.42);
-                    if (!sameRow) continue;
-                    const score = gap / medianH + (1 - Math.min(1, overlapRatio)) * 0.2;
+                    let strongestOverlap = 0, stacked = false;
+                    for (const other of row.items) {
+                        const vRatio = verticalOverlap(other, it) / Math.min(height(other), height(it));
+                        const xRatio = horizontalOverlap(other, it) / Math.min(width(other), width(it));
+                        const centerGap = Math.abs(centerY(other) - cy);
+                        strongestOverlap = Math.max(strongestOverlap, vRatio);
+                        // Mesmo eixo horizontal e centros afastados: são balões empilhados.
+                        if (xRatio >= 0.56 && centerGap > Math.max(medianH * 0.48, Math.min(height(other), height(it)) * 0.34)) {
+                            stacked = true;
+                        }
+                    }
+                    const centerGap = Math.abs(cy - row.cy);
+                    const sameBand = strongestOverlap >= 0.28 || centerGap <= medianH * 0.58;
+                    if (stacked || !sameBand) continue;
+                    const score = centerGap / medianH + (1 - Math.min(1, strongestOverlap)) * 0.15;
                     if (score < bestScore) { best = row; bestScore = score; }
                 }
-
                 if (best) {
                     const n = best.items.length;
                     best.items.push(it);
@@ -744,11 +782,10 @@
                 }
             }
 
-            rows.sort((a, b) => a.cy - b.cy || a.t - b.t);
-            return rows.flatMap(row => row.items
-                .slice()
-                .sort((a, b) => a.bx.l - b.bx.l || a.bx.t - b.bx.t)
-            ).map(p => p.el);
+            rows.sort((a, b) => a.t - b.t || a.cy - b.cy);
+            return rows.flatMap(row => row.items.slice().sort((a, b) =>
+                a.bx.l - b.bx.l || a.bx.t - b.bx.t
+            )).map(p => p.el);
         }
 
         // HQ genérica e mangá tradicional mantêm seus algoritmos/direções atuais.
@@ -948,8 +985,16 @@
 
         function injectUI() {
             const modal = findModal();
-            if (!modal || modal.querySelector('#ink-auto-row')) return;
+            if (!modal) return;
             const showTMJ = isTMJWork();
+            const existingRow = modal.querySelector('#ink-auto-row');
+            if (existingRow) {
+                const hasTMJButton = !!existingRow.querySelector('#ink-tmj-auto');
+                if (hasTMJButton === showTMJ) return;
+                // Se o título da obra for reconhecido depois que o modal abriu,
+                // reconstrói só a barra para incluir/remover o botão TMJ.
+                existingRow.remove();
+            }
             const row = document.createElement('div');
             row.id = 'ink-auto-row';
             row.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin:8px 0;align-items:center;';
@@ -959,7 +1004,7 @@
             const tog = document.createElement('button');
             const msg = document.createElement('div');
             btn.type = tog.type = 'button';
-            if (tmjBtn) tmjBtn.type = 'button';
+            if (tmjBtn) { tmjBtn.type = 'button'; tmjBtn.id = 'ink-tmj-auto'; }
             btn.style.cssText = css + 'flex:1;';
             if (tmjBtn) {
                 tmjBtn.style.cssText = css + 'flex:1;background:#168c73;';
@@ -1037,7 +1082,7 @@
         }
         const halt = () => { if (working) stopAsked = true; };
 
-        return { start, findModal, getTiles, arrange, isTMJWork, halt, get isOpen() { return isOpen; } };
+        return { start, findModal, getTiles, arrange, isTMJWork, tmjMode, cycleTMJMode, halt, get isOpen() { return isOpen; } };
     })();
 
     /* ================================================================== *
@@ -1212,23 +1257,40 @@
         }
 
         // devolve 'ok', 'vazia' (sem balões) ou 'falhou'
-        async function doPage(page, say) {
-            const c = await waitFor(() => { const x = counter(); return x && x.p === page ? x : null; }, 7000);
-            if (!c || c.b == null) return 'vazia';
-            // Abre explicitamente o modo Zoom/Arrumar as bolhas antes de chamar o sorter.
+        async function doPage(page, say, tmjForChapter) {
+            const beforeZoom = await waitFor(() => { const x = counter(); return x && x.p === page ? x : null; }, 7000);
+            if (!beforeZoom) throw new Error(`não consegui confirmar a página ${page}`);
+
+            // Sempre abre Zoom + Arrumar as bolhas antes de decidir que uma página está vazia.
             await openArrangeModal(m => say(`Página ${page}: ${m}`));
-            // Aguarda as miniaturas serem criadas e estabilizarem. Não tenta ordenar
-            // uma lista vazia ou ainda incompleta, evitando avançar sem organizar.
-            let last = -1, since = 0;
+            let last = -1, since = Date.now();
             const loaded = await waitFor(() => {
                 const n = BubbleSorter.getTiles().length;
                 if (n !== last) { last = n; since = Date.now(); }
-                return n > 0 && Date.now() - since >= 1100 ? n : null;
+                return n > 0 && Date.now() - since >= 950 ? n : null;
             }, 12000);
-            if (!loaded) throw new Error(`o modo de zoom abriu, mas os balões da página ${page} não carregaram`);
+
+            if (!loaded) {
+                // Reconfere o contador com o Zoom ligado. Antes disso o Ink pode ainda
+                // não ter atualizado a quantidade de balões desta página.
+                const afterZoom = counter();
+                const modal = BubbleSorter.findModal();
+                const emptyMessage = modal && /nenhum(?:a)?\s+bal[aã]o|sem\s+bal[aã]o|n[aã]o\s+há\s+bal[aã]o/i.test(txt(modal));
+                if ((afterZoom && afterZoom.p === page && afterZoom.b == null) || emptyMessage) {
+                    const cancel = modalBtn(modal, /^(cancelar|fechar|voltar)$/i) || modalBtn(modal, /^salvar$/i);
+                    if (!cancel) throw new Error(`página ${page} parece vazia, mas não achei como fechar o organizador`);
+                    cancel.click();
+                    if (!await waitFor(() => !BubbleSorter.findModal(), 6000)) {
+                        throw new Error(`não consegui fechar o organizador da página ${page}`);
+                    }
+                    return 'vazia';
+                }
+                throw new Error(`o Zoom abriu, mas não confirmou os balões da página ${page}; não avancei`);
+            }
+
             check();
-            // TMJ sempre usa a ordem ocidental própria, mesmo se o site estiver no modo Mangá.
-            const orderMode = BubbleSorter.isTMJWork() ? 'tmj' : (cfg.manga ? 'manga' : 'hq');
+            // O modo da obra fica fixo no início do capítulo e não muda entre páginas.
+            const orderMode = tmjForChapter ? 'tmj' : (cfg.manga ? 'manga' : 'hq');
             const ok = await BubbleSorter.arrange(orderMode, m => say(`Pág ${page}: ${m}`));
             check();
             if (!ok) { await closeModal(/^cancelar$/i); return 'falhou'; }
@@ -1258,42 +1320,16 @@
             setStatus(t);
             const e = $('ink-prep-st'); if (e) e.textContent = t;
         }
-        async function arrangeTMJFromPanel(say) {
-            if (on) throw new Error('o preparo do capítulo já está em andamento');
-            if (!location.pathname.startsWith('/ler/')) throw new Error('abra um capítulo primeiro');
-            if (!BubbleSorter.isTMJWork()) throw new Error('este botão só funciona em Turma da Mônica Jovem');
-
-            let modal = BubbleSorter.findModal();
-            if (!modal) {
-                const gear = gearBtn();
-                if (!gear) throw new Error('não achei a engrenagem das bolhas; mostre os controles da leitura');
-                gear.click();
-                const openedAt = Date.now();
-                while (!(modal = BubbleSorter.findModal()) && Date.now() - openedAt < 5000) await sleep(120);
-                if (!modal) throw new Error('a engrenagem não abriu Arrumar as bolhas');
-            }
-
-            // Espera as miniaturas pararem de mudar antes de calcular a ordem.
-            let lastCount = -1, stableSince = Date.now();
-            const waitUntil = Date.now() + 10000;
-            while (Date.now() < waitUntil) {
-                const count = BubbleSorter.getTiles().length;
-                if (count !== lastCount) { lastCount = count; stableSince = Date.now(); }
-                if (count > 0 && Date.now() - stableSince >= 900) break;
-                await sleep(120);
-            }
-            if (BubbleSorter.getTiles().length < 1) throw new Error('não encontrei balões nesta página');
-            const ok = await BubbleSorter.arrange('tmj', say);
-            if (ok) say('✓ TMJ organizada. Confira os números e toque em Salvar no organizador.');
-            return ok;
-        }
-
-        async function start(resume) {
+        async function start(resume, forceTMJ) {
             if (on) { on = false; BubbleSorter.halt(); report('⏹ Parando…'); return; }
             if (!location.pathname.startsWith('/ler/')) { report('⚠ Abra um capítulo primeiro'); return; }
             if (BubbleSorter.findModal()) { report('⚠ Feche Arrumar as bolhas antes de começar'); return; }
             const from = resume ? pending() : null;
             if (resume && !from) { paint(); return; }
+            // Trava o tipo da obra no início. Ao continuar, prevalece o valor salvo,
+            // mesmo que o título do leitor demore a aparecer ou mude durante a navegação.
+            const tmjForChapter = from && typeof from.tmj === 'boolean'
+                ? from.tmj : (!!forceTMJ || BubbleSorter.isTMJWork());
             // recomeçar com progresso salvo pede um segundo toque
             if (!resume && pending()) {
                 const wait = confirmUntil - Date.now();
@@ -1308,7 +1344,7 @@
             const saved = from ? [...from.saved] : [], empty = from ? [...from.empty] : [], failed = from ? [...from.failed] : [];
             let manga = from ? from.manga : !!cfg.manga;
             let total = 0, page = 0, end = '';
-            const keep = next => { cfg.prep = { path, next, total, manga, saved: [...saved], empty: [...empty], failed: [...failed] }; saveCfg(); };
+            const keep = next => { cfg.prep = { path, next, total, manga, tmj: tmjForChapter, saved: [...saved], empty: [...empty], failed: [...failed] }; saveCfg(); };
             try {
                 if (!await waitFor(counter, 5000)) throw new Error('não achei o contador de páginas (mostre os controles da leitura)');
                 await setZoom(false);
@@ -1324,9 +1360,8 @@
                 keep(first);
                 for (page = first; page <= total; page++) {
                     if (location.pathname !== path) throw new Error('o capítulo mudou');
-                    const tmjPage = BubbleSorter.isTMJWork();
-                    report(`🧰 Página ${page} de ${total} (${Math.round((page - 1) / total * 100)}%) · ${tmjPage ? 'Turma da Mônica Jovem' : (cfg.manga ? 'mangá' : 'HQ')}`);
-                    const r = await doPage(page, report);
+                    report(`🧰 Página ${page} de ${total} (${Math.round((page - 1) / total * 100)}%) · ${tmjForChapter ? 'Turma da Mônica Jovem' : (cfg.manga ? 'mangá' : 'HQ')}`);
+                    const r = await doPage(page, report, tmjForChapter);
                     (r === 'ok' ? saved : r === 'vazia' ? empty : failed).push(page);
                     keep(page + 1);
                     if (page < total) await step(1);
@@ -1350,14 +1385,18 @@
         }
         // Atalho TMJ: inicia o capítulo inteiro e continua automaticamente de onde parou.
         function startTMJ() {
-            if (!BubbleSorter.isTMJWork()) { report('⚠ Abra um capítulo de Turma da Mônica Jovem'); return; }
-            return start(!!pending());
+            const saved = pending();
+            if (!BubbleSorter.isTMJWork() && !(saved && saved.tmj === true)) {
+                report('⚠ Abra um capítulo de Turma da Mônica Jovem ou marque TMJ: Sim em Mais atalhos');
+                return;
+            }
+            return start(!!saved, true);
         }
 
         // Esc também para o preparo
         document.addEventListener('keydown', e => { if (on && e.key === 'Escape') { on = false; BubbleSorter.halt(); } }, true);
 
-        return { start, startTMJ, paint, arrangeTMJFromPanel, get on() { return on; } };
+        return { start, startTMJ, paint, get on() { return on; } };
     })();
 
     /* ================================================================== *
@@ -2615,8 +2654,17 @@
             return;
         }
         WORK.path = location.pathname;
-        if (!location.pathname.startsWith('/ler/') && RX_OBRA.test(location.pathname)) {
-            try { sessionStorage.setItem('ink_work', location.pathname); sessionStorage.setItem('ink_work_title', (document.title || '').trim().slice(0, 60)); } catch (e) { }
+        if (!location.pathname.startsWith('/ler/')) {
+            const heading = document.querySelector('h1,h2');
+            const candidate = ((heading && txt(heading)) || document.title || '').trim();
+            const normalized = candidate.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[-_]+/g, ' ').toLowerCase();
+            const isTMJTitle = /turma\s+da\s+monica\s+jovem/.test(normalized) || /turma[-_]da[-_]monica[-_]jovem/i.test(location.pathname);
+            if (RX_OBRA.test(location.pathname) || isTMJTitle) {
+                try {
+                    sessionStorage.setItem('ink_work', location.pathname);
+                    sessionStorage.setItem('ink_work_title', candidate.slice(0, 100));
+                } catch (e) { }
+            }
         }
         refreshPanel();
         const k = workKey();
@@ -2926,6 +2974,13 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.18.4", "d": "2026-12-06", "t": [
+            "Nome da obra reconhecido mesmo com hífens no endereço, sem confundir com Próximas leituras e sem clonar o body inteiro repetidamente",
+            "Chip TMJ em Mais atalhos alterna entre Automático, Sim e Não somente nesta obra",
+            "Ordenação TMJ melhorada para balões de alturas diferentes na mesma fileira e balões empilhados",
+            "Preparo trava o modo TMJ no início e mantém a escolha ao continuar",
+            "Preparo revalida a existência de balões com o Zoom ligado antes de marcar uma página como vazia"
+        ] },
         { "v": "4.18.3", "d": "2026-12-06", "t": [
             "Preparo TMJ abre explicitamente o modo Zoom e a tela Arrumar as bolhas em cada página",
             "Detecção da engrenagem reforçada para diferentes barras e layouts do leitor",
@@ -3340,6 +3395,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
         <button class="ia-chip" id="ink-girl">👧<span>Menina</span></button>
         <button class="ia-chip" id="ink-sharec">🔗<span>Compartilhar</span></button>
         <button class="ia-chip" id="ink-skipintro" title="Fecha avisos e novidades que o site abre ao entrar">⏭<span>Pular telas</span></button>
+        <button class="ia-chip" id="ink-tmj-mode" title="Força o modo Turma da Mônica Jovem só nesta obra">🟢<span>TMJ: Auto</span></button>
       </div>
     </details>
   </div>
@@ -3518,6 +3574,12 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
             if (!BubbleSorter.isTMJWork()) { setStatus('⚠ Abra um capítulo de Turma da Mônica Jovem'); return; }
             // Um toque prepara o capítulo inteiro; o script organiza e salva cada página.
             Prep.startTMJ();
+        };
+        $('ink-tmj-mode').onclick = () => {
+            const mode = BubbleSorter.cycleTMJMode();
+            refreshPanel();
+            const label = mode === 'on' ? 'Sim (forçado)' : mode === 'off' ? 'Não (desativado)' : 'Automático';
+            setStatus(`TMJ nesta obra: ${label}`);
         };
         $('ink-upd-chk').onclick = () => checkUpdate(true);
         $('ink-news-btn').onclick = () => openNews();
@@ -4075,6 +4137,15 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         }
         const tmjRow = $('ink-tmj-row');
         if (tmjRow) tmjRow.hidden = !BubbleSorter.isTMJWork();
+        const tmjModeBtn = $('ink-tmj-mode');
+        if (tmjModeBtn) {
+            const mode = BubbleSorter.tmjMode();
+            const span = tmjModeBtn.querySelector('span');
+            if (span) span.textContent = `TMJ: ${mode === 'on' ? 'Sim' : mode === 'off' ? 'Não' : 'Auto'}`;
+            tmjModeBtn.hidden = !location.pathname.startsWith('/ler/');
+            tmjModeBtn.classList.toggle('on', mode === 'on');
+            tmjModeBtn.title = 'TMJ por obra: Auto detecta pelo título, Sim força a ordem TMJ, Não desativa';
+        }
         const au = $('ink-auto'); if (au) au.classList.toggle('on', cfg.auto);
         const vo = $('ink-voice'); if (vo) vo.classList.toggle('on', cfg.voice);
         const pe = $('ink-perf'); if (pe) pe.classList.toggle('on', isPerf());
