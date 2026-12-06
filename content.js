@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.18.4
+// @version      4.19.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -78,7 +78,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.18.4';
+    const VERSION = '4.19.0';
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
         catch (e) { return innerWidth < 700; }
@@ -110,7 +110,8 @@
         ytUrl: '', ytShow: true, duck: true, updSkip: '',
         // novidades 4.5.0
         last: null,                       // onde parou: { path, label, t }
-        perWork: true, works: {}, tmjModes: {}, // preferências de leitura e modo TMJ por obra
+        perWork: true, works: {}, tmjModes: {}, tmjLearned: {}, prepHistory: [], // preferências e histórico por obra
+        tmjAutoStart: false, tmjOcrAssist: false, tmjFast: false, tmjReviewAmbiguous: true,
         sleepMin: 0, sleepCaps: 0,        // timer de sono (minutos / capítulos)
         eyeAuto: false, eyeFrom: 20, eyeTo: 7,
         media: true,                      // controles na tela de bloqueio
@@ -132,6 +133,12 @@
     try { Object.assign(cfg, JSON.parse(localStorage.getItem(CFG_KEY) || '{}')); } catch (e) { }
     if (!cfg.works || typeof cfg.works !== 'object' || Array.isArray(cfg.works)) cfg.works = {};
     if (!cfg.tmjModes || typeof cfg.tmjModes !== 'object' || Array.isArray(cfg.tmjModes)) cfg.tmjModes = {};
+    if (!cfg.tmjLearned || typeof cfg.tmjLearned !== 'object' || Array.isArray(cfg.tmjLearned)) cfg.tmjLearned = {};
+    if (!Array.isArray(cfg.prepHistory)) cfg.prepHistory = [];
+    cfg.tmjAutoStart = !!cfg.tmjAutoStart;
+    cfg.tmjOcrAssist = !!cfg.tmjOcrAssist;
+    cfg.tmjFast = !!cfg.tmjFast;
+    cfg.tmjReviewAmbiguous = cfg.tmjReviewAmbiguous !== false;
     if (!cfg.stats || typeof cfg.stats !== 'object' || !cfg.stats.days) cfg.stats = { days: {} };
 
     let _saveT;
@@ -582,6 +589,7 @@
      * ================================================================== */
     const BubbleSorter = (() => {
         let isOpen = false;
+        let lastAnalysis = { mode: '', confidence: 0, stability: 0, count: 0, learned: false, ocr: null, reason: 'ainda não analisado' };
         const TILE = '.bz-order__tile';
 
         function findModal() {
@@ -734,10 +742,48 @@
             return (tmjCacheValue = candidates.some(v => RX_TMJ.test(normTitle(v))));
         }
 
+
+        function tileIdentity(el) {
+            for (const attr of ['data-bubble-id', 'data-id', 'data-key', 'id']) {
+                const value = (el.getAttribute(attr) || '').trim();
+                if (value && !/^(?:bal[aã]o|bolha)?\s*#?\d+$/i.test(value)) return attr + ':' + value.replace(/\s+/g, ' ').slice(0, 100);
+            }
+            return '';
+        }
+        function currentPageKey(tiles) {
+            let st = {};
+            try { st = readState(); } catch (e) { }
+            const page = st.p != null ? 'p' + st.p + '-' + (st.pt || '') :
+                st.pg != null ? 'p' + st.pg + '-' + (st.pgt || '') : '';
+            return page ? location.pathname + '|' + page + '|' + tiles.length : '';
+        }
+        function learnedOrder(tiles) {
+            const key = currentPageKey(tiles);
+            if (!key || !Array.isArray(cfg.tmjLearned[key])) return null;
+            const ids = tiles.map(tileIdentity);
+            if (ids.some(x => !x) || new Set(ids).size !== ids.length) return null;
+            const byId = new Map(tiles.map((el, i) => [ids[i], el]));
+            const saved = cfg.tmjLearned[key];
+            if (saved.length !== tiles.length || saved.some(x => !byId.has(x))) return null;
+            return saved.map(x => byId.get(x));
+        }
+        function rememberCurrentOrder() {
+            const tiles = curOrder();
+            const key = currentPageKey(tiles);
+            const ids = tiles.map(tileIdentity);
+            if (!key || tiles.length < 2 || ids.some(x => !x) || new Set(ids).size !== ids.length) return false;
+            cfg.tmjLearned[key] = ids;
+            const keys = Object.keys(cfg.tmjLearned);
+            if (keys.length > 250) keys.slice(0, keys.length - 250).forEach(k => delete cfg.tmjLearned[k]);
+            saveCfg();
+            lastAnalysis = { mode: 'tmj', confidence: 1, stability: 1, count: tiles.length, learned: true, ocr: null, reason: 'ordem manual memorizada para esta página' };
+            return true;
+        }
+
         // TMJ: leitura ocidental (esquerda→direita, cima→baixo).
         // Aceita alturas diferentes na mesma faixa, mas mantém balões empilhados
         // na mesma coluna em ordem vertical.
-        function orderTMJBoxes(pts) {
+        function orderTMJBoxes(pts, tuning = 1) {
             if (pts.length <= 1) return pts.map(p => p.el);
             const EPS = 1e-6;
             const heights = pts.map(p => Math.max(EPS, p.bx.b - p.bx.t)).sort((a, b) => a - b);
@@ -761,12 +807,12 @@
                         const centerGap = Math.abs(centerY(other) - cy);
                         strongestOverlap = Math.max(strongestOverlap, vRatio);
                         // Mesmo eixo horizontal e centros afastados: são balões empilhados.
-                        if (xRatio >= 0.56 && centerGap > Math.max(medianH * 0.48, Math.min(height(other), height(it)) * 0.34)) {
+                        if (xRatio >= 0.56 && centerGap > Math.max(medianH * 0.48 * tuning, Math.min(height(other), height(it)) * 0.34 * tuning)) {
                             stacked = true;
                         }
                     }
                     const centerGap = Math.abs(cy - row.cy);
-                    const sameBand = strongestOverlap >= 0.28 || centerGap <= medianH * 0.58;
+                    const sameBand = strongestOverlap >= 0.28 || centerGap <= medianH * 0.58 * tuning;
                     if (stacked || !sameBand) continue;
                     const score = centerGap / medianH + (1 - Math.min(1, strongestOverlap)) * 0.15;
                     if (score < bestScore) { best = row; bestScore = score; }
@@ -786,6 +832,52 @@
             return rows.flatMap(row => row.items.slice().sort((a, b) =>
                 a.bx.l - b.bx.l || a.bx.t - b.bx.t
             )).map(p => p.el);
+        }
+
+
+        // OCR auxiliar: mede cobertura de texto por balão; nunca decide a ordem sozinho.
+        // Se Tesseract/captura não estiverem disponíveis, a ordenação geométrica continua.
+        async function ocrHints(pts) {
+            if (!cfg.tmjOcrAssist || typeof Tesseract === 'undefined') return { available: false, reason: 'OCR desativado ou indisponível' };
+            const modal = findModal(), panel = $('ink-panel');
+            const oldModal = modal ? modal.style.visibility : '';
+            const oldPanel = panel ? panel.style.visibility : '';
+            try {
+                if (modal) modal.style.visibility = 'hidden';
+                if (panel) panel.style.visibility = 'hidden';
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                const pageRect = stageRect();
+                const shot = await captureRetry();
+                const img = new Image(); img.src = shot; await img.decode();
+                const worker = await ocrWorker();
+                const result = await worker.recognize(img, {}, { blocks: true, text: true });
+                const lines = (result.data.lines || []).map(line => cleanLine(line, true)).filter(Boolean);
+                const kx = img.naturalWidth / Math.max(1, innerWidth), ky = img.naturalHeight / Math.max(1, innerHeight);
+                const boxes = pts.map(p => {
+                    const b = p.bx;
+                    const pixel = Math.max(Math.abs(b.l), Math.abs(b.t), Math.abs(b.r), Math.abs(b.b)) > 2;
+                    return pixel ? {
+                        l: (b.l - pageRect.left) / Math.max(1, pageRect.width),
+                        t: (b.t - pageRect.top) / Math.max(1, pageRect.height),
+                        r: (b.r - pageRect.left) / Math.max(1, pageRect.width),
+                        b: (b.b - pageRect.top) / Math.max(1, pageRect.height)
+                    } : b;
+                });
+                const hits = new Set();
+                for (const line of lines) {
+                    const cx = (((line.bbox.x0 + line.bbox.x1) / 2) / kx - pageRect.left) / Math.max(1, pageRect.width);
+                    const cy = (((line.bbox.y0 + line.bbox.y1) / 2) / ky - pageRect.top) / Math.max(1, pageRect.height);
+                    const at = boxes.findIndex(b => cx >= b.l - 0.06 && cx <= b.r + 0.06 && cy >= b.t - 0.06 && cy <= b.b + 0.06);
+                    if (at >= 0) hits.add(at);
+                }
+                return { available: true, recognized: hits.size, total: pts.length, coverage: pts.length ? hits.size / pts.length : 0, lines: lines.length };
+            } catch (e) {
+                logErr('tmj-ocr-hints', e);
+                return { available: false, reason: String(e && e.message || e).slice(0, 120) };
+            } finally {
+                if (modal) modal.style.visibility = oldModal;
+                if (panel) panel.style.visibility = oldPanel;
+            }
         }
 
         // HQ genérica e mangá tradicional mantêm seus algoritmos/direções atuais.
@@ -919,6 +1011,7 @@
         }
 
         async function run(mode, say, preview) {
+            lastAnalysis = { mode, confidence: 0, stability: 0, count: 0, learned: false, ocr: null, reason: 'análise ainda não concluída' };
             if (mode === 'tmj' && !isTMJWork()) {
                 say('⚠ O modo Turma da Mônica Jovem só funciona dentro dessa obra');
                 return false;
@@ -944,6 +1037,27 @@
             }
 
             const sorted = orderBoxes(pts, mode);
+            if (mode === 'tmj') {
+                const manual = learnedOrder(tiles);
+                if (manual) {
+                    sorted.splice(0, sorted.length, ...manual);
+                    lastAnalysis = { mode, confidence: 1, stability: 1, count: tiles.length, learned: true, ocr: null, reason: 'correção manual desta página' };
+                } else {
+                    const valid = pts.every(p => p.bx && [p.bx.l, p.bx.t, p.bx.r, p.bx.b].every(Number.isFinite) && p.bx.r > p.bx.l && p.bx.b > p.bx.t);
+                    const tight = orderTMJBoxes(pts, 0.90), loose = orderTMJBoxes(pts, 1.10);
+                    const match = other => other.reduce((n, el, i) => n + (sorted[i] === el ? 1 : 0), 0) / Math.max(1, sorted.length);
+                    const stability = (match(tight) + match(loose)) / 2;
+                    lastAnalysis = { mode, confidence: valid ? stability : 0, stability, count: tiles.length, learned: false, ocr: null,
+                        reason: !valid ? 'caixas geométricas inválidas' : stability < 0.82 ? 'ordem geométrica ambígua' : 'ordem geométrica estável' };
+                    if ((!valid || stability < 0.82) && !preview && cfg.tmjReviewAmbiguous !== false) {
+                        say('⚠ A posição dos balões gerou mais de uma ordem possível. Não salvei; confira manualmente ou ajuste e use “Aprender ordem”.');
+                        return false;
+                    }
+                }
+                if (!preview && cfg.tmjOcrAssist && !lastAnalysis.learned) lastAnalysis.ocr = await ocrHints(pts);
+            } else {
+                lastAnalysis = { mode, confidence: 1, stability: 1, count: tiles.length, learned: false, ocr: null, reason: 'ordenação padrão' };
+            }
             const modeLabel = mode === 'manga' ? 'mangá' : mode === 'tmj' ? 'Turma da Mônica Jovem' : 'HQ';
             if (preview) { showPreview(sorted, say); return; }
             const lbl = e => (e.getAttribute('aria-label') || '?').replace(/\D+/g, '');
@@ -953,7 +1067,10 @@
             undoOrder = curOrder();
             const ok = await reorder(sorted, (n, t) => say(`⏳ Posição ${n} de ${t}…`));
             if (stopAsked) say('⏹ Parado. Toque em Desfazer para voltar à ordem anterior.');
-            else if (ok) say(`✓ ${tiles.length} balões arrumados (${modeLabel}). Confira e toque em Salvar.`);
+            else if (ok) {
+                const extra = mode === 'tmj' && lastAnalysis.ocr && lastAnalysis.ocr.available ? ` · OCR reconheceu texto em ${lastAnalysis.ocr.recognized}/${lastAnalysis.ocr.total} balões` : '';
+                say(`✓ ${tiles.length} balões arrumados (${modeLabel})${extra}. Confira e toque em Salvar.`);
+            }
             else say('⚠ Não consegui arrastar tudo. Confira os números antes de Salvar.');
             return ok && !stopAsked;
         }
@@ -1022,6 +1139,7 @@
             const mk = (label, title) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.title = title; b.style.cssText = css + 'flex:1;background:rgba(255,255,255,.14);'; return b; };
             const prev = mk('👁 Prévia', 'Mostra a nova ordem sem mover nada');
             const und = mk('↶ Desfazer', 'Volta à ordem de antes do último Auto');
+            const learn = tmjBtn ? mk('📚 Aprender ordem', 'Memoriza a ordem manual desta página usando IDs estáveis') : null;
             const halt = mk('⏹ Parar', 'Interrompe o arraste');
             halt.hidden = true;
             // só uma operação por vez
@@ -1030,6 +1148,7 @@
                 working = true; stopAsked = false; clearPreview();
                 const controls = [btn, tog, prev, und];
                 if (tmjBtn) controls.push(tmjBtn);
+                if (learn) controls.push(learn);
                 controls.forEach(b => b.disabled = true);
                 halt.hidden = false;
                 try { await fn(); } catch (err) { say('⚠ ' + (err.message || err)); }
@@ -1049,6 +1168,7 @@
             };
             prev.onclick = e => { e.preventDefault(); if ($$('.ink-prev').length) { clearPreview(); say(''); } else job(() => run(lastMode, say, true)); };
             und.onclick = e => { e.preventDefault(); job(() => undo(say)); };
+            if (learn) learn.onclick = e => { e.preventDefault(); const ok = rememberCurrentOrder(); say(ok ? '📚 Ordem memorizada para esta página. Agora você pode salvar.' : '⚠ Não há identificadores estáveis dos balões; a ordem não foi memorizada.'); };
             halt.onclick = e => { e.preventDefault(); stopAsked = true; say('⏹ Parando…'); };
             tog.addEventListener('click', clearPreview);
             const extra = document.createElement('div');
@@ -1056,6 +1176,7 @@
             extra.append(prev, und, halt);
             row.append(btn);
             if (tmjBtn) row.append(tmjBtn);
+            if (learn) row.append(learn);
             row.append(tog, extra, msg);
             const hint = $$('p,div,span', modal).find(e => e.childElementCount === 0 && /arraste pra mudar/i.test(e.textContent || ''));
             const re = $$('button', modal).find(b => /^reescanear$/i.test(txt(b)));
@@ -1082,7 +1203,7 @@
         }
         const halt = () => { if (working) stopAsked = true; };
 
-        return { start, findModal, getTiles, arrange, isTMJWork, tmjMode, cycleTMJMode, halt, get isOpen() { return isOpen; } };
+        return { start, findModal, getTiles, arrange, isTMJWork, tmjMode, cycleTMJMode, rememberCurrentOrder, lastAnalysis: () => ({ ...lastAnalysis }), halt, get isOpen() { return isOpen; } };
     })();
 
     /* ================================================================== *
@@ -1259,49 +1380,97 @@
         // devolve 'ok', 'vazia' (sem balões) ou 'falhou'
         async function doPage(page, say, tmjForChapter) {
             const beforeZoom = await waitFor(() => { const x = counter(); return x && x.p === page ? x : null; }, 7000);
-            if (!beforeZoom) throw new Error(`não consegui confirmar a página ${page}`);
-
-            // Sempre abre Zoom + Arrumar as bolhas antes de decidir que uma página está vazia.
-            await openArrangeModal(m => say(`Página ${page}: ${m}`));
-            let last = -1, since = Date.now();
-            const loaded = await waitFor(() => {
-                const n = BubbleSorter.getTiles().length;
-                if (n !== last) { last = n; since = Date.now(); }
-                return n > 0 && Date.now() - since >= 950 ? n : null;
-            }, 12000);
-
+            if (!beforeZoom) throw new Error('não consegui confirmar a página ' + page);
+            await openArrangeModal(m => say('Página ' + page + ': ' + m));
+            const stableTiles = async (timeout = 12000) => {
+                let last = -1, since = Date.now();
+                return waitFor(() => {
+                    const n = BubbleSorter.getTiles().length;
+                    if (n !== last) { last = n; since = Date.now(); }
+                    return n > 0 && Date.now() - since >= 950 ? n : null;
+                }, timeout);
+            };
+            let loaded = await stableTiles();
             if (!loaded) {
-                // Reconfere o contador com o Zoom ligado. Antes disso o Ink pode ainda
-                // não ter atualizado a quantidade de balões desta página.
-                const afterZoom = counter();
-                const modal = BubbleSorter.findModal();
-                const emptyMessage = modal && /nenhum(?:a)?\s+bal[aã]o|sem\s+bal[aã]o|n[aã]o\s+há\s+bal[aã]o/i.test(txt(modal));
+                const modal = BubbleSorter.findModal(), rescan = modal && modalBtn(modal, /^reescanear$/i);
+                if (rescan) {
+                    say('Página ' + page + ': miniaturas não carregaram; reescaneando uma vez…');
+                    rescan.click(); await sleep(500); loaded = await stableTiles(9000);
+                }
+            }
+            if (!loaded) {
+                const afterZoom = counter(), modal = BubbleSorter.findModal();
+                const emptyMessage = modal && /nenhum(?:a)?\s+bal[aã]o|sem\s+bal[aã]o|n[aã]o\s+h[aá]\s+bal[aã]o/i.test(txt(modal));
                 if ((afterZoom && afterZoom.p === page && afterZoom.b == null) || emptyMessage) {
                     const cancel = modalBtn(modal, /^(cancelar|fechar|voltar)$/i) || modalBtn(modal, /^salvar$/i);
-                    if (!cancel) throw new Error(`página ${page} parece vazia, mas não achei como fechar o organizador`);
+                    if (!cancel) throw new Error('página ' + page + ' parece vazia, mas não achei como fechar o organizador');
                     cancel.click();
-                    if (!await waitFor(() => !BubbleSorter.findModal(), 6000)) {
-                        throw new Error(`não consegui fechar o organizador da página ${page}`);
-                    }
+                    if (!await waitFor(() => !BubbleSorter.findModal(), 6000)) throw new Error('não consegui fechar o organizador da página ' + page);
                     return 'vazia';
                 }
-                throw new Error(`o Zoom abriu, mas não confirmou os balões da página ${page}; não avancei`);
+                throw new Error('o Zoom abriu, mas os balões da página ' + page + ' não carregaram mesmo após reescaneamento; não avancei');
             }
-
             check();
-            // O modo da obra fica fixo no início do capítulo e não muda entre páginas.
             const orderMode = tmjForChapter ? 'tmj' : (cfg.manga ? 'manga' : 'hq');
-            const ok = await BubbleSorter.arrange(orderMode, m => say(`Pág ${page}: ${m}`));
+            let ok = await BubbleSorter.arrange(orderMode, m => say('Pág ' + page + ': ' + m));
+            let analysis = BubbleSorter.lastAnalysis();
+            if (!ok && orderMode === 'tmj' && !['ordem geométrica ambígua', 'caixas geométricas inválidas'].includes(analysis.reason)) {
+                const modal = BubbleSorter.findModal(), rescan = modal && modalBtn(modal, /^reescanear$/i);
+                if (rescan) {
+                    say('Página ' + page + ': tentando reordenar após novo escaneamento…');
+                    rescan.click(); await sleep(450);
+                    if (await stableTiles(7000)) {
+                        ok = await BubbleSorter.arrange(orderMode, m => say('Pág ' + page + ' (2ª tentativa): ' + m));
+                        analysis = BubbleSorter.lastAnalysis();
+                    }
+                }
+            }
             check();
             if (!ok) { await closeModal(/^cancelar$/i); return 'falhou'; }
+            if (tmjForChapter && cfg.tmjReviewAmbiguous !== false && analysis.confidence < 0.82 && !analysis.learned) {
+                await closeModal(/^cancelar$/i); return 'falhou';
+            }
             await closeModal(/^salvar$/i);
-            await sleep(700);
+            const savedState = await waitFor(() => {
+                const c = counter();
+                return !BubbleSorter.findModal() && location.pathname.startsWith('/ler/') && c && c.p === page ? c : null;
+            }, 6500);
+            if (!savedState) throw new Error('não consegui confirmar o fechamento após salvar a página ' + page);
+            await sleep(cfg.tmjFast && !isPerf() ? 420 : 700);
             return 'ok';
         }
 
         // progresso salvo deste capítulo (continua valendo mesmo recarregando a página)
         const pending = () => cfg.prep && cfg.prep.path === location.pathname ? cfg.prep : null;
-        let confirmUntil = 0;
+        let confirmUntil = 0, liveProgress = null;
+        const uniquePages = a => [...new Set((Array.isArray(a) ? a : []).map(Number).filter(n => Number.isInteger(n) && n > 0))].sort((a, b) => a - b);
+        function updateProgress(page, total, saved, empty, failed) {
+            liveProgress = { page, total, saved: saved.length, empty: empty.length, failed: failed.length };
+            const el = $('ink-prep-progress');
+            if (el) {
+                const done = saved.length + empty.length;
+                const pct = total ? Math.min(100, Math.round(done / total * 100)) : 0;
+                el.hidden = !on && !cfg.prep && !cfg.prepHistory.length;
+                el.textContent = 'Página ' + (page || total || 0) + '/' + (total || 0) + ' · ' + pct + '% · ' +
+                    saved.length + ' salvas · ' + empty.length + ' sem balões · ' + failed.length + ' pendentes';
+            }
+        }
+        function saveHistory(path, total, saved, empty, failed, status, tmj) {
+            const entry = { path, total, saved: uniquePages(saved), empty: uniquePages(empty), failed: uniquePages(failed),
+                status, tmj: !!tmj, version: VERSION, finishedAt: new Date().toISOString() };
+            cfg.prepHistory.unshift(entry); cfg.prepHistory = cfg.prepHistory.slice(0, 40); saveCfg();
+            const el = $('ink-prep-progress');
+            if (el) { el.hidden = false; el.textContent = 'Último preparo: ' + entry.saved.length + '/' + entry.total + ' salvas · ' + entry.failed.length + ' para revisar'; }
+        }
+        function exportReport() {
+            const data = { generatedAt: new Date().toISOString(), version: VERSION, history: cfg.prepHistory, current: pending() };
+            const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob), a = document.createElement('a');
+            a.href = url; a.download = 'ink-relatorio-preparo.json';
+            document.body.appendChild(a); a.click(); a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 5000);
+            report('📄 Relatório do preparo exportado');
+        }
         function paint() {
             const b = $('ink-prep'), r = $('ink-prep-go');
             const s = on ? null : pending();
@@ -1310,6 +1479,7 @@
             const tmjButton = $('ink-tmj-sort');
             const tmjLabel = on ? '⏹ Parar preparo TMJ' : (s ? '▶ Continuar TMJ automático' : '⚡ TMJ automático · capítulo inteiro');
             if (tmjButton && tmjButton.textContent !== tmjLabel) tmjButton.textContent = tmjLabel;
+            updateProgress(liveProgress ? liveProgress.page : 0, liveProgress ? liveProgress.total : (s && s.total || 0), s ? s.saved || [] : [], s ? s.empty || [] : [], s ? s.failed || [] : []);
             if (!r) return;
             if (r.parentElement.hidden !== !s) r.parentElement.hidden = !s;
             if (!s) return;
@@ -1326,62 +1496,71 @@
             if (BubbleSorter.findModal()) { report('⚠ Feche Arrumar as bolhas antes de começar'); return; }
             const from = resume ? pending() : null;
             if (resume && !from) { paint(); return; }
-            // Trava o tipo da obra no início. Ao continuar, prevalece o valor salvo,
-            // mesmo que o título do leitor demore a aparecer ou mude durante a navegação.
-            const tmjForChapter = from && typeof from.tmj === 'boolean'
-                ? from.tmj : (!!forceTMJ || BubbleSorter.isTMJWork());
-            // recomeçar com progresso salvo pede um segundo toque
+            const tmjForChapter = from && typeof from.tmj === 'boolean' ? from.tmj : (!!forceTMJ || BubbleSorter.isTMJWork());
             if (!resume && pending()) {
                 const wait = confirmUntil - Date.now();
                 if (wait <= 0) { confirmUntil = Date.now() + 4000; paint(); setTimeout(paint, 4100); return; }
-                if (wait > 3400) return;      // toque duplo sem querer não conta
+                if (wait > 3400) return;
             }
             confirmUntil = 0;
             if (!from) cfg.prep = null;
             if (running) stop('Leitura parada para preparar o capítulo');
             on = true; learned = {}; ctrEl = null; paint();
             const path = location.pathname;
-            const saved = from ? [...from.saved] : [], empty = from ? [...from.empty] : [], failed = from ? [...from.failed] : [];
-            let manga = from ? from.manga : !!cfg.manga;
+            const saved = uniquePages(from && from.saved), empty = uniquePages(from && from.empty), failed = uniquePages(from && from.failed);
+            let manga = from ? !!from.manga : !!cfg.manga;
             let total = 0, page = 0, end = '';
-            const keep = next => { cfg.prep = { path, next, total, manga, tmj: tmjForChapter, saved: [...saved], empty: [...empty], failed: [...failed] }; saveCfg(); };
+            const keep = next => {
+                cfg.prep = { path, next, total, manga, tmj: tmjForChapter, saved: uniquePages(saved), empty: uniquePages(empty), failed: uniquePages(failed), updatedAt: Date.now() };
+                saveCfg(); paint();
+            };
+            const mark = (n, type) => {
+                for (const a of [saved, empty, failed]) { const i = a.indexOf(n); if (i >= 0) a.splice(i, 1); }
+                if (type === 'ok') saved.push(n); else if (type === 'vazia') empty.push(n); else failed.push(n);
+                saved.sort((a,b)=>a-b); empty.sort((a,b)=>a-b); failed.sort((a,b)=>a-b);
+            };
             try {
                 if (!await waitFor(counter, 5000)) throw new Error('não achei o contador de páginas (mostre os controles da leitura)');
                 await setZoom(false);
-                // com o zoom desligado o botão MANGÁ do site aparece: usa ele
                 const found = await waitFor(siteMode, 2000);
-                if (from && found && (found === 'manga') !== from.manga) throw new Error(`o site está em ${found === 'manga' ? 'mangá' : 'HQ'}, mas o preparo salvo usou ${from.manga ? 'mangá' : 'HQ'}; use Recomeçar do zero`);
+                if (from && found && (found === 'manga') !== from.manga) throw new Error('o site está em ' +
+                    (found === 'manga' ? 'mangá' : 'HQ') + ', mas o preparo salvo usou ' + (from.manga ? 'mangá' : 'HQ') + '; use Recomeçar do zero');
                 if (!from && found) manga = found === 'manga';
                 setMode(manga ? 'manga' : 'hq');
-                const first = from ? from.next : 1;
-                total = counter().pt;
+                const current = counter(); total = current.pt;
                 if (from && from.total !== total) { cfg.prep = null; throw new Error('o total de páginas mudou; comece de novo'); }
+                const failedFirst = failed.length ? Math.min(...failed) : Infinity;
+                const first = from ? Math.min(Number(from.next) || total + 1, failedFirst) : 1;
                 if (first <= total) await goTo(first, report);
                 keep(first);
                 for (page = first; page <= total; page++) {
                     if (location.pathname !== path) throw new Error('o capítulo mudou');
-                    report(`🧰 Página ${page} de ${total} (${Math.round((page - 1) / total * 100)}%) · ${tmjForChapter ? 'Turma da Mônica Jovem' : (cfg.manga ? 'mangá' : 'HQ')}`);
-                    const r = await doPage(page, report, tmjForChapter);
-                    (r === 'ok' ? saved : r === 'vazia' ? empty : failed).push(page);
-                    keep(page + 1);
+                    if (saved.includes(page) || empty.includes(page)) {
+                        updateProgress(page, total, saved, empty, failed); keep(page + 1);
+                        if (page < total) await step(1);
+                        continue;
+                    }
+                    report('🧰 Página ' + page + ' de ' + total + ' (' + Math.round((page - 1) / total * 100) + '%) · ' +
+                        (tmjForChapter ? 'Turma da Mônica Jovem' : (manga ? 'mangá' : 'HQ')));
+                    const result = await doPage(page, report, tmjForChapter);
+                    mark(page, result); updateProgress(page, total, saved, empty, failed); keep(page + 1);
                     if (page < total) await step(1);
                 }
-                await setZoom(false);
-                await goTo(1, report);
-                await setZoom(true);
-                cfg.prep = null; saveCfg();
-                end = failed.length ? '⚠ Preparo terminou com pendências' : '✓ Preparo terminou';
+                await setZoom(false); await goTo(1, report); await setZoom(true);
+                if (failed.length) {
+                    keep(Math.min(...failed));
+                    end = '⚠ Preparo chegou ao fim com páginas pendentes; use Continuar para tentar somente as pendências';
+                } else { cfg.prep = null; saveCfg(); end = '✓ Preparo terminou'; }
             } catch (e) {
-                end = e === STOP ? `⏹ Parado na página ${page || '?'}` : `⚠ Parei${page ? ' na página ' + page : ''}: ${e.message || e}`;
+                if (e !== STOP && page > 0) keep(page);
+                end = e === STOP ? '⏹ Parado na página ' + (page || '?') : '⚠ Parei' + (page ? ' na página ' + page : '') + ': ' + (e.message || e);
                 if (e !== STOP) console.warn('[Ink] preparo:', e);
             }
-            // se parou com a tela das bolhas aberta, fecha sem salvar a página incompleta
-            const m = cfg.prep && BubbleSorter.findModal();
+            const m = BubbleSorter.findModal();
             if (m) { const c = modalBtn(m, /^cancelar$/i); if (c) c.click(); }
-            on = false; paint();
-            report(`${end}. Salvas: ${saved.length}${total ? ' de ' + total : ''}`
-                + (empty.length ? ` · sem balões detectados: ${empty.join(', ')}` : '')
-                + (failed.length ? ` · revisar: ${failed.join(', ')}` : ''));
+            on = false; paint(); saveHistory(path, total, saved, empty, failed, end, tmjForChapter);
+            report(end + '. Salvas: ' + saved.length + (total ? ' de ' + total : '') +
+                (empty.length ? ' · sem balões: ' + empty.join(', ') : '') + (failed.length ? ' · revisar: ' + failed.join(', ') : ''));
         }
         // Atalho TMJ: inicia o capítulo inteiro e continua automaticamente de onde parou.
         function startTMJ() {
@@ -1396,7 +1575,7 @@
         // Esc também para o preparo
         document.addEventListener('keydown', e => { if (on && e.key === 'Escape') { on = false; BubbleSorter.halt(); } }, true);
 
-        return { start, startTMJ, paint, get on() { return on; } };
+        return { start, startTMJ, paint, exportReport, get on() { return on; } };
     })();
 
     /* ================================================================== *
@@ -2974,6 +3153,15 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.19.0", "d": "2026-12-06", "t": [
+            "Validação de estabilidade geométrica: páginas com ordens concorrentes não são salvas automaticamente",
+            "Reescaneamento e segunda tentativa controlada quando miniaturas ou arraste falham",
+            "Retomada prioriza páginas pendentes e não repete páginas já confirmadas",
+            "Histórico por capítulo com exportação JSON",
+            "Aprendizado de correções manuais por página quando o Ink fornece identificadores estáveis",
+            "OCR auxiliar opcional para medir cobertura de texto sem substituir a ordem de leitura",
+            "Auto-início TMJ opcional, modo rápido configurável e revisão de páginas ambíguas no painel"
+        ] },
         { "v": "4.18.4", "d": "2026-12-06", "t": [
             "Nome da obra reconhecido mesmo com hífens no endereço, sem confundir com Próximas leituras e sem clonar o body inteiro repetidamente",
             "Chip TMJ em Mais atalhos alterna entre Automático, Sim e Não somente nesta obra",
@@ -3375,6 +3563,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
     <div id="ink-tmj-status" style="font-size:.85em;line-height:1.35;color:#8fd9c1"></div>
     <div class="ia-row" hidden><button class="ia-chip" id="ink-prep-go">▶ Continuar</button></div>
     <div id="ink-prep-st" style="font-size:.85em;line-height:1.35"></div>
+    <div id="ink-prep-progress" class="ia-statbox" hidden></div>
     <div class="ia-row ia-step">
       <button class="ia-chip" id="ink-spd-" aria-label="Diminuir">−</button>
       <span class="ia-val" id="ink-spd">1.5×</span>
@@ -3396,6 +3585,11 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
         <button class="ia-chip" id="ink-sharec">🔗<span>Compartilhar</span></button>
         <button class="ia-chip" id="ink-skipintro" title="Fecha avisos e novidades que o site abre ao entrar">⏭<span>Pular telas</span></button>
         <button class="ia-chip" id="ink-tmj-mode" title="Força o modo Turma da Mônica Jovem só nesta obra">🟢<span>TMJ: Auto</span></button>
+        <button class="ia-chip" id="ink-tmj-autostart" title="Inicia o preparo automaticamente ao abrir capítulo TMJ">🚀<span>Auto-início</span></button>
+        <button class="ia-chip" id="ink-tmj-ocr" title="Usa OCR opcional para conferir cobertura de texto; não muda a ordem">🔎<span>OCR auxiliar</span></button>
+        <button class="ia-chip" id="ink-tmj-fast" title="Reduz pausas entre operações, mantendo verificações">⚡<span>Rápido</span></button>
+        <button class="ia-chip" id="ink-tmj-review" title="Pausa quando as posições sugerem ordens diferentes">🛡<span>Revisar dúvidas</span></button>
+        <button class="ia-chip" id="ink-tmj-report" title="Exporta o histórico de organização">📄<span>Relatório</span></button>
       </div>
     </details>
   </div>
@@ -3576,11 +3770,15 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
             Prep.startTMJ();
         };
         $('ink-tmj-mode').onclick = () => {
-            const mode = BubbleSorter.cycleTMJMode();
-            refreshPanel();
+            const mode = BubbleSorter.cycleTMJMode(); refreshPanel();
             const label = mode === 'on' ? 'Sim (forçado)' : mode === 'off' ? 'Não (desativado)' : 'Automático';
-            setStatus(`TMJ nesta obra: ${label}`);
+            setStatus('TMJ nesta obra: ' + label);
         };
+        $('ink-tmj-autostart').onclick = () => { cfg.tmjAutoStart = !cfg.tmjAutoStart; saveCfg(); refreshPanel(); setStatus(cfg.tmjAutoStart ? '🚀 Preparo TMJ iniciará ao abrir um capítulo reconhecido' : 'Auto-início TMJ desligado'); };
+        $('ink-tmj-ocr').onclick = () => { cfg.tmjOcrAssist = !cfg.tmjOcrAssist; saveCfg(); refreshPanel(); setStatus(cfg.tmjOcrAssist ? '🔎 OCR auxiliar ligado (requer Tesseract/captura da extensão)' : 'OCR auxiliar desligado'); };
+        $('ink-tmj-fast').onclick = () => { cfg.tmjFast = !cfg.tmjFast; saveCfg(); refreshPanel(); setStatus(cfg.tmjFast ? '⚡ Pausas curtas; verificações de segurança continuam' : 'Modo seguro de velocidade ativado'); };
+        $('ink-tmj-review').onclick = () => { cfg.tmjReviewAmbiguous = !cfg.tmjReviewAmbiguous; saveCfg(); refreshPanel(); setStatus(cfg.tmjReviewAmbiguous ? '🛡 Páginas ambíguas ficam para revisão' : '⚠ Revisão de ambiguidade desativada'); };
+        $('ink-tmj-report').onclick = () => Prep.exportReport();
         $('ink-upd-chk').onclick = () => checkUpdate(true);
         $('ink-news-btn').onclick = () => openNews();
         $('ink-min').onclick = () => { cfg.min = !cfg.min; saveCfg(); applyMin(); };
@@ -4137,6 +4335,12 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         }
         const tmjRow = $('ink-tmj-row');
         if (tmjRow) tmjRow.hidden = !BubbleSorter.isTMJWork();
+        const tmjControls = ['ink-tmj-autostart','ink-tmj-ocr','ink-tmj-fast','ink-tmj-review'].map($).filter(Boolean);
+        tmjControls.forEach(b => { b.hidden = !BubbleSorter.isTMJWork(); });
+        const tmjAut = $('ink-tmj-autostart'); if (tmjAut) tmjAut.classList.toggle('on', !!cfg.tmjAutoStart);
+        const tmjOcr = $('ink-tmj-ocr'); if (tmjOcr) tmjOcr.classList.toggle('on', !!cfg.tmjOcrAssist);
+        const tmjFast = $('ink-tmj-fast'); if (tmjFast) tmjFast.classList.toggle('on', !!cfg.tmjFast);
+        const tmjReview = $('ink-tmj-review'); if (tmjReview) tmjReview.classList.toggle('on', cfg.tmjReviewAmbiguous !== false);
         const tmjModeBtn = $('ink-tmj-mode');
         if (tmjModeBtn) {
             const mode = BubbleSorter.tmjMode();
@@ -4214,6 +4418,23 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         }, isPerf() || cfg.min ? 2200 : 1500);
         // grava onde você está lendo (mais espaçado no modo leve / minimizado)
         setInterval(() => { try { if (!document.hidden) trackRead(); } catch (e) { } }, isPerf() || cfg.min ? 5000 : 2500);
+        // Auto-preparo TMJ: opcional, desligado por padrão e uma vez por capítulo.
+        let tmjAutoPath = '';
+        setInterval(() => {
+            try {
+                if (!cfg.tmjAutoStart || Prep.on || running || document.hidden) return;
+                if (!location.pathname.startsWith('/ler/')) { tmjAutoPath = ''; return; }
+                if (location.pathname === tmjAutoPath || !BubbleSorter.isTMJWork()) return;
+                const st = readState();
+                if (st.b == null && st.pg == null && st.pct == null) return;
+                tmjAutoPath = location.pathname;
+                setTimeout(() => {
+                    if (cfg.tmjAutoStart && !Prep.on && !running && location.pathname === tmjAutoPath && BubbleSorter.isTMJWork()) {
+                        setStatus('🚀 Iniciando preparo TMJ automático…'); Prep.startTMJ();
+                    }
+                }, 1300);
+            } catch (e) { logErr('tmj-auto-start', e); }
+        }, 1000);
         // 4.16.0: auto-iniciar leitura ao entrar em um capítulo
         let autoPath = '';
         setInterval(() => {
