@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.16.0
+// @version      4.17.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -78,7 +78,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.16.0';
+    const VERSION = '4.17.0';
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
         catch (e) { return innerWidth < 700; }
@@ -568,13 +568,16 @@
     const MANGA = ['ArrowLeft', 'clickEsq', 'swipeR'];
 
     /* ================================================================== *
-     *  6. BUBBLE SORTER (Auto-Arrumar Mangá/HQ)
+     *  6. BUBBLE SORTER (Auto-Arrumar Mangá/HQ)  — 4.17.0
      *   - cada bolha é um <div class="bz-order__tile"> dentro de .bz-order__track
      *   - o arraste usa EVENTOS DE PONTEIRO (não o drag-and-drop nativo)
      *   - plano A: a miniatura (.bz-order__thumb) é um recorte da página via
      *     background-image/-size/-position → dá pra calcular onde a bolha está
      *   - plano B (4.9.1): quando a miniatura NÃO é um recorte (size="auto"),
      *     lê a posição pelas caixas numeradas desenhadas sobre a página
+     *   - 4.17.0: orderBoxes redesenhado com limiares adaptativos à altura média
+     *     das bolhas e lógica de fileiras + colunas empilhadas alinhada à leitura
+     *     real de HQs brasileiras (E→D, C→B; empilhados de cima para baixo).
      * ================================================================== */
     const BubbleSorter = (() => {
         let isOpen = false;
@@ -667,33 +670,59 @@
         }
 
         // agrupa em fileiras por sobreposição vertical; dentro da fileira: mangá = direita→esquerda
+        // 4.17.0: ordenação mais robusta baseada em como HQs brasileiras são montadas
+        // (esquerda→direita, cima→baixo; balões empilhados do mesmo personagem lidos de cima para baixo).
+        // Usa limiar adaptativo à altura média das bolhas e agrupamento por sobreposição/centro.
         function orderBoxes(pts, mode) {
-            const byTop = pts.slice().sort((a, b) => a.bx.t - b.bx.t);
+            if (pts.length <= 1) return pts.map(p => p.el);
+
+            // altura média para limiares adaptativos (funciona em páginas densas ou com zoom diferente)
+            const hs = pts.map(p => Math.max(8, p.bx.b - p.bx.t));
+            const avgH = hs.reduce((a, b) => a + b, 0) / hs.length;
+            const rowTol = avgH * 0.55;   // tolerância de fileira (centro ou overlap)
+            const stackOx = 0.32;        // overlap horizontal mínimo para considerar "empilhadas"
+
+            // 1) agrupa em fileiras (bandas horizontais de painéis)
+            const byTop = pts.slice().sort((a, b) => a.bx.t - b.bx.t || a.bx.l - b.bx.l);
             const rows = [];
             for (const it of byTop) {
-                const row = rows[rows.length - 1];
-                if (row) {
+                const cy = (it.bx.t + it.bx.b) / 2;
+                let placed = false;
+                for (const row of rows) {
+                    const rowCy = (row.t + row.b) / 2;
                     const ov = Math.min(row.b, it.bx.b) - Math.max(row.t, it.bx.t);
-                    const minH = Math.min(row.b - row.t, it.bx.b - it.bx.t);
-                    if (ov > minH * 0.4) {
+                    if (Math.abs(cy - rowCy) < rowTol || ov > avgH * 0.28) {
                         row.items.push(it);
-                        row.t = Math.min(row.t, it.bx.t); row.b = Math.max(row.b, it.bx.b);
-                        continue;
+                        row.t = Math.min(row.t, it.bx.t);
+                        row.b = Math.max(row.b, it.bx.b);
+                        placed = true;
+                        break;
                     }
                 }
-                rows.push({ t: it.bx.t, b: it.bx.b, items: [it] });
+                if (!placed) rows.push({ t: it.bx.t, b: it.bx.b, items: [it] });
             }
+            rows.sort((a, b) => a.t - b.t);
+
             const cx = p => (p.bx.l + p.bx.r) / 2;
+            // HQ = esquerda→direita ; mangá = direita→esquerda
             const dir = (a, b) => mode === 'manga' ? cx(b) - cx(a) : cx(a) - cx(b);
-            // bolhas empilhadas (uma em cima da outra) formam uma coluna: lê a de cima primeiro
-            // 4.14.0: limiar um pouco mais generoso para capturar sobreposições parciais comuns em mangás
-            const empilhadas = (a, b) => Math.min(a.bx.r, b.bx.r) - Math.max(a.bx.l, b.bx.l) > Math.min(a.bx.r - a.bx.l, b.bx.r - b.bx.l) * 0.38;
+
+            // 2) dentro da fileira: ordena horizontalmente, depois agrupa colunas de balões empilhados
+            const empilhadas = (a, b) => {
+                const ox = Math.min(a.bx.r, b.bx.r) - Math.max(a.bx.l, b.bx.l);
+                const minW = Math.min(a.bx.r - a.bx.l, b.bx.r - b.bx.l);
+                return ox > minW * stackOx;
+            };
+
             return rows.flatMap(r => {
+                const sorted = r.items.slice().sort(dir);
                 const cols = [];
-                for (const it of r.items.sort(dir)) {
+                for (const it of sorted) {
                     const col = cols.find(c => c.some(o => empilhadas(o, it)));
-                    if (col) col.push(it); else cols.push([it]);
+                    if (col) col.push(it);
+                    else cols.push([it]);
                 }
+                // dentro de cada coluna (empilhados): sempre cima → baixo
                 return cols.flatMap(c => c.sort((a, b) => a.bx.t - b.bx.t));
             }).map(p => p.el);
         }
