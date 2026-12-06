@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.17.0
+// @version      4.18.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -78,7 +78,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.17.0';
+    const VERSION = '4.18.0';
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
         catch (e) { return innerWidth < 700; }
@@ -669,11 +669,85 @@
             return out;
         }
 
-        // agrupa em fileiras por sobreposição vertical; dentro da fileira: mangá = direita→esquerda
-        // 4.17.0: ordenação mais robusta baseada em como HQs brasileiras são montadas
-        // (esquerda→direita, cima→baixo; balões empilhados do mesmo personagem lidos de cima para baixo).
-        // Usa limiar adaptativo à altura média das bolhas e agrupamento por sobreposição/centro.
+        // Identifica a obra pelo título atual da página/leitor.
+        // O botão TMJ só aparece e só funciona quando a obra atual é Turma da Mônica Jovem.
+        const RX_TMJ = /turma\s+da\s+monica\s+jovem/i;
+        function normTitle(value) {
+            return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+        }
+        function isTMJWork() {
+            if (!location.pathname.startsWith('/ler/')) return false;
+            const parts = [location.pathname, document.title || ''];
+            try {
+                if (document.body) {
+                    const copy = document.body.cloneNode(true);
+                    copy.querySelectorAll('#ink-panel,#ink-news,#ink-eye-el,#ink-order,#ink-dbg,#ink-auto-row,.bz-order,script,style,noscript').forEach(el => el.remove());
+                    parts.push((copy.innerText || copy.textContent || '').slice(0, 3500));
+                }
+            } catch (e) { }
+            return RX_TMJ.test(normTitle(parts.join(' ')));
+        }
+
+        // TMJ: leitura ocidental (esquerda→direita, cima→baixo), mesmo sendo mangá.
+        // Agrupa balões na mesma faixa pela proximidade vertical/overlap real e separa
+        // balões empilhados na mesma coluna para não trocar a ordem de cima para baixo.
+        function orderTMJBoxes(pts) {
+            if (pts.length <= 1) return pts.map(p => p.el);
+            const EPS = 1e-6;
+            const heights = pts.map(p => Math.max(EPS, p.bx.b - p.bx.t)).sort((a, b) => a - b);
+            const medianH = heights[Math.floor(heights.length / 2)] || EPS;
+            const byTop = pts.slice().sort((a, b) => {
+                const ay = (a.bx.t + a.bx.b) / 2, by = (b.bx.t + b.bx.b) / 2;
+                return ay - by || a.bx.l - b.bx.l;
+            });
+            const centerY = p => (p.bx.t + p.bx.b) / 2;
+            const rows = [];
+
+            for (const it of byTop) {
+                const cy = centerY(it);
+                const ih = Math.max(EPS, it.bx.b - it.bx.t);
+                const iw = Math.max(EPS, it.bx.r - it.bx.l);
+                let best = null, bestScore = Infinity;
+
+                for (const row of rows) {
+                    const gap = Math.abs(cy - row.cy);
+                    let overlapRatio = 0;
+                    const stackedInSameColumn = row.items.some(other => {
+                        const ox = Math.max(0, Math.min(other.bx.r, it.bx.r) - Math.max(other.bx.l, it.bx.l));
+                        const minW = Math.max(EPS, Math.min(other.bx.r - other.bx.l, iw));
+                        const otherH = Math.max(EPS, other.bx.b - other.bx.t);
+                        const oy = Math.max(0, Math.min(other.bx.b, it.bx.b) - Math.max(other.bx.t, it.bx.t));
+                        overlapRatio = Math.max(overlapRatio, oy / Math.max(EPS, Math.min(ih, otherH)));
+                        return ox / minW >= 0.58 && Math.abs(centerY(other) - cy) > medianH * 0.26;
+                    });
+                    const sameRow = !stackedInSameColumn && (gap <= medianH * 0.42 || overlapRatio >= 0.42);
+                    if (!sameRow) continue;
+                    const score = gap / medianH + (1 - Math.min(1, overlapRatio)) * 0.2;
+                    if (score < bestScore) { best = row; bestScore = score; }
+                }
+
+                if (best) {
+                    const n = best.items.length;
+                    best.items.push(it);
+                    best.cy = (best.cy * n + cy) / (n + 1);
+                    best.t = Math.min(best.t, it.bx.t);
+                    best.b = Math.max(best.b, it.bx.b);
+                } else {
+                    rows.push({ cy, t: it.bx.t, b: it.bx.b, items: [it] });
+                }
+            }
+
+            rows.sort((a, b) => a.cy - b.cy || a.t - b.t);
+            return rows.flatMap(row => row.items
+                .slice()
+                .sort((a, b) => a.bx.l - b.bx.l || a.bx.t - b.bx.t)
+            ).map(p => p.el);
+        }
+
+        // HQ genérica e mangá tradicional mantêm seus algoritmos/direções atuais.
+        // TMJ usa uma ordenação própria, sempre da esquerda para a direita.
         function orderBoxes(pts, mode) {
+            if (mode === 'tmj') return orderTMJBoxes(pts);
             if (pts.length <= 1) return pts.map(p => p.el);
 
             // altura média para limiares adaptativos (funciona em páginas densas ou com zoom diferente)
@@ -801,6 +875,10 @@
         }
 
         async function run(mode, say, preview) {
+            if (mode === 'tmj' && !isTMJWork()) {
+                say('⚠ O modo Turma da Mônica Jovem só funciona dentro dessa obra');
+                return false;
+            }
             const tiles = getTiles();
             if (tiles.length < 2) { say(tiles.length ? '⚠ Só 1 balão, nada pra ordenar' : '⚠ Não achei os balões nesta tela'); return tiles.length === 1; }
 
@@ -822,15 +900,16 @@
             }
 
             const sorted = orderBoxes(pts, mode);
+            const modeLabel = mode === 'manga' ? 'mangá' : mode === 'tmj' ? 'Turma da Mônica Jovem' : 'HQ';
             if (preview) { showPreview(sorted, say); return; }
             const lbl = e => (e.getAttribute('aria-label') || '?').replace(/\D+/g, '');
             console.info('[Ink] ordem atual:', curOrder().map(lbl).join(','), '→ alvo:', sorted.map(lbl).join(','));
-            if (curOrder().every((e, i) => e === sorted[i])) { say(`✓ Já estava na ordem certa (${mode === 'manga' ? 'mangá' : 'HQ'})`); return true; }
+            if (curOrder().every((e, i) => e === sorted[i])) { say(`✓ Já estava na ordem certa (${modeLabel})`); return true; }
             say('⏳ Arrumando…');
             undoOrder = curOrder();
             const ok = await reorder(sorted, (n, t) => say(`⏳ Posição ${n} de ${t}…`));
             if (stopAsked) say('⏹ Parado. Toque em Desfazer para voltar à ordem anterior.');
-            else if (ok) say(`✓ ${tiles.length} balões arrumados (${mode === 'manga' ? 'mangá' : 'HQ'}). Confira e toque em Salvar.`);
+            else if (ok) say(`✓ ${tiles.length} balões arrumados (${modeLabel}). Confira e toque em Salvar.`);
             else say('⚠ Não consegui arrastar tudo. Confira os números antes de Salvar.');
             return ok && !stopAsked;
         }
@@ -863,15 +942,23 @@
         function injectUI() {
             const modal = findModal();
             if (!modal || modal.querySelector('#ink-auto-row')) return;
+            const showTMJ = isTMJWork();
             const row = document.createElement('div');
             row.id = 'ink-auto-row';
             row.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin:8px 0;align-items:center;';
             const css = 'color:#fff;border:none;border-radius:10px;padding:9px 14px;font-weight:700;cursor:pointer;font-size:13px;font-family:inherit;';
             const btn = document.createElement('button');
+            const tmjBtn = showTMJ ? document.createElement('button') : null;
             const tog = document.createElement('button');
             const msg = document.createElement('div');
             btn.type = tog.type = 'button';
+            if (tmjBtn) tmjBtn.type = 'button';
             btn.style.cssText = css + 'flex:1;';
+            if (tmjBtn) {
+                tmjBtn.style.cssText = css + 'flex:1;background:#168c73;';
+                tmjBtn.textContent = '↔ Auto Turma da Mônica Jovem';
+                tmjBtn.title = 'Modo exclusivo da Turma da Mônica Jovem: esquerda → direita e cima → baixo';
+            }
             tog.style.cssText = css + 'background:rgba(255,255,255,.14);';
             msg.style.cssText = 'flex:1 1 100%;font-size:12.5px;line-height:1.35;color:#a9d2ff;min-height:0;';
             tog.textContent = '⇄';
@@ -879,7 +966,7 @@
             const say = t => { msg.textContent = t; setStatus(t); };
             const paint = () => { btn.textContent = cfg.manga ? '↔ Auto Mangá (→ ←)' : '↔ Auto HQ (← →)'; btn.style.background = cfg.manga ? '#e8573f' : '#ff69b4'; };
             paint();
-            tog.onclick = e => { e.preventDefault(); cfg.manga = !cfg.manga; saveCfg(); workSave(); paint(); refreshPanel(); };
+            tog.onclick = e => { e.preventDefault(); cfg.manga = !cfg.manga; lastMode = cfg.manga ? 'manga' : 'hq'; saveCfg(); workSave(); paint(); refreshPanel(); };
             const mk = (label, title) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.title = title; b.style.cssText = css + 'flex:1;background:rgba(255,255,255,.14);'; return b; };
             const prev = mk('👁 Prévia', 'Mostra a nova ordem sem mover nada');
             const und = mk('↶ Desfazer', 'Volta à ordem de antes do último Auto');
@@ -889,24 +976,35 @@
             const job = async fn => {
                 if (working) return;
                 working = true; stopAsked = false; clearPreview();
-                [btn, tog, prev, und].forEach(b => b.disabled = true);
+                const controls = [btn, tog, prev, und];
+                if (tmjBtn) controls.push(tmjBtn);
+                controls.forEach(b => b.disabled = true);
                 halt.hidden = false;
                 try { await fn(); } catch (err) { say('⚠ ' + (err.message || err)); }
                 working = false; stopAsked = false;
-                [btn, tog, prev, und].forEach(b => b.disabled = false);
+                controls.forEach(b => b.disabled = false);
                 halt.hidden = true;
                 paint();
+                if (tmjBtn) tmjBtn.textContent = '↔ Auto Turma da Mônica Jovem';
             };
             const mode = () => cfg.manga ? 'manga' : 'hq';
-            btn.onclick = e => { e.preventDefault(); job(() => { btn.textContent = '⏳ Arrumando…'; return run(mode(), say); }); };
-            prev.onclick = e => { e.preventDefault(); if ($$('.ink-prev').length) { clearPreview(); say(''); } else job(() => run(mode(), say, true)); };
+            let lastMode = mode();
+            btn.onclick = e => { e.preventDefault(); lastMode = mode(); job(() => { btn.textContent = '⏳ Arrumando…'; return run(lastMode, say); }); };
+            if (tmjBtn) tmjBtn.onclick = e => {
+                e.preventDefault();
+                lastMode = 'tmj';
+                job(() => { tmjBtn.textContent = '⏳ Arrumando TMJ…'; return run('tmj', say); });
+            };
+            prev.onclick = e => { e.preventDefault(); if ($$('.ink-prev').length) { clearPreview(); say(''); } else job(() => run(lastMode, say, true)); };
             und.onclick = e => { e.preventDefault(); job(() => undo(say)); };
             halt.onclick = e => { e.preventDefault(); stopAsked = true; say('⏹ Parando…'); };
             tog.addEventListener('click', clearPreview);
             const extra = document.createElement('div');
             extra.style.cssText = 'display:flex;gap:8px;flex:1 1 100%;';
             extra.append(prev, und, halt);
-            row.append(btn, tog, extra, msg);
+            row.append(btn);
+            if (tmjBtn) row.append(tmjBtn);
+            row.append(tog, extra, msg);
             const hint = $$('p,div,span', modal).find(e => e.childElementCount === 0 && /arraste pra mudar/i.test(e.textContent || ''));
             const re = $$('button', modal).find(b => /^reescanear$/i.test(txt(b)));
             if (hint) hint.insertAdjacentElement('afterend', row);
@@ -2704,6 +2802,10 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.18.0", "d": "2026-12-06", "t": [
+            "Novo botão exclusivo para Turma da Mônica Jovem, exibido somente nessa obra",
+            "Ordenação TMJ própria: esquerda para a direita e de cima para baixo, separando balões empilhados"
+        ] },
         { "v": "4.16.0", "d": "2026-12-05", "t": [
             "Automação de leitura reforçada: ao travar, esquece o método e tenta outro gesto",
             "Opção Auto-iniciar: começa a ler sozinho ao abrir um capítulo",
