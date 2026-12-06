@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.19.1
+// @version      4.20.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -28,7 +28,7 @@
     if (window.__ink) return;
     window.__ink = true;
 
-    /* ---- 4.8.3: erro do script não pode chegar no tratador de erros do site ---- */
+    /* ---- Isolamento de erros do script para não afetar o site ---- */
     const ERRS = [];
     const logErr = (onde, e) => {
         try {
@@ -78,7 +78,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.19.1';
+    const VERSION = '4.20.0';
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
         catch (e) { return innerWidth < 700; }
@@ -100,7 +100,7 @@
     const CFG_KEY = 'ink_cfg_v4';
     const DEFAULTS = {
         speed: 1.5, auto: true, voice: false, vrate: 1, vname: '',
-        dict: '', favs: [], prep: null,               // 4.10.0: pronúncia e favoritos
+        dict: '', favs: [], prep: null,               // pronúncia, favoritos e preparo
         manga: false, vert: false, method: '', methodM: '',  // vert = webtoon/manhwa (rolagem vertical)
         girl: true, skin: 'gato',
         eye: false, eyeLvl: 0.25,
@@ -108,7 +108,7 @@
         pos: null, min: false, tab: 'read',
         musicUrl: '', musicKey: '', musicVol: 0.6,
         ytUrl: '', ytShow: true, duck: true, updSkip: '',
-        // novidades 4.5.0
+        // Preferências de continuidade e recursos adicionais
         last: null,                       // onde parou: { path, label, t }
         perWork: true, works: {}, tmjModes: {}, tmjLearned: {}, prepHistory: [], // preferências e histórico por obra
         tmjAutoStart: false, tmjOcrAssist: false, tmjFast: false, tmjReviewAmbiguous: true,
@@ -121,9 +121,9 @@
         full: false,
         seenVer: '',                      // última versão cujas novidades você já viu
         skipIntro: true,                  // fecha sozinho avisos/novidades que o site abre ao entrar
-        autoMin: false,                   // 4.14.0: minimiza o painel ao iniciar a leitura
-        hideStatus: false,                // 4.14.0: esconde a linha de status quando minimizado
-        // 4.16.0: automação de leitura
+        autoMin: false,                   // minimiza o painel ao iniciar a leitura
+        hideStatus: false,                // esconde a linha de status quando minimizado
+        // Opções de automação de leitura
         autoStart: false,                 // inicia a leitura sozinho ao abrir um capítulo
         dwellMul: 1,                      // multiplicador do tempo entre balões (0.5–2)
         pauseMs: 1800,                    // ms sem toque para retomar após pausa do usuário
@@ -576,14 +576,14 @@
     const MANGA = ['ArrowLeft', 'clickEsq', 'swipeR'];
 
     /* ================================================================== *
-     *  6. BUBBLE SORTER (Auto-Arrumar Mangá/HQ)  — 4.17.0
+     *  6. BUBBLE SORTER (Auto-Arrumar Mangá/HQ)
      *   - cada bolha é um <div class="bz-order__tile"> dentro de .bz-order__track
      *   - o arraste usa EVENTOS DE PONTEIRO (não o drag-and-drop nativo)
      *   - plano A: a miniatura (.bz-order__thumb) é um recorte da página via
      *     background-image/-size/-position → dá pra calcular onde a bolha está
-     *   - plano B (4.9.1): quando a miniatura NÃO é um recorte (size="auto"),
+     *   - plano B: quando a miniatura NÃO é um recorte (size="auto"),
      *     lê a posição pelas caixas numeradas desenhadas sobre a página
-     *   - 4.17.0: orderBoxes redesenhado com limiares adaptativos à altura média
+     *   - ordenação com limiares adaptativos à altura média
      *     das bolhas e lógica de fileiras + colunas empilhadas alinhada à leitura
      *     real de HQs brasileiras (E→D, C→B; empilhados de cima para baixo).
      * ================================================================== */
@@ -1364,7 +1364,7 @@
             const from = await waitFor(counter, 4000);
             if (!from) throw new Error('não li o número da página');
             const fwd = cfg.manga ? MANGA : WEST, bwd = cfg.manga ? WEST : MANGA;
-            // 4.15.0: vertical prioriza PageDown / roda
+            // No modo vertical, prioriza PageDown / roda
             const list = cfg.vert && dir > 0
                 ? ['PageDown', 'wheel', 'ArrowDown', 'Space', ...fwd, 'botao']
                 : [...(dir > 0 ? fwd : bwd), 'PageDown', 'botao'].filter(n => dir > 0 || (n !== 'PageDown' && n !== 'botao'));
@@ -1804,7 +1804,7 @@
     }
 
     async function advancePage(before, onlyLearned, id) {
-        // 4.15.0: no modo vertical prioriza rolagem (webtoon/manhwa)
+        // No modo vertical, prioriza rolagem (webtoon/manhwa)
         let names;
         if (cfg.vert) {
             names = ['wheel', 'PageDown', 'ArrowDown', 'Space', 'botao', ...(cfg.manga ? MANGA : WEST)];
@@ -1817,7 +1817,7 @@
         for (const name of list) {
             if (!alive(id)) return false;
             try { if (!METHODS[name]()) continue; } catch (e) { continue; }
-            // 4.16.0: espera um pouco mais no método aprendido (site lento / animação)
+            // Espera um pouco mais no método aprendido (site lento / animação)
             const waitMs = has && name === learned ? (isPerf() ? 1400 : 1200) : (isPerf() ? 800 : 650);
             const ok = await waitChange(before, id, waitMs);
             if (ok) {
@@ -1847,7 +1847,7 @@
         if (st.b === 1) ms += rnd(500, 1200);
         if (st.b && st.b === st.bt) ms += rnd(100, 400);
         if (Math.random() < 0.04) ms += rnd(1500, 3500);
-        // 4.16.0: um pouco mais de tempo perto do fim (evita pular o último balão)
+        // Um pouco mais de tempo perto do fim (evita pular o último balão)
         if (nearEnd(st)) ms += rnd(200, 600);
         return Math.min(12000, Math.max(280, (ms / sp) * mul));
     }
@@ -2061,7 +2061,7 @@
     async function mainLoop() {
         const id = ++runId;
         running = true; refreshPanel(); keepAwake(true); sleepArm(); kaStart();
-        // 4.14.0: opcionalmente minimiza o painel ao começar a ler
+        // Opcionalmente minimiza o painel ao começar a ler
         if (cfg.autoMin && !cfg.min) {
             cfg.min = true; saveCfg(); applyMin();
         }
@@ -2121,7 +2121,7 @@
                     }
                     finish('✓ Chegou ao fim.'); return;
                 }
-                // 4.16.0: recuperação ao travar — esquece o método e tenta de novo
+                // Recuperação ao travar — esquece o método e tenta de novo
                 stuck++;
                 if (stuck === 2 && cfg.retryStuck !== false) {
                     setStatus('🔄 Travou — tentando outro jeito de avançar…');
@@ -2669,7 +2669,7 @@
     }
 
     /* ================================================================== *
-     * 12a. NOVIDADES 4.5.0
+     * 12a. COMPARTILHAMENTO E CONTINUIDADE
      * ================================================================== */
 
     /* ---- Copiar / compartilhar (no app usa o menu "Compartilhar" do Android) ---- */
@@ -2837,7 +2837,7 @@
         if (typeof w.vert === 'boolean') cfg.vert = !!w.vert;
         saveCfg(); refreshPanel();
     }
-    // 4.15.0: detecta mangá / webtoon pelo caminho ou título da obra
+    // Detecta mangá / webtoon pelo caminho ou título da obra
     const RX_MANGA = /\b(mang[aá]|manhwa|manhua|webtoon|webtoons|seinen|shoujo|shounen|josei)\b/i;
     const RX_VERT = /\b(manhwa|manhua|webtoon|webtoons|vertical)\b/i;
     function detectWorkKind() {
@@ -3176,6 +3176,10 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.20.0", "d": "2026-12-06", "t": [
+            "Limpeza estrutural do código e remoção de anotações históricas obsoletas, sem retirar recursos",
+            "Detecção e ativação do Bubble Zoom reforçadas no preparo de páginas"
+        ] },
         { "v": "4.19.0", "d": "2026-12-06", "t": [
             "Validação de estabilidade geométrica: páginas com ordens concorrentes não são salvas automaticamente",
             "Reescaneamento e segunda tentativa controlada quando miniaturas ou arraste falham",
@@ -3411,7 +3415,7 @@
     };
 
     const CSS = `
-/* interface 4.9.0: um bloco só, sem desfoque; tamanhos por variável (.mob = celular) */
+/* Interface: um bloco só, sem desfoque; tamanhos por variável (.mob = celular) */
 #ink-panel{--ib-bg:#2a1622;--ib-card:#43233a;--ib-line:#6d3654;--ib-txt:#ffeef5;--ib-dim:#e2b0c7;--ib-ac:#ff4f9a;
 --h:30px;--hgo:36px;--r:9px;--g:4px;--fs:11.5px;
 position:fixed;bottom:12px;right:12px;z-index:2147483000;box-sizing:border-box;width:min(224px,calc(100vw - 16px));max-height:calc(100dvh - 24px);overflow:hidden auto;overscroll-behavior:contain;
@@ -3809,7 +3813,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         $('ink-cont').onclick = goContinue;
         $('ink-spd-').onclick = () => setSpeed(-1);
         $('ink-spd+').onclick = () => setSpeed(1);
-        // 4.15.0: cicla HQ → Mangá (RTL) → Vertical (webtoon) → HQ
+        // Cicla HQ → Mangá (RTL) → Vertical (webtoon) → HQ
         $('ink-manga').onclick = () => {
             if (!cfg.manga && !cfg.vert) { cfg.manga = true; cfg.vert = false; }
             else if (cfg.manga && !cfg.vert) { cfg.manga = true; cfg.vert = true; }
@@ -4385,7 +4389,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         const dk = $('ink-duck'); if (dk) dk.classList.toggle('on', cfg.duck !== false);
         const ys = $('ink-yt-show'); if (ys) ys.classList.toggle('on', cfg.ytShow !== false);
         const yb = $('ink-yt-box'); if (yb) yb.classList.toggle('off', cfg.ytShow === false);
-        // novidades 4.5.0
+        // Preferências de continuidade e recursos adicionais
         const fu = $('ink-full'); if (fu) fu.classList.toggle('on', !!cfg.full);
         const sm = $('ink-slm'); if (sm) sm.textContent = cfg.sleepMin ? cfg.sleepMin + ' min' : 'Desligado';
         const sc = $('ink-slc'); if (sc) sc.textContent = cfg.sleepCaps ? cfg.sleepCaps + (cfg.sleepCaps === 1 ? ' capítulo' : ' capítulos') : 'Sem limite de cap.';
@@ -4430,7 +4434,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         setTimeout(() => checkUpdate(false), 4000);
         setInterval(() => checkUpdate(false), 6 * 3600 * 1000);
         // o site é SPA: reavalia a barra de capítulos, o filtro de olho, a obra atual e o "continuar" ao navegar
-        // 4.14.0: no modo leve ou minimizado, espaça mais as verificações
+        // No modo leve ou minimizado, espaça mais as verificações
         setInterval(() => {
             try {
                 workTick(); eyeAutoTick();
@@ -4458,7 +4462,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                 }, 1300);
             } catch (e) { logErr('tmj-auto-start', e); }
         }, 1000);
-        // 4.16.0: auto-iniciar leitura ao entrar em um capítulo
+        // Auto-iniciar leitura ao entrar em um capítulo
         let autoPath = '';
         setInterval(() => {
             try {
