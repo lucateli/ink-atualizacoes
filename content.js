@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.18.1
+// @version      4.18.2
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -78,7 +78,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.18.1';
+    const VERSION = '4.18.2';
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
         catch (e) { return innerWidth < 700; }
@@ -684,6 +684,7 @@
             tmjCacheAt = now;
             if (!path.startsWith('/ler/')) return (tmjCacheValue = false);
             const parts = [path, document.title || ''];
+            try { parts.push(sessionStorage.getItem('ink_work_title') || ''); } catch (e) { }
             try {
                 if (document.body) {
                     const copy = document.body.cloneNode(true);
@@ -1156,7 +1157,9 @@
                 if (n !== last) { last = n; since = Date.now(); }
                 return n > 0 && Date.now() - since > 1100;
             }, 10000);
-            const ok = await BubbleSorter.arrange(cfg.manga ? 'manga' : 'hq', m => say(`Pág ${page}: ${m}`));
+            // TMJ sempre usa a ordem ocidental própria, mesmo se o site estiver no modo Mangá.
+            const orderMode = BubbleSorter.isTMJWork() ? 'tmj' : (cfg.manga ? 'manga' : 'hq');
+            const ok = await BubbleSorter.arrange(orderMode, m => say(`Pág ${page}: ${m}`));
             check();
             if (!ok) { await closeModal(/^cancelar$/i); return 'falhou'; }
             await closeModal(/^salvar$/i);
@@ -1172,6 +1175,9 @@
             const s = on ? null : pending();
             const label = on ? '⏹ Parar preparo' : (s ? (Date.now() < confirmUntil ? '⚠ Toque de novo pra recomeçar' : '↺ Recomeçar do zero') : '🧰 Preparar capítulo');
             if (b && b.textContent !== label) b.textContent = label;
+            const tmjButton = $('ink-tmj-sort');
+            const tmjLabel = on ? '⏹ Parar preparo TMJ' : (s ? '▶ Continuar TMJ automático' : '⚡ TMJ automático · capítulo inteiro');
+            if (tmjButton && tmjButton.textContent !== tmjLabel) tmjButton.textContent = tmjLabel;
             if (!r) return;
             if (r.parentElement.hidden !== !s) r.parentElement.hidden = !s;
             if (!s) return;
@@ -1248,7 +1254,8 @@
                 keep(first);
                 for (page = first; page <= total; page++) {
                     if (location.pathname !== path) throw new Error('o capítulo mudou');
-                    report(`🧰 Página ${page} de ${total} (${Math.round((page - 1) / total * 100)}%) · ${cfg.manga ? 'mangá' : 'HQ'}`);
+                    const tmjPage = BubbleSorter.isTMJWork();
+                    report(`🧰 Página ${page} de ${total} (${Math.round((page - 1) / total * 100)}%) · ${tmjPage ? 'Turma da Mônica Jovem' : (cfg.manga ? 'mangá' : 'HQ')}`);
                     const r = await doPage(page, report);
                     (r === 'ok' ? saved : r === 'vazia' ? empty : failed).push(page);
                     keep(page + 1);
@@ -1271,10 +1278,16 @@
                 + (empty.length ? ` · sem balões detectados: ${empty.join(', ')}` : '')
                 + (failed.length ? ` · revisar: ${failed.join(', ')}` : ''));
         }
+        // Atalho TMJ: inicia o capítulo inteiro e continua automaticamente de onde parou.
+        function startTMJ() {
+            if (!BubbleSorter.isTMJWork()) { report('⚠ Abra um capítulo de Turma da Mônica Jovem'); return; }
+            return start(!!pending());
+        }
+
         // Esc também para o preparo
         document.addEventListener('keydown', e => { if (on && e.key === 'Escape') { on = false; BubbleSorter.halt(); } }, true);
 
-        return { start, paint, arrangeTMJFromPanel, get on() { return on; } };
+        return { start, startTMJ, paint, arrangeTMJFromPanel, get on() { return on; } };
     })();
 
     /* ================================================================== *
@@ -2526,11 +2539,16 @@
         };
     }
     function workTick() {
-        if (location.pathname === WORK.path) return;
+        if (location.pathname === WORK.path) {
+            const tmjRow = $('ink-tmj-row');
+            if (tmjRow) tmjRow.hidden = !BubbleSorter.isTMJWork();
+            return;
+        }
         WORK.path = location.pathname;
         if (!location.pathname.startsWith('/ler/') && RX_OBRA.test(location.pathname)) {
             try { sessionStorage.setItem('ink_work', location.pathname); sessionStorage.setItem('ink_work_title', (document.title || '').trim().slice(0, 60)); } catch (e) { }
         }
+        refreshPanel();
         const k = workKey();
         if (k !== WORK.key) {
             WORK.key = k;
@@ -2838,6 +2856,11 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.18.2", "d": "2026-12-06", "t": [
+            "Atalho TMJ no painel agora prepara o capítulo inteiro automaticamente",
+            "Cada página usa a ordem exclusiva da Turma da Mônica Jovem e é salva automaticamente após a ordenação bem-sucedida",
+            "O botão retoma o preparo de onde parou, sem abrir o organizador nem salvar página por página manualmente"
+        ] },
         { "v": "4.18.1", "d": "2026-12-06", "t": [
             "Botão Turma da Mônica Jovem adicionado ao painel lateral, visível somente nessa obra",
             "O botão abre o organizador, aplica a ordem TMJ e deixa a confirmação de Salvar com você"
@@ -3218,7 +3241,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
     <button class="ia-cont" id="ink-cont" hidden><span></span></button>
     <button class="ia-go" id="ink-go">${ICO.play}<span>Ler sozinho</span></button>
     <div class="ia-row"><button class="ia-chip" id="ink-prep" title="Arruma e salva as bolhas de todas as páginas">🧰 Preparar capítulo</button></div>
-    <div class="ia-row" id="ink-tmj-row" hidden><button class="ia-chip" id="ink-tmj-sort" title="Abre Arrumar as bolhas e aplica a ordem exclusiva de Turma da Mônica Jovem" style="background:#168c73;color:#fff;font-weight:800">↔ Turma da Mônica Jovem</button></div>
+    <div class="ia-row" id="ink-tmj-row" hidden><button class="ia-chip" id="ink-tmj-sort" title="Organiza e salva automaticamente todas as páginas do capítulo com a ordem Turma da Mônica Jovem" style="background:#168c73;color:#fff;font-weight:800">⚡ TMJ automático · capítulo inteiro</button></div>
     <div id="ink-tmj-status" style="font-size:.85em;line-height:1.35;color:#8fd9c1"></div>
     <div class="ia-row" hidden><button class="ia-chip" id="ink-prep-go">▶ Continuar</button></div>
     <div id="ink-prep-st" style="font-size:.85em;line-height:1.35"></div>
@@ -3414,25 +3437,12 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         $('ink-mini-go').onclick = $('ink-go').onclick;
         $('ink-prep').onclick = () => Prep.start();
         $('ink-prep-go').onclick = () => Prep.start(true);
-        $('ink-tmj-sort').onclick = async () => {
-            const b = $('ink-tmj-sort'), st = $('ink-tmj-status');
+        $('ink-tmj-sort').onclick = () => {
+            const b = $('ink-tmj-sort');
             if (!b || b.disabled) return;
-            b.disabled = true;
-            b.textContent = '⏳ Arrumando TMJ…';
-            if (st) st.textContent = 'Abrindo o organizador de balões…';
-            try {
-                await Prep.arrangeTMJFromPanel(msg => {
-                    if (st) st.textContent = msg;
-                    setStatus(msg);
-                });
-            } catch (e) {
-                const msg = '⚠ ' + (e && e.message ? e.message : e);
-                if (st) st.textContent = msg;
-                setStatus(msg);
-            } finally {
-                b.disabled = false;
-                b.textContent = '↔ Turma da Mônica Jovem';
-            }
+            if (!BubbleSorter.isTMJWork()) { setStatus('⚠ Abra um capítulo de Turma da Mônica Jovem'); return; }
+            // Um toque prepara o capítulo inteiro; o script organiza e salva cada página.
+            Prep.startTMJ();
         };
         $('ink-upd-chk').onclick = () => checkUpdate(true);
         $('ink-news-btn').onclick = () => openNews();
