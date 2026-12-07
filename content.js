@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.30.4
+// @version      4.30.5
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.30.3';
+    window.__inkState.version = '4.30.5';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.30.4';
+    const VERSION = '4.30.5';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -4701,8 +4701,9 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                 const name = m[1] || m[2];
                 if (!catalog.some(x => x.name === name)) catalog.push({ name, line: source.slice(0, m.index).split('\n').length });
             }
-            const requested = ['mainLoop','advancePage','smoothRun','readState','nearEnd','findEndBtn','nextChapter','alive','finish','narrate','init'];
-            const mentioned = requested.filter(n => new RegExp('\\b' + n + '\\b', 'i').test(question));
+            // Detecta qualquer nome declarado no catálogo, sem depender de uma lista fixa.
+            const askedNames = new Set((question.match(/[A-Za-z_$][\w$]*/g) || []).map(n => n.toLowerCase()));
+            const mentioned = catalog.filter(x => askedNames.has(x.name.toLowerCase())).map(x => x.name);
             const partMatch = /(?:parte|trecho)\s*(\d+)\s*(?:de|\/)\s*(\d+)/i.exec(question);
             const part = partMatch ? Math.max(1, +partMatch[1]) : 1;
             const chunkSize = 1250;
@@ -4723,7 +4724,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
             } else {
                 const list = catalog.map(x => x.name + '(L' + x.line + ')').join(', ');
                 context += '\nINVENTÁRIO DE DECLARAÇÕES DO GITHUB v' + version + ':\n' + list.slice(0, 1050);
-                context += '\nO inventário confirma declarações encontradas; uma chamada foo() não prova que o corpo de foo foi enviado. Peça uma função pelo nome para receber seu código em partes numeradas.';
+                context += '\nO inventário contém somente declarações localizadas no arquivo. Chamadas como objeto.metodo() não são declarações de função. Peça qualquer nome listado para receber o código-fonte em partes numeradas.';
             }
             context += '\nREGRAS: use somente o trecho-fonte anexado; não diga que recebeu funções não exibidas; diferencie código completo de parte; não invente evidências nem afirme testes não executados; não altere nem publique.';
             return context.slice(0, 2200);
