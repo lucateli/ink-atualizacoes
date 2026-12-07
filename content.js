@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.30.5
+// @version      4.30.6
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.30.5';
+    window.__inkState.version = '4.30.6';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.30.5';
+    const VERSION = '4.30.6';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -4696,35 +4696,50 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
             const version = (source.match(/@version\s+([0-9.]+)/) || [,'desconhecida'])[1];
             const catalog = [];
             const decl = /(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(|(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/g;
+            const seen = new Set();
             let m;
-            while ((m = decl.exec(source)) && catalog.length < 160) {
+            while ((m = decl.exec(source))) {
                 const name = m[1] || m[2];
-                if (!catalog.some(x => x.name === name)) catalog.push({ name, line: source.slice(0, m.index).split('\n').length });
+                if (seen.has(name)) continue;
+                seen.add(name);
+                catalog.push({ name, line: source.slice(0, m.index).split('\n').length, kind: m[1] ? 'function' : 'arrow' });
             }
-            // Detecta qualquer nome declarado no catálogo, sem depender de uma lista fixa.
+            // O inventário completo é paginado: não descartar declarações após as primeiras 160.
+            const listRequest = /\b(list(e|ar)|lista|invent[aá]rio|quais\s+.*funç|funç(?:ões|oes)\s+declaradas)/i.test(question);
+            const listPageMatch = /(?:funç(?:ões|oes)|funcoes)\s+(?:parte|p[aá]gina)\s*(\d+)\s*(?:de|\/)\s*(\d+)/i.exec(question)
+                || /lista\s+(?:parte|p[aá]gina)\s*(\d+)\s*(?:de|\/)\s*(\d+)/i.exec(question);
+            const listPageSize = 30;
+            const listPages = Math.max(1, Math.ceil(catalog.length / listPageSize));
+            const listPage = listPageMatch ? Math.min(listPages, Math.max(1, +listPageMatch[1])) : 1;
             const askedNames = new Set((question.match(/[A-Za-z_$][\w$]*/g) || []).map(n => n.toLowerCase()));
-            const mentioned = catalog.filter(x => askedNames.has(x.name.toLowerCase())).map(x => x.name);
-            const partMatch = /(?:parte|trecho)\s*(\d+)\s*(?:de|\/)\s*(\d+)/i.exec(question);
+            const mentioned = catalog.filter(x => askedNames.has(x.name.toLowerCase()));
+            const partMatch = /(?:parte|trecho)\s*(\d+)\s*(?:de|\/)?\s*(\d+)?/i.exec(question);
             const part = partMatch ? Math.max(1, +partMatch[1]) : 1;
             const chunkSize = 1250;
-            if (mentioned.length) {
-                const name = mentioned[0];
-                const found = cltizinhaFindFunction(source, name);
-                if (!found) {
-                    context += '\nCÓDIGO-FONTE v' + version + ': função ' + name + ' NÃO ENCONTRADA com as declarações suportadas.';
-                } else {
+            if (listRequest) {
+                const pageItems = catalog.slice((listPage - 1) * listPageSize, listPage * listPageSize);
+                context += '\nINVENTÁRIO DE DECLARAÇÕES DO GITHUB v' + version + ' | ' + catalog.length + ' funções únicas | página ' + listPage + '/' + listPages + ':\n';
+                context += pageItems.map(x => x.name + '(L' + x.line + ')').join(', ');
+                context += '\nSomente declarações encontradas no arquivo contam. Chamadas como objeto.metodo() e nomes apenas citados não são declarações. Para continuar: "lista de funções parte ' + Math.min(listPage + 1, listPages) + ' de ' + listPages + '".';
+            } else if (mentioned.length) {
+                const requested = mentioned.slice(0, 2);
+                for (const item of requested) {
+                    const found = cltizinhaFindFunction(source, item.name);
+                    if (!found) {
+                        context += '\nDECLARAÇÃO ' + item.name + ' (L' + item.line + '): nome catalogado, mas o extrator não conseguiu delimitar o código; não invente o corpo.';
+                        continue;
+                    }
                     const totalParts = Math.max(1, Math.ceil(found.code.length / chunkSize));
                     const selectedPart = Math.min(part, totalParts);
                     const piece = found.code.slice((selectedPart - 1) * chunkSize, selectedPart * chunkSize);
                     const line = source.slice(0, found.start + (selectedPart - 1) * chunkSize).split('\n').length;
-                    context += '\nCÓDIGO-FONTE GITHUB v' + version + ' | ' + name + ' | linha inicial aprox. ' + line + ' | parte ' + selectedPart + '/' + totalParts + ' | ' + found.code.length + ' caracteres | ' + (found.complete ? 'corpo delimitado' : 'corpo não fechado') + ':\n' + piece;
-                    if (mentioned.length > 1) context += '\nOutras funções pedidas: ' + mentioned.slice(1).join(', ') + '. Solicite uma por vez para evitar cortes.';
-                    if (totalParts > 1 && selectedPart < totalParts) context += '\nPara continuar, peça "' + name + ' parte ' + (selectedPart + 1) + ' de ' + totalParts + '".';
+                    context += '\nCÓDIGO-FONTE GITHUB v' + version + ' | declaração ' + item.name + ' | linha ' + item.line + ' | trecho inicia na linha aprox. ' + line + ' | parte ' + selectedPart + '/' + totalParts + ' | ' + found.code.length + ' caracteres | ' + (found.complete ? 'delimitação concluída' : 'delimitação incompleta') + ':\n' + piece;
+                    if (totalParts > 1 && selectedPart < totalParts) context += '\nContinue com "' + item.name + ' parte ' + (selectedPart + 1) + ' de ' + totalParts + '".';
                 }
+                if (mentioned.length > requested.length) context += '\nOutras declarações identificadas na pergunta: ' + mentioned.slice(requested.length).map(x => x.name + '(L' + x.line + ')').join(', ') + '. Solicite-as pelo nome.';
             } else {
-                const list = catalog.map(x => x.name + '(L' + x.line + ')').join(', ');
-                context += '\nINVENTÁRIO DE DECLARAÇÕES DO GITHUB v' + version + ':\n' + list.slice(0, 1050);
-                context += '\nO inventário contém somente declarações localizadas no arquivo. Chamadas como objeto.metodo() não são declarações de função. Peça qualquer nome listado para receber o código-fonte em partes numeradas.';
+                context += '\nNão encontrei no inventário uma declaração com os identificadores citados. Não conclua que um método chamado ou uma palavra mencionada seja uma função declarada.';
+                context += '\nPara listar, peça "liste as funções declaradas" (resultado paginado).';
             }
             context += '\nREGRAS: use somente o trecho-fonte anexado; não diga que recebeu funções não exibidas; diferencie código completo de parte; não invente evidências nem afirme testes não executados; não altere nem publique.';
             return context.slice(0, 2200);
