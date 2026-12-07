@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.30.0
+// @version      4.30.1
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.30.0';
+    window.__inkState.version = '4.30.1';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.30.0';
+    const VERSION = '4.30.1';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -4604,14 +4604,14 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         async function cltizinhaBuildContext(question) {
             const analysisRequest = /analis|diagn[oó]st|c[oó]dig|corrig|revis|investig|problema|erro|quebrad|leitura autom[aá]tica|desempenho/i.test(question);
             const state = window.__inkState || {};
-            const errors = Array.isArray(window.__inkErrs) ? window.__inkErrs.slice(-8) : [];
+            const errors = Array.isArray(window.__inkErrs) ? window.__inkErrs.slice(-3) : [];
             const runtime = {
                 versao: VERSION,
                 leituraEmExecucao: !!state.running,
                 paginaInformada: String(state.page || '').slice(0, 160),
                 metodo: String(state.method || '').slice(0, 100),
                 ultimaAcao: String(state.lastAction || '').slice(0, 160),
-                errosRecentes: errors.map(e => ({ onde: String(e.onde || '').slice(0, 80), msg: String(e.msg || '').slice(0, 240), t: e.t }))
+                errosRecentes: errors.map(e => ({ onde: String(e.onde || '').slice(0, 80), msg: String(e.msg || '').slice(0, 120), t: e.t }))
             };
             let context = 'DIAGNÓSTICO DO INK (dados locais):\n' + JSON.stringify(runtime);
             if (!analysisRequest) return context;
@@ -4634,12 +4634,12 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                 const match = rx.exec(source);
                 if (!match) continue;
                 const start = Math.max(0, match.index - 350);
-                const end = Math.min(source.length, match.index + (label === 'loop principal de leitura' ? 4300 : 1900));
+                const end = Math.min(source.length, match.index + (label === 'loop principal de leitura' ? 900 : 650));
                 if (seen.some(x => start < x.end && end > x.start)) continue;
                 seen.push({ start, end });
                 excerpts.push('--- ' + label + ' ---\n' + source.slice(start, end));
             }
-            const code = excerpts.join('\n\n').slice(0, 14500);
+            const code = excerpts.join('\n\n').slice(0, 5200);
             context += '\n\nCÓDIGO-FONTE ATUAL DO GITHUB (trechos relevantes; versão ' + (source.match(/@version\s+([0-9.]+)/) || [,'desconhecida'])[1] + '):\n' + code;
             context += '\n\nINSTRUÇÃO: analise os trechos e os erros locais. Diferencie fatos de hipóteses. Não afirme que executou testes. Proponha correções específicas, mas NÃO altere nem publique código; aguarde autorização explícita do usuário.';
             return context;
@@ -4675,8 +4675,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                 }
                 cltCommandResult.textContent = data.resposta || data.erro || 'A Cltizinha não retornou uma resposta.';
             } catch (e) {
-                cltCommandResult.textContent = '⚠ Não consegui falar com a Cltizinha: ' +
-                    String(e.message || e) + ' Verifique sua conexão e se o IP autorizado continua o mesmo.';
+                cltCommandResult.textContent = '⚠ Não consegui falar com a Cltizinha: ' + String(e.message || e) + (navigator.onLine ? '' : ' Verifique sua conexão com a internet.');
                 logErr('cltizinha.api', e);
             } finally {
                 cltCommandInput.disabled = false;
