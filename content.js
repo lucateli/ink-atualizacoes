@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.30.2
+// @version      4.30.3
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.30.2';
+    window.__inkState.version = '4.30.3';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.30.2';
+    const VERSION = '4.30.3';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3379,6 +3379,22 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.30.3", "d": "2026-12-07", "t": [
+            "Histórico de novidades corrigido: agora mostra o que mudou nas versões 4.30.3, 4.30.2, 4.30.1 e 4.30.0"
+        ] },
+        { "v": "4.30.2", "d": "2026-12-07", "t": [
+            "Verificação automática de atualizações a cada 15 minutos, em vez de 6 horas; instalar continua dependendo do seu clique"
+        ] },
+        { "v": "4.30.1", "d": "2026-12-07", "t": [
+            "Contexto de diagnóstico da Cltizinha reduzido para evitar mensagens grandes demais para o Worker",
+            "Trechos de código e erros recentes enviados com limites menores"
+        ] },
+        { "v": "4.30.0", "d": "2026-12-07", "t": [
+            "Cltizinha passou a buscar o content.js publicado para analisar o código em perguntas de diagnóstico",
+            "Contexto inclui trechos relevantes do leitor, estado em execução e erros recentes",
+            "Orientação para separar fatos de hipóteses e não afirmar testes que não foram executados"
+        ] },
+
         { "v": "4.28.0", "d": "2026-12-07", "t": [
             "Cltizinha aprende sozinha com as leituras reais: páginas, travamentos, recuperações, toques e como a leitura terminou",
             "Rede neural maior (12 entradas) com memória de experiências, proteção contra dados ruins e limite diário de treino",
