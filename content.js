@@ -4616,86 +4616,49 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         const cltSendButton = $('ink-clt-send');
         const CLTIZINHA_API = 'https://cltizinha-privada.gabriellucateli33.workers.dev/';
         const CLTIZINHA_SOURCE_URL = 'https://raw.githubusercontent.com/lucateli/ink-atualizacoes/main/content.js';
-        // Consulta verificável do código: inventário de funções e envio de trechos numerados sob demanda.
-        function cltizinhaFindFunction(source, name) {
-            if (!/^[A-Za-z_$][\w$]*$/.test(name)) return null;
-            const rx = new RegExp('(?:async\\s+)?function\\s+' + name + '\\s*\\([^)]*\\)\\s*\\{|(?:const|let)\\s+' + name + '\\s*=\\s*(?:async\\s*)?(?:\\([^)]*\\)|[A-Za-z_$][\\w$]*)\\s*=>\\s*\\{');
-            const match = rx.exec(source);
-            if (!match) return null;
-            const open = source.indexOf('{', match.index);
-            let depth = 0, quote = '', lineComment = false, blockComment = false, escaped = false;
-            for (let i = open; i < source.length; i++) {
-                const c = source[i], next = source[i + 1];
-                if (lineComment) { if (c === '\n') lineComment = false; continue; }
-                if (blockComment) { if (c === '*' && next === '/') { blockComment = false; i++; } continue; }
-                if (quote) {
-                    if (escaped) { escaped = false; continue; }
-                    if (c === '\\') { escaped = true; continue; }
-                    if (c === quote) quote = '';
-                    continue;
-                }
-                if (c === '/' && next === '/') { lineComment = true; i++; continue; }
-                if (c === '/' && next === '*') { blockComment = true; i++; continue; }
-                if (c === "'" || c === '"' || c.charCodeAt(0) === 96) { quote = c; continue; }
-                if (c === '{') depth++;
-                else if (c === '}' && --depth === 0) {
-                    return { code: source.slice(match.index, i + 1), start: match.index, complete: true };
-                }
-            }
-            return { code: source.slice(match.index), start: match.index, complete: false };
-        }
+        // Só busca trechos do código quando o usuário pede explicitamente análise ou diagnóstico.
         async function cltizinhaBuildContext(question) {
+            const analysisRequest = /analis|diagn[oó]st|c[oó]dig|corrig|revis|investig|problema|erro|quebrad|leitura autom[aá]tica|desempenho/i.test(question);
             const state = window.__inkState || {};
             const errors = Array.isArray(window.__inkErrs) ? window.__inkErrs.slice(-3) : [];
             const runtime = {
                 versao: VERSION,
                 leituraEmExecucao: !!state.running,
-                paginaInformada: String(state.page || '').slice(0, 100),
-                metodo: String(state.method || '').slice(0, 60),
-                ultimaAcao: String(state.lastAction || '').slice(0, 100),
-                errosRecentes: errors.map(e => ({ onde: String(e.onde || '').slice(0, 50), msg: String(e.msg || '').slice(0, 90) }))
+                paginaInformada: String(state.page || '').slice(0, 160),
+                metodo: String(state.method || '').slice(0, 100),
+                ultimaAcao: String(state.lastAction || '').slice(0, 160),
+                errosRecentes: errors.map(e => ({ onde: String(e.onde || '').slice(0, 80), msg: String(e.msg || '').slice(0, 120), t: e.t }))
             };
-            let context = 'DIAGNÓSTICO LOCAL: ' + JSON.stringify(runtime);
-            const wantsCode = /analis|diagn[oó]st|c[oó]dig|corrig|revis|investig|funç|func|mainloop|advancepage|smoothrun|readstate|nearend|findendbtn/i.test(question);
-            if (!wantsCode) return context;
+            let context = 'DIAGNÓSTICO DO INK (dados locais):\n' + JSON.stringify(runtime);
+            if (!analysisRequest) return context;
             const response = await fetch(CLTIZINHA_SOURCE_URL, { method: 'GET', cache: 'no-store', credentials: 'omit' });
             if (!response.ok) throw new Error('Não consegui baixar o código do GitHub (' + response.status + ').');
             const source = await response.text();
             if (!source.includes('/*INK_EOF*/')) throw new Error('O arquivo do GitHub parece incompleto; análise cancelada.');
-            const version = (source.match(/@version\s+([0-9.]+)/) || [,'desconhecida'])[1];
-            const catalog = [];
-            const decl = /(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(|(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/g;
-            let m;
-            while ((m = decl.exec(source)) && catalog.length < 160) {
-                const name = m[1] || m[2];
-                if (!catalog.some(x => x.name === name)) catalog.push({ name, line: source.slice(0, m.index).split('\n').length });
+            const anchors = [
+                ['loop principal de leitura', /async function mainLoop\s*\(/],
+                ['avanço de página', /async function advancePage\s*\(|function advancePage\s*\(/],
+                ['estado e contador da leitura', /function readState\s*\(/],
+                ['rolagem automática', /async function smoothRun\s*\(|function smoothRun\s*\(/],
+                ['narração e leitura em voz', /async function narrate\s*\(|function narrate\s*\(/],
+                ['preparo automático', /const Prep\s*=\s*\(/],
+                ['inicialização e temporizadores', /function init\s*\(/]
+            ];
+            const excerpts = [];
+            const seen = [];
+            for (const [label, rx] of anchors) {
+                const match = rx.exec(source);
+                if (!match) continue;
+                const start = Math.max(0, match.index - 350);
+                const end = Math.min(source.length, match.index + (label === 'loop principal de leitura' ? 900 : 650));
+                if (seen.some(x => start < x.end && end > x.start)) continue;
+                seen.push({ start, end });
+                excerpts.push('--- ' + label + ' ---\n' + source.slice(start, end));
             }
-            const requested = ['mainLoop','advancePage','smoothRun','readState','nearEnd','findEndBtn','nextChapter','alive','finish','narrate','init'];
-            const mentioned = requested.filter(n => new RegExp('\\b' + n + '\\b', 'i').test(question));
-            const partMatch = /(?:parte|trecho)\s*(\d+)\s*(?:de|\/)\s*(\d+)/i.exec(question);
-            const part = partMatch ? Math.max(1, +partMatch[1]) : 1;
-            const chunkSize = 1250;
-            if (mentioned.length) {
-                const name = mentioned[0];
-                const found = cltizinhaFindFunction(source, name);
-                if (!found) {
-                    context += '\nCÓDIGO-FONTE v' + version + ': função ' + name + ' NÃO ENCONTRADA com as declarações suportadas.';
-                } else {
-                    const totalParts = Math.max(1, Math.ceil(found.code.length / chunkSize));
-                    const selectedPart = Math.min(part, totalParts);
-                    const piece = found.code.slice((selectedPart - 1) * chunkSize, selectedPart * chunkSize);
-                    const line = source.slice(0, found.start + (selectedPart - 1) * chunkSize).split('\n').length;
-                    context += '\nCÓDIGO-FONTE GITHUB v' + version + ' | ' + name + ' | linha inicial aprox. ' + line + ' | parte ' + selectedPart + '/' + totalParts + ' | ' + found.code.length + ' caracteres | ' + (found.complete ? 'corpo delimitado' : 'corpo não fechado') + ':\n' + piece;
-                    if (mentioned.length > 1) context += '\nOutras funções pedidas: ' + mentioned.slice(1).join(', ') + '. Solicite uma por vez para evitar cortes.';
-                    if (totalParts > 1 && selectedPart < totalParts) context += '\nPara continuar, peça "' + name + ' parte ' + (selectedPart + 1) + ' de ' + totalParts + '".';
-                }
-            } else {
-                const list = catalog.map(x => x.name + '(L' + x.line + ')').join(', ');
-                context += '\nINVENTÁRIO DE DECLARAÇÕES DO GITHUB v' + version + ':\n' + list.slice(0, 1050);
-                context += '\nO inventário confirma declarações encontradas; uma chamada foo() não prova que o corpo de foo foi enviado. Peça uma função pelo nome para receber seu código em partes numeradas.';
-            }
-            context += '\nREGRAS: use somente o trecho-fonte anexado; não diga que recebeu funções não exibidas; diferencie código completo de parte; não invente evidências nem afirme testes não executados; não altere nem publique.';
-            return context.slice(0, 2200);
+            const code = excerpts.join('\n\n').slice(0, 1400);
+            context += '\n\nCÓDIGO-FONTE ATUAL DO GITHUB (trechos relevantes; versão ' + (source.match(/@version\s+([0-9.]+)/) || [,'desconhecida'])[1] + '):\n' + code;
+            context += '\n\nINSTRUÇÃO: analise os trechos e os erros locais. Diferencie fatos de hipóteses. Não afirme que executou testes. Proponha correções específicas, mas NÃO altere nem publique código; aguarde autorização explícita do usuário.';
+            return context;
         }
         const sendCltCommand = guard('cltizinha.command', async () => {
             const value = String(cltCommandInput.value || '').trim();
