@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.25.1
+// @version      4.26.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.25.1', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.25.1';
+    window.__inkState.version = '4.26.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.25.1';
+    const VERSION = '4.26.0';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3792,6 +3792,54 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
         (document.head || document.documentElement).appendChild(s);
     }
 
+
+    /* ================================================================== *
+     * 13b. CLTIZINHA — REDE NEURAL LOCAL (MLP 5-6-1)
+     * Aprende por avaliação explícita; pesos ficam neste aparelho.
+     * Não controla a navegação nem envia dados para servidores.
+     * ================================================================== */
+    const Cltizinha = (() => {
+        const KEY = 'ink_cltizinha_brain_v1', INPUTS = 5, HIDDEN = 6;
+        const sigmoid = x => 1 / (1 + Math.exp(-Math.max(-12, Math.min(12, x))));
+        const rand = () => (Math.random() - 0.5) * 0.5;
+        const fresh = () => ({ v: 1, n: 0,
+            w1: Array.from({ length: HIDDEN }, () => Array.from({ length: INPUTS }, rand)),
+            b1: Array.from({ length: HIDDEN }, rand), w2: Array.from({ length: HIDDEN }, rand), b2: rand() });
+        let net = fresh();
+        try {
+            const z = JSON.parse(localStorage.getItem(KEY) || 'null');
+            if (z && z.v === 1 && Number.isFinite(z.n) && Array.isArray(z.w1) && z.w1.length === HIDDEN &&
+                z.w1.every(r => Array.isArray(r) && r.length === INPUTS && r.every(Number.isFinite)) &&
+                Array.isArray(z.b1) && z.b1.length === HIDDEN && z.b1.every(Number.isFinite) &&
+                Array.isArray(z.w2) && z.w2.length === HIDDEN && z.w2.every(Number.isFinite) && Number.isFinite(z.b2)) net = z;
+        } catch (e) { }
+        const features = () => [IS_MOBILE ? 1 : 0, cfg.manga ? 1 : 0, cfg.vert ? 1 : 0, cfg.auto ? 1 : 0, cfg.voice ? 1 : 0];
+        const forward = x => {
+            const h = net.w1.map((row,i) => sigmoid(row.reduce((a,w,j) => a+w*x[j],net.b1[i])));
+            return { h, y: sigmoid(h.reduce((a,v,i) => a+v*net.w2[i],net.b2)) };
+        };
+        const save = () => { try { localStorage.setItem(KEY, JSON.stringify(net)); } catch (e) { } };
+        const learn = target => {
+            const x=features(), {h,y}=forward(x), rate=0.18, delta=(target-y)*y*(1-y), old=net.w2.slice();
+            for(let i=0;i<HIDDEN;i++){
+                const dh=delta*old[i]*h[i]*(1-h[i]);
+                net.w2[i]=Math.max(-4,Math.min(4,net.w2[i]+rate*delta*h[i]));
+                for(let j=0;j<INPUTS;j++) net.w1[i][j]=Math.max(-4,Math.min(4,net.w1[i][j]+rate*dh*x[j]));
+                net.b1[i]=Math.max(-4,Math.min(4,net.b1[i]+rate*dh));
+            }
+            net.b2=Math.max(-4,Math.min(4,net.b2+rate*delta)); net.n=Math.min(1000000,net.n+1); save(); paint();
+        };
+        const paint = () => {
+            const el=$('ink-clt-status'), count=$('ink-clt-count'); if(!el)return;
+            const p=Math.round(forward(features()).y*100);
+            el.textContent=net.n<3?'Rede neural ativa. Avalie algumas leituras para começar a reconhecer padrões.':
+                'Para esta configuração, a rede estima '+p+'% de chance de funcionar, com base nas suas avaliações.';
+            if(count) count.textContent=net.n+' avaliações · aprendizado salvo neste aparelho';
+        };
+        const reset=()=>{net=fresh();save();paint();};
+        return {learn,reset,paint};
+    })();
+
     /* ================================================================== *
      * 14. PAINEL
      * ================================================================== */
@@ -3817,6 +3865,20 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
     <button class="ia-tab" data-tab="music">🎵 Música</button>
     <button class="ia-tab" data-tab="tune">🎚 Ajustes</button>
     <button class="ia-tab" data-tab="more">⚙ Mais</button>
+    <button class="ia-tab" data-tab="ai">🧠 Cltizinha</button>
+  </div>
+
+  <div class="ia-pane hide" data-pane="ai">
+    <div class="ia-sec">🧠 Cltizinha · cérebro local</div>
+    <div class="ia-statbox" id="ink-clt-status" aria-live="polite">Estou começando a aprender com suas avaliações.</div>
+    <div class="ia-sec">Como foi esta configuração de leitura?</div>
+    <div class="ia-row">
+      <button class="ia-chip" id="ink-clt-good">👍 Funcionou</button>
+      <button class="ia-chip" id="ink-clt-bad">👎 Não funcionou</button>
+    </div>
+    <div class="ia-row"><button class="ia-chip" id="ink-clt-reset">♻ Reiniciar aprendizado</button></div>
+    <div class="ia-mstat" id="ink-clt-count">0 avaliações · aprendizado salvo neste aparelho</div>
+    <div class="ia-mstat">A rede aprende padrões a partir das suas avaliações. Ela não muda a leitura nem publica código sozinha.</div>
   </div>
 
   <div class="ia-pane" data-pane="read">
@@ -4058,6 +4120,9 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         $('ink-tmj-review').onclick = () => { cfg.tmjReviewAmbiguous = !cfg.tmjReviewAmbiguous; saveCfg(); refreshPanel(); setStatus(cfg.tmjReviewAmbiguous ? '🛡 Páginas ambíguas ficam para revisão' : '⚠ Revisão de ambiguidade desativada'); };
         $('ink-tmj-report').onclick = () => Prep.exportReport();
         $('ink-upd-chk').onclick = () => checkUpdate(true);
+        $('ink-clt-good').onclick = () => { Cltizinha.learn(1); setStatus('🧠 Cltizinha aprendeu: esta configuração funcionou.'); };
+        $('ink-clt-bad').onclick = () => { Cltizinha.learn(0); setStatus('🧠 Cltizinha aprendeu: esta configuração não funcionou.'); };
+        $('ink-clt-reset').onclick = () => { if (confirm('Apagar o aprendizado local da Cltizinha?')) { Cltizinha.reset(); setStatus('Aprendizado da Cltizinha reiniciado.'); } };
         $('ink-news-btn').onclick = () => openNews();
         $('ink-min').onclick = () => { cfg.min = !cfg.min; saveCfg(); applyMin(); };
         $$('[data-tab]', u).forEach(b => b.onclick = () => { cfg.tab = b.dataset.tab; saveCfg(); applyTab(); });
@@ -4224,18 +4289,20 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         u.addEventListener('pointerdown', () => { lastUser = Date.now(); });
         document.addEventListener('keydown', () => { lastUser = Date.now(); });
 
-        fillVoices(); musPaintList(); musPaintBtn();
+        fillVoices(); musPaintList(); musPaintBtn(); Cltizinha.paint();
         refreshPanel(); applyTheme(); applyTab(); applyMin(); applyEye(); metaPaint(); contPaint(); statsPaint();
     }
 
     function applyTab() {
         const u = $('ink-panel'); if (!u) return;
-        const t = ['music', 'tune', 'more'].includes(cfg.tab) ? cfg.tab : 'read';
+        const t = ['music', 'tune', 'more', 'ai'].includes(cfg.tab) ? cfg.tab : 'read';
         $$('[data-tab]', u).forEach(b => b.classList.toggle('on', b.dataset.tab === t));
-        const r = u.querySelector('[data-pane="read"]'), m = u.querySelector('[data-pane="music"]'), x = u.querySelector('[data-pane="more"]'), tu = u.querySelector('[data-pane="tune"]');
+        const r = u.querySelector('[data-pane="read"]'), m = u.querySelector('[data-pane="music"]'), x = u.querySelector('[data-pane="more"]'), tu = u.querySelector('[data-pane="tune"]'), ai = u.querySelector('[data-pane="ai"]');
         if (r) r.classList.toggle('hide', t !== 'read');
         if (tu) tu.classList.toggle('hide', t !== 'tune');
         if (x) x.classList.toggle('hide', t !== 'more');
+        if (ai) ai.classList.toggle('hide', t !== 'ai');
+        if (t === 'ai') Cltizinha.paint();
         if (m) m.classList.toggle('ghost', t !== 'music'); // fica fora da tela (não some) p/ o YouTube continuar tocando
         if (t === 'more') { statsPaint(); diagPaint(); }
         applyPos();
