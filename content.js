@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.30.7
+// @version      4.30.8
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.30.7';
+    window.__inkState.version = '4.30.8';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.30.7';
+    const VERSION = '4.30.8';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3389,6 +3389,12 @@
             "Contexto de diagnóstico da Cltizinha reduzido para evitar mensagens grandes demais para o Worker",
             "Trechos de código e erros recentes enviados com limites menores"
         ] },
+        { "v": "4.30.8", "d": "2026-12-07", "t": [
+            "Novo Laboratório de Interface na aba Cltizinha: descreva a interface que deseja criar",
+            "A Cltizinha gera um protótipo HTML e mostra uma prévia isolada dentro do painel",
+            "A prévia bloqueia scripts e conexões externas; nada é aplicado ao Ink nem publicado",
+            "Regex do catálogo de funções corrigida para manter a análise de código válida"
+        ] },
         { "v": "4.30.0", "d": "2026-12-07", "t": [
             "Cltizinha passou a buscar o content.js publicado para analisar o código em perguntas de diagnóstico",
             "Contexto inclui trechos relevantes do leitor, estado em execução e erros recentes",
@@ -4341,6 +4347,17 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
       <button class="ia-chip" id="ink-clt-send" type="button">Enviar</button>
     </div>
     <div class="ia-statbox" id="ink-clt-command-result" role="status" aria-live="polite">Digite "ajuda" para conhecer os comandos.</div>
+    <details class="ia-fold" id="ink-clt-interface-fold">
+      <summary>🎨 Laboratório de Interface · criar um novo visual</summary>
+      <div class="ia-mstat">Descreva como quer o Ink Leitor. A Cltizinha vai criar um protótipo visual e mostrar aqui. A prévia é isolada: não altera o leitor, não executa scripts e não publica nada.</div>
+      <textarea id="ink-clt-interface-prompt" rows="3" maxlength="1200" placeholder="Ex.: Crie uma interface moderna, escura, com botões grandes, barra de progresso e abas mais organizadas." aria-label="Descreva a nova interface" style="box-sizing:border-box;width:100%;min-height:76px;padding:10px;border:1px solid var(--ia-border,#8886);border-radius:10px;background:var(--ia-card,transparent);color:inherit;resize:vertical"></textarea>
+      <div class="ia-row">
+        <button class="ia-chip" id="ink-clt-interface-generate" type="button">✨ Criar prévia</button>
+        <button class="ia-chip" id="ink-clt-interface-copy" type="button" disabled>📋 Copiar HTML</button>
+      </div>
+      <div class="ia-statbox" id="ink-clt-interface-status" role="status" aria-live="polite">Aguardando sua ideia.</div>
+      <iframe id="ink-clt-interface-preview" title="Prévia isolada da nova interface" sandbox="" referrerpolicy="no-referrer" style="display:block;width:100%;height:360px;border:1px solid var(--ia-border,#8886);border-radius:12px;background:#fff" srcdoc="<!doctype html><html lang='pt-BR'><meta charset='utf-8'><body style='font:14px system-ui;padding:18px;color:#555'>Sua prévia aparecerá aqui.</body></html>"></iframe>
+    </details>
     <div class="ia-sec">Como foi esta configuração de leitura?</div>
     <div class="ia-row">
       <button class="ia-chip" id="ink-clt-good">👍 Funcionou</button>
@@ -4365,7 +4382,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
       <div class="ia-statbox" id="ink-clt-log" style="max-height:220px;overflow:auto"></div>
     </details>
     <div class="ia-row"><button class="ia-chip" id="ink-clt-reset">♻ Reiniciar aprendizado</button></div>
-    <div class="ia-mstat">Ela aprende só com o que acontece neste aparelho e não envia dados. Pode analisar e propor, mas só muda uma configuração quando você aperta "Autorizar atualização". Ela não altera nem publica código; as atualizações do Ink continuam pelo botão 🔄.</div>
+    <div class="ia-mstat">Ela aprende com os dados locais. No Laboratório de Interface, pode gerar protótipos para prévia isolada; nada é aplicado ao Ink nem publicado. As alterações reais de código continuam dependendo de preparação e autorização explícita.</div>
   </div>
 
   <div class="ia-pane" data-pane="read">
@@ -4695,7 +4712,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
             if (!source.includes('/*INK_EOF*/')) throw new Error('O arquivo do GitHub parece incompleto; análise cancelada.');
             const version = (source.match(/@version\s+([0-9.]+)/) || [,'desconhecida'])[1];
             const catalog = [];
-            const decl = /(?:async\\s+)?function\\s+([A-Za-z_$][\\w$]*)\\s*\\(|(?:const|let)\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*(?!\\(\\s*\\()\\s*(?:async\\s*)?(?:\\([^)]*\\)|[A-Za-z_$][\\w$]*)\\s*=>/g;
+            const decl = /(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(|(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*(?!\(\s*\()\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/g;
             const seen = new Set();
             let m;
             while ((m = decl.exec(source))) {
@@ -4798,6 +4815,76 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         });
         $('ink-clt-send').onclick = sendCltCommand;
         cltCommandInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); sendCltCommand(); } });
+
+        // Laboratório de Interface: a IA gera HTML para uma prévia isolada, sem aplicar ao site.
+        const cltUiPrompt = $('ink-clt-interface-prompt');
+        const cltUiGenerate = $('ink-clt-interface-generate');
+        const cltUiCopy = $('ink-clt-interface-copy');
+        const cltUiStatus = $('ink-clt-interface-status');
+        const cltUiFrame = $('ink-clt-interface-preview');
+        let cltUiHtml = '';
+        function showCltInterfacePreview(raw) {
+            let html = String(raw || '');
+            const fence = String.fromCharCode(96).repeat(3);
+            const fenced = html.match(new RegExp(fence + '(?:html)?\\s*([\\s\\S]*?)' + fence, 'i'));
+            if (fenced) html = fenced[1];
+            else {
+                const start = html.search(/<!doctype\s+html|<html[\s>]/i);
+                if (start >= 0) html = html.slice(start);
+            }
+            if (!/<(?:!doctype|html|body|main|div|section|header|button)\b/i.test(html)) return false;
+            html = html.replace(/<\/?(?:script|iframe|object|embed|form|base)\b[^>]*>/gi, '')
+                .replace(/<link\b[^>]*>/gi, '')
+                .replace(/<meta\b[^>]*http-equiv\s*=\s*["']?refresh["']?[^>]*>/gi, '')
+                .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+                .replace(/\s+(?:href|src)\s*=\s*(["'])\s*javascript:[\s\S]*?\1/gi, '');
+            const csp = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; font-src data:; connect-src \'none\'; frame-src \'none\'; form-action \'none\'; base-uri \'none\'">';
+            if (/<head[\s>]/i.test(html)) html = html.replace(/<head([^>]*)>/i, '<head$1>' + csp);
+            else html = '<!doctype html><html><head><meta charset="utf-8">' + csp + '</head><body>' + html + '</body></html>';
+            cltUiHtml = html;
+            cltUiFrame.setAttribute('sandbox', '');
+            cltUiFrame.srcdoc = html;
+            cltUiCopy.disabled = false;
+            return true;
+        }
+        async function generateCltInterface() {
+            const idea = String(cltUiPrompt.value || '').trim();
+            if (!idea) { cltUiStatus.textContent = 'Descreva a interface que você quer criar.'; return; }
+            cltUiGenerate.disabled = true; cltUiCopy.disabled = true; cltUiHtml = '';
+            cltUiStatus.textContent = '🧠 Cltizinha está desenhando a nova interface…';
+            try {
+                const message = [
+                    'Você é a Cltizinha, assistente de interface do Ink Leitor versão ' + VERSION + '.',
+                    'Crie um protótipo visual em HTML completo, responsivo para celular e computador, com CSS inline.',
+                    'Responda com uma explicação curta e exatamente um bloco HTML com o documento completo.',
+                    'Não inclua JavaScript, scripts, formulários, iframes, recursos externos, links externos nem chamadas de rede.',
+                    'O HTML será exibido em iframe sandbox sem scripts. Não afirme que alterou o aplicativo.',
+                    'Pedido do usuário: ' + idea.slice(0, 1200),
+                    'Contexto: Ink Leitor é um leitor de HQ/mangá com leitura automática, voz, progresso, música e painel de ajustes.'
+                ].join('\n');
+                const response = await fetch(CLTIZINHA_API, {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ message: message.slice(0, 5000) })
+                });
+                let data = {}; try { data = await response.json(); } catch (e) { }
+                if (!response.ok) throw new Error(data.erro || ('Falha na conexão (' + response.status + ').'));
+                const answer = String(data.resposta || data.erro || '');
+                const ok = showCltInterfacePreview(answer);
+                cltUiStatus.textContent = ok
+                    ? '✅ Protótipo recebido. Veja a prévia abaixo. Nada foi aplicado ao Ink; esta é apenas uma simulação visual.'
+                    : 'A resposta chegou, mas não trouxe HTML reconhecível. Tente pedir novamente uma prévia em HTML.';
+                if (!ok) cltUiFrame.srcdoc = '<!doctype html><html><body style="font:14px system-ui;padding:18px;color:#555">Não foi possível montar a prévia. Peça novamente um documento HTML completo.</body></html>';
+            } catch (e) {
+                cltUiStatus.textContent = '⚠ Não consegui gerar a prévia: ' + String(e.message || e);
+                logErr('cltizinha.interface', e);
+            } finally { cltUiGenerate.disabled = false; }
+        }
+        cltUiGenerate.onclick = generateCltInterface;
+        cltUiCopy.onclick = async () => {
+            if (!cltUiHtml) return;
+            const ok = await copyText(cltUiHtml);
+            cltUiStatus.textContent = ok ? '📋 HTML do protótipo copiado. Ele ainda não foi aplicado.' : '⚠ Não consegui copiar o HTML.';
+        };
         $('ink-news-btn').onclick = () => openNews();
         $('ink-min').onclick = () => { cfg.min = !cfg.min; saveCfg(); applyMin(); };
         $$('[data-tab]', u).forEach(b => b.onclick = () => { cfg.tab = b.dataset.tab; saveCfg(); applyTab(); });
