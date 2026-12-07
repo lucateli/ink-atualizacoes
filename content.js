@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.30.8
+// @version      4.30.9
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.30.8';
+    window.__inkState.version = '4.30.9';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.30.8';
+    const VERSION = '4.30.9';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3379,6 +3379,11 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.30.9", "d": "2026-12-07", "t": [
+            "Prévia do Laboratório de Interface ajustada automaticamente à largura do iframe",
+            "Redução de larguras mínimas, margens fixas e quebra excessiva de palavras no protótipo",
+            "Prompt de geração reforça layout fluido e responsivo em telas estreitas"
+        ] },
         { "v": "4.30.3", "d": "2026-12-07", "t": [
             "Histórico de novidades corrigido: agora mostra o que mudou nas versões 4.30.3, 4.30.2, 4.30.1 e 4.30.0"
         ] },
@@ -4839,8 +4844,9 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                 .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
                 .replace(/\s+(?:href|src)\s*=\s*(["'])\s*javascript:[\s\S]*?\1/gi, '');
             const csp = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; font-src data:; connect-src \'none\'; frame-src \'none\'; form-action \'none\'; base-uri \'none\'">';
-            if (/<head[\s>]/i.test(html)) html = html.replace(/<head([^>]*)>/i, '<head$1>' + csp);
-            else html = '<!doctype html><html><head><meta charset="utf-8">' + csp + '</head><body>' + html + '</body></html>';
+            const responsive = '<style id="ink-preview-responsive">*,*::before,*::after{box-sizing:border-box!important;min-width:0!important;max-width:100%!important}html,body{width:100%!important;min-width:0!important;margin:0!important;overflow-x:hidden!important}body{font-family:system-ui,Arial,sans-serif!important;overflow-wrap:anywhere!important;word-break:normal!important}#container,.container,[class*=container],[id*=container],.wrapper,[class*=wrapper],[id*=wrapper],main,header,footer,section,article{width:100%!important;max-width:100%!important;margin-left:0!important;margin-right:0!important}img,svg,video,canvas{max-width:100%!important;height:auto}pre,code{white-space:pre-wrap!important;overflow-wrap:anywhere!important}table{display:block;max-width:100%;overflow-x:auto}</style>';
+            if (/<head[\\s>]/i.test(html)) html = html.replace(/<head([^>]*)>/i, '<head$1>' + csp + responsive);
+            else html = '<!doctype html><html><head><meta charset="utf-8">' + csp + responsive + '</head><body>' + html + '</body></html>';
             cltUiHtml = html;
             cltUiFrame.setAttribute('sandbox', '');
             cltUiFrame.srcdoc = html;
@@ -4856,6 +4862,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                 const message = [
                     'Você é a Cltizinha, assistente de interface do Ink Leitor versão ' + VERSION + '.',
                     'Crie um protótipo visual em HTML completo, responsivo para celular e computador, com CSS inline.',
+                    'O iframe pode ser estreito (cerca de 270px): use body margin:0, width:100%, max-width:100%, box-sizing:border-box e min-width:0 em flex/grid. Evite width fixa, width:80%, min-width e margens grandes. Faça cartões e áreas principais ocuparem 100% da largura disponível.',
                     'Responda com uma explicação curta e exatamente um bloco HTML com o documento completo.',
                     'Não inclua JavaScript, scripts, formulários, iframes, recursos externos, links externos nem chamadas de rede.',
                     'O HTML será exibido em iframe sandbox sem scripts. Não afirme que alterou o aplicativo.',
