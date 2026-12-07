@@ -4812,9 +4812,9 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
             cltSendButton.disabled = true;
             cltCommandResult.textContent = '🧠 Cltizinha está pensando...';
             try {
-                const rememberMatch = /^lembre(?:-se)?\\s*:\\s*([\\s\\S]+)$/i.exec(value);
-                const forgetMatch = /^esqueça\\s*:\\s*([\\s\\S]+)$/i.exec(value);
-                const listMemories = /^(minhas mem[oó]rias|listar mem[oó]rias|o que voc[eê] lembra de mim)\\??$/i.test(value);
+                const rememberMatch = /^lembre(?:-se)?\s*:\s*([\s\S]+)$/i.exec(value);
+                const forgetMatch = /^esqueça\s*:\s*([\s\S]+)$/i.exec(value);
+                const listMemories = /^(minhas mem[oó]rias|listar mem[oó]rias|o que voc[eê] lembra de mim)\??$/i.test(value);
                 let payload;
                 if (rememberMatch) {
                     payload = { action: 'remember', content: rememberMatch[1].trim(), sessionId: CLT_SESSION_ID };
@@ -4825,7 +4825,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                 } else {
                     cltCommandResult.textContent = '🧠 Cltizinha está reunindo o diagnóstico e os trechos do código...';
                     const context = await cltizinhaBuildContext(value);
-                    const message = (value.slice(0, 600) + '\\n\\n' + context).slice(0, 7400);
+                    const message = (value.slice(0, 600) + '\n\n' + context).slice(0, 7400);
                     payload = { message, sessionId: CLT_SESSION_ID };
                 }
                 const response = await fetch(CLTIZINHA_API, {
@@ -4840,7 +4840,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                 }
                 if (Array.isArray(data.memorias)) {
                     cltCommandResult.textContent = data.memorias.length
-                        ? '🧠 Memórias permanentes:\\n' + data.memorias.map(m => '• ' + m.content).join('\\n')
+                        ? '🧠 Memórias permanentes:\n' + data.memorias.map(m => '• ' + m.content).join('\n')
                         : 'Ainda não tenho memórias permanentes salvas.';
                 } else {
                     cltCommandResult.textContent = data.resposta || data.mensagem || data.erro || 'A Cltizinha não retornou uma resposta.';
