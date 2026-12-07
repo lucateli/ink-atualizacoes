@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.30.3
+// @version      4.30.4
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.30.3';
+    const VERSION = '4.30.4';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -4655,7 +4655,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                 seen.push({ start, end });
                 excerpts.push('--- ' + label + ' ---\n' + source.slice(start, end));
             }
-            const code = excerpts.join('\n\n').slice(0, 5200);
+            const code = excerpts.join('\n\n').slice(0, 1400);
             context += '\n\nCÓDIGO-FONTE ATUAL DO GITHUB (trechos relevantes; versão ' + (source.match(/@version\s+([0-9.]+)/) || [,'desconhecida'])[1] + '):\n' + code;
             context += '\n\nINSTRUÇÃO: analise os trechos e os erros locais. Diferencie fatos de hipóteses. Não afirme que executou testes. Proponha correções específicas, mas NÃO altere nem publique código; aguarde autorização explícita do usuário.';
             return context;
@@ -4678,7 +4678,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
             try {
                 cltCommandResult.textContent = '🧠 Cltizinha está reunindo o diagnóstico e os trechos do código...';
                 const context = await cltizinhaBuildContext(value);
-                const message = value + '\n\n' + context;
+                const message = (value.slice(0, 600) + '\n\n' + context).slice(0, 2800);
                 const response = await fetch(CLTIZINHA_API, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
