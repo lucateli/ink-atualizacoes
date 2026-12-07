@@ -3376,20 +3376,20 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
-        { v: '4.25.1', d: '2026-12-07', t: [
-            'Preparo: lista as páginas pendentes na barra de progresso e no resumo final',
-            'Botão Continuar do preparo indica quantas páginas faltam revisar',
-            'Estatísticas mais ricas: ontem, últimos 7 dias, tempo médio por página e sequência'
+        { "v": "4.25.1", "d": "2026-12-07", "t": [
+            "Preparo: lista as páginas pendentes na barra de progresso e no resumo final",
+            "Botão Continuar do preparo indica quantas páginas faltam revisar",
+            "Estatísticas mais ricas: ontem, últimos 7 dias, tempo médio por página e sequência"
         ] },
-        { v: '4.25.0', d: '2026-12-07', t: [
-            'Recuperação de leitura em dois estágios: primeiro tenta gestos do histórico, depois reaprende o método',
-            'Histórico de gestos de avanço bem-sucedidos (até 5) usado na recuperação e no diagnóstico',
-            'Diagnóstico mais completo: histórico de métodos, modo seguro, preparo ativo e origem do último erro',
-            'Intervalos de fundo mais espaçados em modo leve ou painel minimizado (melhor bateria)',
-            'Versão do estado interno sempre sincronizada com VERSION'
+        { "v": "4.25.0", "d": "2026-12-07", "t": [
+            "Recuperação de leitura em dois estágios: primeiro tenta gestos do histórico, depois reaprende o método",
+            "Histórico de gestos de avanço bem-sucedidos (até 5) usado na recuperação e no diagnóstico",
+            "Diagnóstico mais completo: histórico de métodos, modo seguro, preparo ativo e origem do último erro",
+            "Intervalos de fundo mais espaçados em modo leve ou painel minimizado (melhor bateria)",
+            "Versão do estado interno sempre sincronizada com VERSION"
         ] },
-        { v: '4.24.1', d: '2026-12-06', t: ['Auto-preparar agora vem ativado por padrão e inicia ao abrir um capítulo', 'Não depende mais do contador interno para detectar a abertura do capítulo', 'Aguarda o leitor carregar e tenta iniciar o preparo automaticamente'] },
-        { v: '4.24.0', d: '2026-12-06', t: ['Novo Auto-preparar: inicia Preparar capítulo automaticamente ao abrir HQ ou mangá', 'Funciona uma vez por capítulo, aguarda o leitor carregar e respeita o botão Parar', 'O modo HQ, Mangá ou TMJ é detectado pelo próprio preparo'] },
+        { "v": "4.24.1", "d": "2026-12-06", "t": ["Auto-preparar agora vem ativado por padrão e inicia ao abrir um capítulo", "Não depende mais do contador interno para detectar a abertura do capítulo", "Aguarda o leitor carregar e tenta iniciar o preparo automaticamente"] },
+        { "v": "4.24.0", "d": "2026-12-06", "t": ["Novo Auto-preparar: inicia Preparar capítulo automaticamente ao abrir HQ ou mangá", "Funciona uma vez por capítulo, aguarda o leitor carregar e respeita o botão Parar", "O modo HQ, Mangá ou TMJ é detectado pelo próprio preparo"] },
         { "v": "4.23.0", "d": "2026-12-06", "t": [
             "Velocidade intermediária ao organizar as bolhas, com arraste mais suave",
             "Pausas maiores para o Ink registrar cada movimento antes da conferência",
