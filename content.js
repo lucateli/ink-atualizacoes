@@ -4826,7 +4826,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         function showCltInterfacePreview(raw) {
             let html = String(raw || '');
             const fence = String.fromCharCode(96).repeat(3);
-            const fenced = html.match(new RegExp(fence + '(?:html)?\s*([\s\S]*?)' + fence, 'i'));
+            const fenced = html.match(new RegExp(fence + '(?:html)?\\s*([\\s\\S]*?)' + fence, 'i'));
             if (fenced) html = fenced[1];
             else {
                 const start = html.search(/<!doctype\s+html|<html[\s>]/i);
