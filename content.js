@@ -4619,11 +4619,42 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         // Consulta verificável do código: inventário de funções e envio de trechos numerados sob demanda.
         function cltizinhaFindFunction(source, name) {
             if (!/^[A-Za-z_$][\w$]*$/.test(name)) return null;
-            const rx = new RegExp('(?:async\\s+)?function\\s+' + name + '\\s*\\([^)]*\\)\\s*\\{|(?:const|let)\\s+' + name + '\\s*=\\s*(?:async\\s*)?(?:\\([^)]*\\)|[A-Za-z_$][\\w$]*)\\s*=>\\s*\\{');
+            const rx = new RegExp('(?:async\\s+)?function\\s+' + name + '\\s*\\([^)]*\\)\\s*\\{|(?:const|let)\\s+' + name + '\\s*=\\s*(?:async\\s*)?(?:\\([^)]*\\)|[A-Za-z_$][\\w$]*)\\s*=>');
             const match = rx.exec(source);
             if (!match) return null;
+            const arrow = match[0].includes('=>');
             const open = source.indexOf('{', match.index);
-            let depth = 0, quote = '', lineComment = false, blockComment = false, escaped = false;
+            const bodyStartsWithBlock = !arrow || source.slice(match.index, open + 1).trimEnd().endsWith('{');
+            let quote = '', lineComment = false, blockComment = false, escaped = false;
+            if (!bodyStartsWithBlock) {
+                let parens = 0, brackets = 0, braces = 0;
+                for (let i = match.index + match[0].length; i < source.length; i++) {
+                    const c = source[i], next = source[i + 1];
+                    if (lineComment) { if (c === '\n') lineComment = false; continue; }
+                    if (blockComment) { if (c === '*' && next === '/') { blockComment = false; i++; } continue; }
+                    if (quote) {
+                        if (escaped) { escaped = false; continue; }
+                        if (c === '\\') { escaped = true; continue; }
+                        if (c === quote) quote = '';
+                        continue;
+                    }
+                    if (c === '/' && next === '/') { lineComment = true; i++; continue; }
+                    if (c === '/' && next === '*') { blockComment = true; i++; continue; }
+                    if (c === "'" || c === '"' || c.charCodeAt(0) === 96) { quote = c; continue; }
+                    if (c === '(') parens++;
+                    else if (c === ')') parens--;
+                    else if (c === '[') brackets++;
+                    else if (c === ']') brackets--;
+                    else if (c === '{') braces++;
+                    else if (c === '}') braces--;
+                    else if (c === ';' && parens === 0 && brackets === 0 && braces === 0) {
+                        return { code: source.slice(match.index, i + 1), start: match.index, complete: true };
+                    }
+                    if (parens < 0 || brackets < 0 || braces < 0) break;
+                }
+                return { code: source.slice(match.index), start: match.index, complete: false };
+            }
+            let depth = 0;
             for (let i = open; i < source.length; i++) {
                 const c = source[i], next = source[i + 1];
                 if (lineComment) { if (c === '\n') lineComment = false; continue; }
