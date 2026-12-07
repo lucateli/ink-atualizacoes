@@ -4825,7 +4825,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                 } else {
                     cltCommandResult.textContent = '🧠 Cltizinha está reunindo o diagnóstico e os trechos do código...';
                     const context = await cltizinhaBuildContext(value);
-                    const message = (value.slice(0, 600) + '\n\n' + context).slice(0, 7400);
+                    const message = (value.slice(0, 600) + '\n\n' + context).slice(0, 3800);
                     payload = { message, sessionId: CLT_SESSION_ID };
                 }
                 const response = await fetch(CLTIZINHA_API, {
@@ -4907,7 +4907,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                 ].join('\n');
                 const response = await fetch(CLTIZINHA_API, {
                     method: 'POST', headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ message: message.slice(0, 5000), sessionId: CLT_SESSION_ID })
+                    body: JSON.stringify({ message: message.slice(0, 3800), sessionId: CLT_SESSION_ID })
                 });
                 let data = {}; try { data = await response.json(); } catch (e) { }
                 if (!response.ok) throw new Error(data.erro || ('Falha na conexão (' + response.status + ').'));
