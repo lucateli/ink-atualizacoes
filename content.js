@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.30.1
+// @version      4.30.2
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.30.1';
+    window.__inkState.version = '4.30.2';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.30.1';
+    const VERSION = '4.30.2';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -5341,7 +5341,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         newsDot();
         diagPaint();
         setTimeout(() => checkUpdate(false), 4000);
-        setInterval(() => checkUpdate(false), 6 * 3600 * 1000);
+        setInterval(() => checkUpdate(false), 15 * 60 * 1000);
         // o site é SPA: reavalia a barra de capítulos, o filtro de olho, a obra atual e o "continuar" ao navegar
         // Intervalo adaptativo: mais espaçado em modo leve, minimizado ou aba oculta
         setInterval(() => {
