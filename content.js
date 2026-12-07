@@ -4705,7 +4705,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                 catalog.push({ name, line: source.slice(0, m.index).split('\n').length, kind: m[1] ? 'function' : 'arrow' });
             }
             // O inventário completo é paginado: não descartar declarações após as primeiras 160.
-            const listRequest = /\b(list(e|ar)|invent[aá]rio|quais\s+(s[aã]o\s+)?as?\s+funç)/i.test(question);
+            const listRequest = /\b(list(e|ar)|lista|invent[aá]rio|quais\s+.*funç|funç(?:ões|oes)\s+declaradas)/i.test(question);
             const listPageMatch = /(?:funç(?:ões|oes)|funcoes)\s+(?:parte|p[aá]gina)\s*(\d+)\s*(?:de|\/)\s*(\d+)/i.exec(question)
                 || /lista\s+(?:parte|p[aá]gina)\s*(\d+)\s*(?:de|\/)\s*(\d+)/i.exec(question);
             const listPageSize = 30;
