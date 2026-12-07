@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.27.0
+// @version      4.28.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -39,8 +39,8 @@
     };
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
-    window.__inkState = window.__inkState || { version: '4.27.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.27.0';
+    window.__inkState = window.__inkState || { version: '4.28.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
+    window.__inkState.version = '4.28.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.27.0';
+    const VERSION = '4.28.0';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3379,7 +3379,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
-        { "v": "4.27.0", "d": "2026-12-07", "t": [
+        { "v": "4.28.0", "d": "2026-12-07", "t": [
             "Cltizinha aprende sozinha com as leituras reais: páginas, travamentos, recuperações, toques e como a leitura terminou",
             "Rede neural maior (12 entradas) com memória de experiências, proteção contra dados ruins e limite diário de treino",
             "Precisão medida de forma honesta: previsão feita antes da leitura, comparada com o resultado e com um chute simples",
@@ -4260,7 +4260,30 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
         }
         const reset = () => { B = fresh(); problems = []; S = null; log('Aprendizado reiniciado por você.'); save(); paint(); };
         try { analyze(true); } catch (e) { logErr('cltizinha.analyze', e); }
-        return { learn, reset, paint, begin, ev, end, scan: () => { analyze(false); paint(); setStatus(`🔎 Cltizinha analisou ${autoMem().length} leitura(s): ${problems.length} problema(s) recorrente(s).`); }, report };
+        const command = raw => {
+            const q = String(raw || '').trim().toLocaleLowerCase('pt-BR').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+            if (!q) return 'Digite um comando. Escreva "ajuda" para ver os comandos.';
+            if (/^(ajuda|help|comandos|\?)$/.test(q))
+                return 'Comandos disponíveis: ajuda · status · analisar · relatorio · versao. São comandos locais; não conectam esta caixa ao ChatGPT.';
+            if (/^(status|como esta|situacao)$/.test(q)) {
+                const st = window.__inkState || {};
+                return 'Ink ' + VERSION + ' · leitura automática: ' + (st.running ? 'em execução' : 'parada') +
+                    ' · página: ' + (st.page || 'não informada') + ' · última ação: ' + (st.lastAction || 'nenhuma registrada') +
+                    ' · treinos da Cltizinha: ' + B.n + '.';
+            }
+            if (/^(analisar|analise|diagnostico|escanear)$/.test(q)) {
+                analyze(false); paint();
+                return 'Análise concluída com os dados locais: ' + autoMem().length + ' leitura(s) registrada(s) e ' +
+                    problems.length + ' problema(s) recorrente(s). Veja “Problemas detectados” e “Laboratório de melhorias”.';
+            }
+            if (/^(relatorio|relatorio completo|copiar relatorio)$/.test(q)) {
+                report();
+                return 'Preparei o relatório e tentei copiá-lo para a área de transferência. Nenhum dado foi enviado.';
+            }
+            if (/^(versao|versao atual)$/.test(q)) return 'Você está usando o Ink ' + VERSION + '.';
+            return 'Não reconheci esse comando. Digite "ajuda" para ver os comandos disponíveis.';
+        };
+        return { learn, reset, paint, begin, ev, end, command, scan: () => { analyze(false); paint(); setStatus(`🔎 Cltizinha analisou ${autoMem().length} leitura(s): ${problems.length} problema(s) recorrente(s).`); }, report };
     })();
 
     /* ================================================================== *
@@ -4296,6 +4319,12 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
     <div class="ia-statbox" id="ink-clt-status" aria-live="polite">Observando.</div>
     <div class="ia-mstat" id="ink-clt-count"></div>
     <div class="ia-mstat" id="ink-clt-acc"></div>
+    <div class="ia-sec">💬 Comandos para a Cltizinha</div>
+    <div class="ia-row" style="align-items:stretch">
+      <input id="ink-clt-command" type="text" autocomplete="off" maxlength="180" placeholder="Digite: ajuda, status, analisar..." aria-label="Comando para a Cltizinha" style="min-width:0;flex:1;padding:10px;border:1px solid var(--ia-border,#8886);border-radius:10px;background:var(--ia-card,transparent);color:inherit">
+      <button class="ia-chip" id="ink-clt-send" type="button">Enviar</button>
+    </div>
+    <div class="ia-statbox" id="ink-clt-command-result" role="status" aria-live="polite">Digite "ajuda" para conhecer os comandos.</div>
     <div class="ia-sec">Como foi esta configuração de leitura?</div>
     <div class="ia-row">
       <button class="ia-chip" id="ink-clt-good">👍 Funcionou</button>
@@ -4567,6 +4596,14 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         $('ink-clt-reset').onclick = () => { if (confirm('Apagar o aprendizado local da Cltizinha (rede, memória, propostas e histórico)?')) { Cltizinha.reset(); setStatus('Aprendizado da Cltizinha reiniciado.'); } };
         $('ink-clt-scan').onclick = () => Cltizinha.scan();
         $('ink-clt-copy').onclick = () => Cltizinha.report();
+        const cltCommandInput = $('ink-clt-command'), cltCommandResult = $('ink-clt-command-result');
+        const sendCltCommand = guard('cltizinha.command', () => {
+            const value = cltCommandInput.value;
+            cltCommandResult.textContent = Cltizinha.command(value);
+            cltCommandInput.value = '';
+        });
+        $('ink-clt-send').onclick = sendCltCommand;
+        cltCommandInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); sendCltCommand(); } });
         $('ink-news-btn').onclick = () => openNews();
         $('ink-min').onclick = () => { cfg.min = !cfg.min; saveCfg(); applyMin(); };
         $$('[data-tab]', u).forEach(b => b.onclick = () => { cfg.tab = b.dataset.tab; saveCfg(); applyTab(); });
