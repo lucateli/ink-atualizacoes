@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.30.9
+// @version      4.30.10
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.30.9';
+    window.__inkState.version = '4.30.10';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.30.9';
+    const VERSION = '4.30.10';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -4638,6 +4638,23 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         const cltSendButton = $('ink-clt-send');
         const CLTIZINHA_API = 'https://cltizinha-privada.gabriellucateli33.workers.dev/';
         const CLTIZINHA_SOURCE_URL = 'https://raw.githubusercontent.com/lucateli/ink-atualizacoes/main/content.js';
+        // Identificador aleatório e persistente apenas durante esta aba/sessão.
+        const CLT_SESSION_KEY = 'ink_clt_session_v1';
+        function cltizinhaSessionId() {
+            try {
+                let id = sessionStorage.getItem(CLT_SESSION_KEY) || '';
+                if (!/^[a-zA-Z0-9_-]{8,80}$/.test(id)) {
+                    id = (window.crypto && crypto.randomUUID)
+                        ? crypto.randomUUID().replace(/-/g, '')
+                        : 'ink' + Date.now().toString(36) + Math.random().toString(36).slice(2, 14);
+                    sessionStorage.setItem(CLT_SESSION_KEY, id);
+                }
+                return id;
+            } catch (e) {
+                return 'ink' + Date.now().toString(36);
+            }
+        }
+        const CLT_SESSION_ID = cltizinhaSessionId();
         // Consulta verificável do código: inventário de funções e envio de trechos numerados sob demanda.
         function cltizinhaFindFunction(source, name) {
             if (!/^[A-Za-z_$][\w$]*$/.test(name)) return null;
@@ -4795,20 +4812,39 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
             cltSendButton.disabled = true;
             cltCommandResult.textContent = '🧠 Cltizinha está pensando...';
             try {
-                cltCommandResult.textContent = '🧠 Cltizinha está reunindo o diagnóstico e os trechos do código...';
-                const context = await cltizinhaBuildContext(value);
-                const message = (value.slice(0, 600) + '\n\n' + context).slice(0, 7400);
+                const rememberMatch = /^lembre(?:-se)?\\s*:\\s*([\\s\\S]+)$/i.exec(value);
+                const forgetMatch = /^esqueça\\s*:\\s*([\\s\\S]+)$/i.exec(value);
+                const listMemories = /^(minhas mem[oó]rias|listar mem[oó]rias|o que voc[eê] lembra de mim)\\??$/i.test(value);
+                let payload;
+                if (rememberMatch) {
+                    payload = { action: 'remember', content: rememberMatch[1].trim(), sessionId: CLT_SESSION_ID };
+                } else if (forgetMatch) {
+                    payload = { action: 'forget', content: forgetMatch[1].trim(), sessionId: CLT_SESSION_ID };
+                } else if (listMemories) {
+                    payload = { action: 'list_memories', sessionId: CLT_SESSION_ID };
+                } else {
+                    cltCommandResult.textContent = '🧠 Cltizinha está reunindo o diagnóstico e os trechos do código...';
+                    const context = await cltizinhaBuildContext(value);
+                    const message = (value.slice(0, 600) + '\\n\\n' + context).slice(0, 7400);
+                    payload = { message, sessionId: CLT_SESSION_ID };
+                }
                 const response = await fetch(CLTIZINHA_API, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ message })
+                    body: JSON.stringify(payload)
                 });
                 let data = {};
                 try { data = await response.json(); } catch (e) { }
                 if (!response.ok) {
                     throw new Error(data.erro || ('Falha na conexão (' + response.status + ').'));
                 }
-                cltCommandResult.textContent = data.resposta || data.erro || 'A Cltizinha não retornou uma resposta.';
+                if (Array.isArray(data.memorias)) {
+                    cltCommandResult.textContent = data.memorias.length
+                        ? '🧠 Memórias permanentes:\\n' + data.memorias.map(m => '• ' + m.content).join('\\n')
+                        : 'Ainda não tenho memórias permanentes salvas.';
+                } else {
+                    cltCommandResult.textContent = data.resposta || data.mensagem || data.erro || 'A Cltizinha não retornou uma resposta.';
+                }
             } catch (e) {
                 cltCommandResult.textContent = '⚠ Não consegui falar com a Cltizinha: ' + String(e.message || e) + (navigator.onLine ? '' : ' Verifique sua conexão com a internet.');
                 logErr('cltizinha.api', e);
@@ -4871,7 +4907,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                 ].join('\n');
                 const response = await fetch(CLTIZINHA_API, {
                     method: 'POST', headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ message: message.slice(0, 5000) })
+                    body: JSON.stringify({ message: message.slice(0, 5000), sessionId: CLT_SESSION_ID })
                 });
                 let data = {}; try { data = await response.json(); } catch (e) { }
                 if (!response.ok) throw new Error(data.erro || ('Falha na conexão (' + response.status + ').'));
