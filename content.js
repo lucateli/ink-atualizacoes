@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.28.0
+// @version      4.29.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -39,8 +39,8 @@
     };
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
-    window.__inkState = window.__inkState || { version: '4.28.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.28.0';
+    window.__inkState = window.__inkState || { version: '4.29.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
+    window.__inkState.version = '4.29.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.28.0';
+    const VERSION = '4.29.0';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3818,7 +3818,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
      *  • Detecta problemas por estatística, investiga causas, sugere ajustes
      *    de configuração, testa-os SEM mexer na leitura (simulação na rede +
      *    histórico real) e só aplica com o botão "Autorizar atualização".
-     *  • Nunca altera código, nunca publica nada e não faz requisições externas.
+     *  • Não altera código nem publica. Só envia à IA a mensagem digitada explicitamente pelo usuário.
      * ================================================================== */
     const Cltizinha = (() => {
         const KEY = 'ink_clt_v2', INPUTS = 12, HIDDEN = 8;
@@ -4264,7 +4264,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             const q = String(raw || '').trim().toLocaleLowerCase('pt-BR').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
             if (!q) return 'Digite um comando. Escreva "ajuda" para ver os comandos.';
             if (/^(ajuda|help|comandos|\?)$/.test(q))
-                return 'Comandos disponíveis: ajuda · status · analisar · relatorio · versao. São comandos locais; não conectam esta caixa ao ChatGPT.';
+                return 'Comandos locais: ajuda · status · analisar · relatorio · versao. Perguntas livres são enviadas à IA da Cltizinha.';
             if (/^(status|como esta|situacao)$/.test(q)) {
                 const st = window.__inkState || {};
                 return 'Ink ' + VERSION + ' · leitura automática: ' + (st.running ? 'em execução' : 'parada') +
@@ -4597,10 +4597,44 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         $('ink-clt-scan').onclick = () => Cltizinha.scan();
         $('ink-clt-copy').onclick = () => Cltizinha.report();
         const cltCommandInput = $('ink-clt-command'), cltCommandResult = $('ink-clt-command-result');
-        const sendCltCommand = guard('cltizinha.command', () => {
-            const value = cltCommandInput.value;
-            cltCommandResult.textContent = Cltizinha.command(value);
+        const cltSendButton = $('ink-clt-send');
+        const CLTIZINHA_API = 'https://cltizinha-privada.gabriellucateli33.workers.dev/';
+        const sendCltCommand = guard('cltizinha.command', async () => {
+            const value = String(cltCommandInput.value || '').trim();
+            if (!value) {
+                cltCommandResult.textContent = 'Digite uma pergunta ou comando.';
+                return;
+            }
+            const localResult = Cltizinha.command(value);
             cltCommandInput.value = '';
+            if (!localResult.startsWith('Não reconheci esse comando.')) {
+                cltCommandResult.textContent = localResult;
+                return;
+            }
+            cltCommandInput.disabled = true;
+            cltSendButton.disabled = true;
+            cltCommandResult.textContent = '🧠 Cltizinha está pensando...';
+            try {
+                const response = await fetch(CLTIZINHA_API, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ message: value })
+                });
+                let data = {};
+                try { data = await response.json(); } catch (e) { }
+                if (!response.ok) {
+                    throw new Error(data.erro || ('Falha na conexão (' + response.status + ').'));
+                }
+                cltCommandResult.textContent = data.resposta || data.erro || 'A Cltizinha não retornou uma resposta.';
+            } catch (e) {
+                cltCommandResult.textContent = '⚠ Não consegui falar com a Cltizinha: ' +
+                    String(e.message || e) + ' Verifique sua conexão e se o IP autorizado continua o mesmo.';
+                logErr('cltizinha.api', e);
+            } finally {
+                cltCommandInput.disabled = false;
+                cltSendButton.disabled = false;
+                cltCommandInput.focus();
+            }
         });
         $('ink-clt-send').onclick = sendCltCommand;
         cltCommandInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); sendCltCommand(); } });
