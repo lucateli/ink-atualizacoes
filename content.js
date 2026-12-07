@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.29.0
+// @version      4.30.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -39,8 +39,8 @@
     };
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
-    window.__inkState = window.__inkState || { version: '4.29.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.29.0';
+    window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
+    window.__inkState.version = '4.30.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.29.0';
+    const VERSION = '4.30.0';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -4599,6 +4599,51 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         const cltCommandInput = $('ink-clt-command'), cltCommandResult = $('ink-clt-command-result');
         const cltSendButton = $('ink-clt-send');
         const CLTIZINHA_API = 'https://cltizinha-privada.gabriellucateli33.workers.dev/';
+        const CLTIZINHA_SOURCE_URL = 'https://raw.githubusercontent.com/lucateli/ink-atualizacoes/main/content.js';
+        // Só busca trechos do código quando o usuário pede explicitamente análise ou diagnóstico.
+        async function cltizinhaBuildContext(question) {
+            const analysisRequest = /analis|diagn[oó]st|c[oó]dig|corrig|revis|investig|problema|erro|quebrad|leitura autom[aá]tica|desempenho/i.test(question);
+            const state = window.__inkState || {};
+            const errors = Array.isArray(window.__inkErrs) ? window.__inkErrs.slice(-8) : [];
+            const runtime = {
+                versao: VERSION,
+                leituraEmExecucao: !!state.running,
+                paginaInformada: String(state.page || '').slice(0, 160),
+                metodo: String(state.method || '').slice(0, 100),
+                ultimaAcao: String(state.lastAction || '').slice(0, 160),
+                errosRecentes: errors.map(e => ({ onde: String(e.onde || '').slice(0, 80), msg: String(e.msg || '').slice(0, 240), t: e.t }))
+            };
+            let context = 'DIAGNÓSTICO DO INK (dados locais):\n' + JSON.stringify(runtime);
+            if (!analysisRequest) return context;
+            const response = await fetch(CLTIZINHA_SOURCE_URL, { method: 'GET', cache: 'no-store', credentials: 'omit' });
+            if (!response.ok) throw new Error('Não consegui baixar o código do GitHub (' + response.status + ').');
+            const source = await response.text();
+            if (!source.includes('/*INK_EOF*/')) throw new Error('O arquivo do GitHub parece incompleto; análise cancelada.');
+            const anchors = [
+                ['loop principal de leitura', /async function mainLoop\s*\(/],
+                ['avanço de página', /async function advancePage\s*\(|function advancePage\s*\(/],
+                ['estado e contador da leitura', /function readState\s*\(/],
+                ['rolagem automática', /async function smoothRun\s*\(|function smoothRun\s*\(/],
+                ['narração e leitura em voz', /async function narrate\s*\(|function narrate\s*\(/],
+                ['preparo automático', /const Prep\s*=\s*\(/],
+                ['inicialização e temporizadores', /function init\s*\(/]
+            ];
+            const excerpts = [];
+            const seen = [];
+            for (const [label, rx] of anchors) {
+                const match = rx.exec(source);
+                if (!match) continue;
+                const start = Math.max(0, match.index - 350);
+                const end = Math.min(source.length, match.index + (label === 'loop principal de leitura' ? 4300 : 1900));
+                if (seen.some(x => start < x.end && end > x.start)) continue;
+                seen.push({ start, end });
+                excerpts.push('--- ' + label + ' ---\n' + source.slice(start, end));
+            }
+            const code = excerpts.join('\n\n').slice(0, 14500);
+            context += '\n\nCÓDIGO-FONTE ATUAL DO GITHUB (trechos relevantes; versão ' + (source.match(/@version\s+([0-9.]+)/) || [,'desconhecida'])[1] + '):\n' + code;
+            context += '\n\nINSTRUÇÃO: analise os trechos e os erros locais. Diferencie fatos de hipóteses. Não afirme que executou testes. Proponha correções específicas, mas NÃO altere nem publique código; aguarde autorização explícita do usuário.';
+            return context;
+        }
         const sendCltCommand = guard('cltizinha.command', async () => {
             const value = String(cltCommandInput.value || '').trim();
             if (!value) {
@@ -4615,10 +4660,13 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
             cltSendButton.disabled = true;
             cltCommandResult.textContent = '🧠 Cltizinha está pensando...';
             try {
+                cltCommandResult.textContent = '🧠 Cltizinha está reunindo o diagnóstico e os trechos do código...';
+                const context = await cltizinhaBuildContext(value);
+                const message = value + '\n\n' + context;
                 const response = await fetch(CLTIZINHA_API, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ message: value })
+                    body: JSON.stringify({ message })
                 });
                 let data = {};
                 try { data = await response.json(); } catch (e) { }
