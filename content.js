@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.24.3
+// @version      4.25.1
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -39,8 +39,8 @@
     };
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
-    window.__inkState = window.__inkState || { version: '4.24.1', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0 };
-    window.__inkState.version = '4.24.2';
+    window.__inkState = window.__inkState || { version: '4.25.1', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
+    window.__inkState.version = '4.25.1';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,8 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.24.3';
+    const VERSION = '4.25.1';
+    try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
         catch (e) { return innerWidth < 700; }
@@ -1535,14 +1536,22 @@
         let confirmUntil = 0, liveProgress = null;
         const uniquePages = a => [...new Set((Array.isArray(a) ? a : []).map(Number).filter(n => Number.isInteger(n) && n > 0))].sort((a, b) => a - b);
         function updateProgress(page, total, saved, empty, failed) {
-            liveProgress = { page, total, saved: saved.length, empty: empty.length, failed: failed.length };
+            const savedN = Array.isArray(saved) ? saved.length : (saved | 0);
+            const emptyN = Array.isArray(empty) ? empty.length : (empty | 0);
+            const failedArr = Array.isArray(failed) ? uniquePages(failed) : [];
+            liveProgress = { page, total, saved: savedN, empty: emptyN, failed: failedArr.length };
             const el = $('ink-prep-progress');
             if (el) {
-                const done = saved.length + empty.length;
+                const done = savedN + emptyN;
                 const pct = total ? Math.min(100, Math.round(done / total * 100)) : 0;
                 el.hidden = !on && !cfg.prep && !cfg.prepHistory.length;
-                el.textContent = 'Página ' + (page || total || 0) + '/' + (total || 0) + ' · ' + pct + '% · ' +
-                    saved.length + ' salvas · ' + empty.length + ' sem balões · ' + failed.length + ' pendentes';
+                let text = 'Página ' + (page || total || 0) + '/' + (total || 0) + ' · ' + pct + '% · ' +
+                    savedN + ' salvas · ' + emptyN + ' sem balões · ' + failedArr.length + ' pendentes';
+                if (failedArr.length) {
+                    const show = failedArr.slice(0, 8).join(', ') + (failedArr.length > 8 ? '…' : '');
+                    text += '\nRevisar: ' + show;
+                }
+                if (el.textContent !== text) el.textContent = text;
             }
         }
         function saveHistory(path, total, saved, empty, failed, status, tmj) {
@@ -1550,7 +1559,15 @@
                 status, tmj: !!tmj, version: VERSION, finishedAt: new Date().toISOString() };
             cfg.prepHistory.unshift(entry); cfg.prepHistory = cfg.prepHistory.slice(0, 40); saveCfg();
             const el = $('ink-prep-progress');
-            if (el) { el.hidden = false; el.textContent = 'Último preparo: ' + entry.saved.length + '/' + entry.total + ' salvas · ' + entry.failed.length + ' para revisar'; }
+            if (el) {
+                el.hidden = false;
+                let text = 'Último preparo: ' + entry.saved.length + '/' + entry.total + ' salvas · ' + entry.failed.length + ' para revisar';
+                if (entry.failed.length) {
+                    const show = entry.failed.slice(0, 10).join(', ') + (entry.failed.length > 10 ? '…' : '');
+                    text += '\nPáginas pendentes: ' + show;
+                }
+                el.textContent = text;
+            }
         }
         function exportReport() {
             const data = { generatedAt: new Date().toISOString(), version: VERSION, history: cfg.prepHistory, current: pending() };
@@ -1573,7 +1590,15 @@
             if (!r) return;
             if (r.parentElement.hidden !== !s) r.parentElement.hidden = !s;
             if (!s) return;
-            const go = s.next > s.total ? '▶ Terminar: voltar à página 1' : `▶ Continuar da página ${s.next} de ${s.total}`;
+            const failedN = Array.isArray(s.failed) ? s.failed.length : 0;
+            let go;
+            if (s.next > s.total) {
+                go = failedN ? `▶ Revisar ${failedN} pendente${failedN === 1 ? '' : 's'} e voltar à pág. 1` : '▶ Terminar: voltar à página 1';
+            } else if (failedN) {
+                go = `▶ Continuar · ${failedN} pendente${failedN === 1 ? '' : 's'} · pág. ${s.next}/${s.total}`;
+            } else {
+                go = `▶ Continuar da página ${s.next} de ${s.total}`;
+            }
             if (r.textContent !== go) r.textContent = go;
         }
         function report(t) {
@@ -1868,6 +1893,19 @@
         const k = cfg.manga ? 'methodM' : 'method';
         if (cfg[k]) { cfg[k] = ''; saveCfg(); }
         smoothOff = false;
+        try {
+            if (!Array.isArray(window.__inkState.methodHistory)) window.__inkState.methodHistory = [];
+        } catch (e) { }
+    }
+
+    function rememberMethod(name) {
+        try {
+            if (!name) return;
+            if (!Array.isArray(window.__inkState.methodHistory)) window.__inkState.methodHistory = [];
+            const h = window.__inkState.methodHistory.filter(x => x !== name);
+            h.unshift(name);
+            window.__inkState.methodHistory = h.slice(0, 5);
+        } catch (e) { }
     }
 
     async function advancePage(before, onlyLearned, id) {
@@ -1880,7 +1918,17 @@
         }
         const learned = cfg.manga ? cfg.methodM : cfg.method;
         const has = learned && names.includes(learned);
-        const list = has ? (onlyLearned ? [learned] : [learned, ...names.filter(n => n !== learned)]) : names;
+        // Histórico de métodos que já funcionaram nesta sessão (ajuda na recuperação)
+        let history = [];
+        try { history = (window.__inkState.methodHistory || []).filter(n => names.includes(n) && n !== learned); } catch (e) { }
+        let list;
+        if (onlyLearned && has) {
+            list = [learned];
+        } else if (has) {
+            list = [learned, ...history, ...names.filter(n => n !== learned && !history.includes(n))];
+        } else {
+            list = [...history, ...names.filter(n => !history.includes(n))];
+        }
         for (const name of list) {
             if (!alive(id)) return false;
             try { if (!METHODS[name]()) continue; } catch (e) { continue; }
@@ -1890,6 +1938,7 @@
             if (ok) {
                 const k = cfg.manga ? 'methodM' : 'method';
                 if (cfg[k] !== name) { cfg[k] = name; saveCfg(); }
+                rememberMethod(name);
                 return true;
             }
         }
@@ -2192,16 +2241,26 @@
                     }
                     finish('✓ Chegou ao fim.'); return;
                 }
-                // Recuperação ao travar — esquece o método e tenta de novo
+                // Recuperação gradual ao travar
                 stuck++;
-                if (stuck === 2 && cfg.retryStuck !== false) {
-                    window.__inkState.lastRecovery = Date.now(); window.__inkState.lastAction = 'recuperação automática';
-                    setStatus('🔄 Travou — tentando outro jeito de avançar…');
-                    forgetMethod();
-                    await sleep(400);
-                    if (alive(id) && await advancePage(readState(), false, id)) { stuck = 0; continue; }
+                if (cfg.retryStuck !== false) {
+                    if (stuck === 2) {
+                        // 1ª recuperação: tenta outros métodos do histórico sem esquecer o atual
+                        window.__inkState.lastRecovery = Date.now(); window.__inkState.lastAction = 'recuperação (histórico)';
+                        setStatus('🔄 Travou — tentando outro gesto…');
+                        await sleep(350);
+                        if (alive(id) && await advancePage(readState(), false, id)) { stuck = 0; continue; }
+                    } else if (stuck === 3) {
+                        // 2ª recuperação: esquece o método aprendido e reaprende
+                        window.__inkState.lastRecovery = Date.now(); window.__inkState.lastAction = 'recuperação (reaprender)';
+                        setStatus('🔄 Ainda travado — reaprendendo o avanço…');
+                        forgetMethod();
+                        try { _cache.ctr = _cache.pg = _cache.pct = null; _cache.t = 0; } catch (e) { }
+                        await sleep(450);
+                        if (alive(id) && await advancePage(readState(), false, id)) { stuck = 0; continue; }
+                    }
                 }
-                if (stuck >= 4) { finish('Não consegui avançar. Toque em Ler de novo ou mude HQ/Mangá/Vertical.'); return; }
+                if (stuck >= 5) { finish('Não consegui avançar. Toque em Ler de novo ou mude HQ/Mangá/Vertical.'); return; }
             }
         } catch (e) {
             logErr('mainLoop', e);
@@ -3080,10 +3139,26 @@
         let tp = 0, ts = 0;
         for (const k in D) { tp += D[k].pages || 0; ts += D[k].secs || 0; }
         const sr = streakN();
+        // Ontem
+        const y = new Date(); y.setDate(y.getDate() - 1);
+        const yest = D[dkey(y)] || { pages: 0, secs: 0 };
+        // Últimos 7 dias
+        let weekPages = 0, weekSecs = 0;
+        for (let i = 0; i < 7; i++) {
+            const d = new Date(); d.setDate(d.getDate() - i);
+            const day = D[dkey(d)] || {};
+            weekPages += day.pages || 0;
+            weekSecs += day.secs || 0;
+        }
+        // Média por página (só se houver páginas)
+        const avgToday = t.pages > 0 ? Math.round(t.secs / t.pages) : 0;
+        const avgAll = tp > 0 ? Math.round(ts / tp) : 0;
         box.textContent = '';
         const add = s => { const d = document.createElement('div'); d.textContent = s; box.appendChild(d); };
-        add(`Hoje: ${t.pages} págs · ${fmtT(t.secs)}`);
-        add(`Total: ${tp} págs · ${fmtT(ts)}`);
+        add(`Hoje: ${t.pages} págs · ${fmtT(t.secs)}${avgToday ? ' · ~' + avgToday + 's/pág' : ''}`);
+        add(`Ontem: ${yest.pages} págs · ${fmtT(yest.secs)}`);
+        add(`7 dias: ${weekPages} págs · ${fmtT(weekSecs)}`);
+        add(`Total: ${tp} págs · ${fmtT(ts)}${avgAll ? ' · ~' + avgAll + 's/pág' : ''}`);
         add(`🔥 Sequência: ${sr} dia${sr === 1 ? '' : 's'}`);
         const vals = [];
         for (let i = 6; i >= 0; i--) { const d = new Date(); d.setDate(d.getDate() - i); vals.push((D[dkey(d)] || {}).secs || 0); }
@@ -3096,6 +3171,8 @@
         let st = {};
         try { st = readState() || {}; } catch (e) { }
         const method = cfg.manga ? cfg.methodM : cfg.method;
+        let history = [];
+        try { history = (window.__inkState.methodHistory || []).slice(0, 4); } catch (e) { }
         return {
             version: VERSION,
             running: !!running,
@@ -3104,27 +3181,35 @@
             path: location.pathname,
             mode: cfg.vert ? 'Vertical' : (cfg.manga ? 'Mangá' : 'HQ'),
             method: method || 'Ainda não aprendido',
+            methodHistory: history,
             performance: isPerf() ? 'Leve' : 'Normal',
+            safeMode: !!SAFE,
             hidden: !!document.hidden,
+            minimized: !!cfg.min,
             errors: ERRS.length,
             lastError: ERRS.length ? ERRS[ERRS.length - 1].msg : 'Nenhum',
+            lastErrorWhere: ERRS.length ? ERRS[ERRS.length - 1].onde : '',
             lastRecovery: window.__inkState.lastRecovery ? new Date(window.__inkState.lastRecovery).toLocaleTimeString() : 'Nenhuma',
-            lastAction: window.__inkState.lastAction || 'Nenhuma'
+            lastAction: window.__inkState.lastAction || 'Nenhuma',
+            prepOn: !!(typeof Prep !== 'undefined' && Prep.on)
         };
     }
     function diagPaint() {
         const box = $('ink-diag'); if (!box) return;
         const d = diagSnapshot();
+        const hist = d.methodHistory && d.methodHistory.length ? d.methodHistory.join(' → ') : '—';
         const lines = [
-            `${d.running ? '▶ Leitura ativa' : '⏸ Leitura parada'} · ${d.mode}`,
+            `${d.running ? '▶ Leitura ativa' : '⏸ Leitura parada'} · ${d.mode}${d.prepOn ? ' · Preparo ativo' : ''}`,
             `Página: ${d.page}`,
-            `Método: ${d.method}`,
-            `Desempenho: ${d.performance} · Aba oculta: ${d.hidden ? 'sim' : 'não'}`,
+            `Método atual: ${d.method}`,
+            `Histórico de gestos: ${hist}`,
+            `Desempenho: ${d.performance} · Minimizado: ${d.minimized ? 'sim' : 'não'} · Aba oculta: ${d.hidden ? 'sim' : 'não'}`,
+            d.safeMode ? '⚠ Modo seguro ativo (30 min)' : '',
             `Erros registrados: ${d.errors}`,
             `Última ação: ${d.lastAction}`,
             `Última recuperação: ${d.lastRecovery}`,
             `Status: ${d.status || 'Sem mensagens'}`,
-            d.errors ? `Último erro: ${d.lastError}` : ''
+            d.errors ? `Último erro (${d.lastErrorWhere}): ${d.lastError}` : ''
         ].filter(Boolean);
         box.textContent = lines.join('\n');
         box.style.whiteSpace = 'pre-line';
@@ -3291,6 +3376,18 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { v: '4.25.1', d: '2026-12-07', t: [
+            'Preparo: lista as páginas pendentes na barra de progresso e no resumo final',
+            'Botão Continuar do preparo indica quantas páginas faltam revisar',
+            'Estatísticas mais ricas: ontem, últimos 7 dias, tempo médio por página e sequência'
+        ] },
+        { v: '4.25.0', d: '2026-12-07', t: [
+            'Recuperação de leitura em dois estágios: primeiro tenta gestos do histórico, depois reaprende o método',
+            'Histórico de gestos de avanço bem-sucedidos (até 5) usado na recuperação e no diagnóstico',
+            'Diagnóstico mais completo: histórico de métodos, modo seguro, preparo ativo e origem do último erro',
+            'Intervalos de fundo mais espaçados em modo leve ou painel minimizado (melhor bateria)',
+            'Versão do estado interno sempre sincronizada com VERSION'
+        ] },
         { v: '4.24.1', d: '2026-12-06', t: ['Auto-preparar agora vem ativado por padrão e inicia ao abrir um capítulo', 'Não depende mais do contador interno para detectar a abertura do capítulo', 'Aguarda o leitor carregar e tenta iniciar o preparo automaticamente'] },
         { v: '4.24.0', d: '2026-12-06', t: ['Novo Auto-preparar: inicia Preparar capítulo automaticamente ao abrir HQ ou mangá', 'Funciona uma vez por capítulo, aguarda o leitor carregar e respeita o botão Parar', 'O modo HQ, Mangá ou TMJ é detectado pelo próprio preparo'] },
         { "v": "4.23.0", "d": "2026-12-06", "t": [
@@ -3587,7 +3684,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
 
 #ink-panel .ia-go{width:100%;height:var(--hgo);margin-top:var(--g);border-radius:var(--r);background:var(--ib-ac);color:#fff;font-size:1.15em;font-weight:800}
 #ink-panel.run .ia-go{background:var(--ib-card);box-shadow:inset 0 0 0 2px var(--ib-ac);color:var(--ib-txt)}
-#ink-panel .ia-cont{display:flex;justify-content:flex-start;width:100%;min-height:var(--h);margin-top:var(--g);padding:4px 10px;border-radius:var(--r);box-shadow:inset 0 0 0 1px var(--ib-ac);font-weight:700}
+#ink-panel .ia-cont{display:flex;justify-content:flex-start;width:100%;min-height:calc(var(--h) + 4px);margin-top:var(--g);padding:6px 12px;border-radius:var(--r);background:var(--ib-card);box-shadow:inset 0 0 0 1.5px var(--ib-ac);font-weight:700;color:var(--ib-txt)}
 #ink-panel .ia-cont span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #ink-panel .ia-progress{margin-top:var(--g);padding:2px 1px}
 #ink-panel .ia-progress-label{font-size:.82em;color:var(--ib-dim);margin-bottom:4px}
@@ -4617,17 +4714,28 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         setTimeout(() => checkUpdate(false), 4000);
         setInterval(() => checkUpdate(false), 6 * 3600 * 1000);
         // o site é SPA: reavalia a barra de capítulos, o filtro de olho, a obra atual e o "continuar" ao navegar
-        // No modo leve ou minimizado, espaça mais as verificações
+        // Intervalo adaptativo: mais espaçado em modo leve, minimizado ou aba oculta
         setInterval(() => {
             try {
                 workTick(); eyeAutoTick();
                 if (document.hidden) return;
                 siteTick();
-                if (!cfg.min) { OrderBar.build(); applyEye(); contPaint(); if (cfg.tab === 'more') diagPaint(); if (cfg.tab === 'read') progressPaint(); }
+                if (!cfg.min) {
+                    OrderBar.build();
+                    applyEye();
+                    contPaint();
+                    if (cfg.tab === 'more') diagPaint();
+                    if (cfg.tab === 'read') progressPaint();
+                }
             } catch (e) { }
-        }, isPerf() || cfg.min ? 2200 : 1500);
-        // grava onde você está lendo (mais espaçado no modo leve / minimizado)
-        setInterval(() => { try { if (!document.hidden) trackRead(); } catch (e) { } }, isPerf() || cfg.min ? 5000 : 2500);
+        }, (isPerf() || cfg.min) ? 2800 : 1600);
+        // grava onde você está lendo (mais espaçado no modo leve / minimizado / aba oculta)
+        setInterval(() => {
+            try {
+                if (document.hidden) return;
+                trackRead();
+            } catch (e) { }
+        }, (isPerf() || cfg.min) ? 6000 : 2800);
         // Auto-preparo geral: detecta troca de capítulo mesmo quando o Ink navega como SPA.
         // Não exige readState/contador nesta etapa: Prep.start() já espera o contador real aparecer.
         let autoPrepPath = '';
