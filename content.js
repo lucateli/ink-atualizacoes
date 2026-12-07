@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.26.0
+// @version      4.27.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -39,8 +39,8 @@
     };
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
-    window.__inkState = window.__inkState || { version: '4.26.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.26.0';
+    window.__inkState = window.__inkState || { version: '4.27.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
+    window.__inkState.version = '4.27.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.26.0';
+    const VERSION = '4.27.0';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -2053,6 +2053,7 @@
         }
         await sleep(600);
         sleepChapter();
+        try { Cltizinha.ev('chap'); } catch (e) { }
         return true;
     }
 
@@ -2185,6 +2186,7 @@
         }
         let stuck = 0, endFails = 0;
         visited.clear();
+        try { Cltizinha.begin(); } catch (e) { }
         try {
             while (alive(id)) {
                 if (cfg.auto) {
@@ -2228,10 +2230,10 @@
                 const end = nearEnd(before);
                 const ok = await advancePage(before, end, id);
                 if (!alive(id)) break;
-                if (ok) { stuck = 0; window.__inkState.lastAction = 'página avançada'; window.__inkState.page = stateLabel(readState()); continue; }
+                if (ok) { try { Cltizinha.ev('page'); if (stuck > 0) Cltizinha.ev('rec'); } catch (e) { } stuck = 0; window.__inkState.lastAction = 'página avançada'; window.__inkState.page = stateLabel(readState()); continue; }
                 if (end) {
                     await sleep(900);
-                    if (alive(id) && await advancePage(readState(), true, id)) { stuck = 0; continue; }
+                    if (alive(id) && await advancePage(readState(), true, id)) { try { Cltizinha.ev('page'); } catch (e) { } stuck = 0; continue; }
                     if (!alive(id)) break;
                     if (cfg.auto) {
                         setStatus('✓ Fim. Próximo…');
@@ -2243,13 +2245,14 @@
                 }
                 // Recuperação gradual ao travar
                 stuck++;
+                try { Cltizinha.ev('stuck'); } catch (e) { }
                 if (cfg.retryStuck !== false) {
                     if (stuck === 2) {
                         // 1ª recuperação: tenta outros métodos do histórico sem esquecer o atual
                         window.__inkState.lastRecovery = Date.now(); window.__inkState.lastAction = 'recuperação (histórico)';
                         setStatus('🔄 Travou — tentando outro gesto…');
                         await sleep(350);
-                        if (alive(id) && await advancePage(readState(), false, id)) { stuck = 0; continue; }
+                        if (alive(id) && await advancePage(readState(), false, id)) { try { Cltizinha.ev('rec'); Cltizinha.ev('page'); } catch (e) { } stuck = 0; continue; }
                     } else if (stuck === 3) {
                         // 2ª recuperação: esquece o método aprendido e reaprende
                         window.__inkState.lastRecovery = Date.now(); window.__inkState.lastAction = 'recuperação (reaprender)';
@@ -2257,7 +2260,7 @@
                         forgetMethod();
                         try { _cache.ctr = _cache.pg = _cache.pct = null; _cache.t = 0; } catch (e) { }
                         await sleep(450);
-                        if (alive(id) && await advancePage(readState(), false, id)) { stuck = 0; continue; }
+                        if (alive(id) && await advancePage(readState(), false, id)) { try { Cltizinha.ev('rec'); Cltizinha.ev('page'); } catch (e) { } stuck = 0; continue; }
                     }
                 }
                 if (stuck >= 5) { finish('Não consegui avançar. Toque em Ler de novo ou mude HQ/Mangá/Vertical.'); return; }
@@ -2266,12 +2269,12 @@
             logErr('mainLoop', e);
             finish('⚠ Erro interno na leitura (veja o console: [Ink])');
         } finally {
-            if (id === runId) { running = false; window.__inkState.running = false; refreshPanel(); diagPaint(); keepAwake(false); kaStop(); }
+            if (id === runId) { try { Cltizinha.end(''); } catch (e) { } running = false; window.__inkState.running = false; refreshPanel(); diagPaint(); keepAwake(false); kaStop(); }
         }
     }
 
-    const finish = msg => { running = false; window.__inkState.running = false; window.__inkState.lastAction = 'fim da leitura'; runId++; cancelSpeech(); musDuck(false); setStatus(msg); refreshPanel(); diagPaint(); keepAwake(false); kaStop(); };
-    const stop = msg => { if (!running) return; running = false; window.__inkState.running = false; window.__inkState.lastAction = 'leitura parada'; runId++; cancelSpeech(); musDuck(false); setStatus(msg || 'Parado.'); refreshPanel(); diagPaint(); keepAwake(false); kaStop(); };
+    const finish = msg => { try { Cltizinha.end(msg); } catch (e) { } running = false; window.__inkState.running = false; window.__inkState.lastAction = 'fim da leitura'; runId++; cancelSpeech(); musDuck(false); setStatus(msg); refreshPanel(); diagPaint(); keepAwake(false); kaStop(); };
+    const stop = msg => { if (!running) return; try { Cltizinha.end(''); } catch (e) { } running = false; window.__inkState.running = false; window.__inkState.lastAction = 'leitura parada'; runId++; cancelSpeech(); musDuck(false); setStatus(msg || 'Parado.'); refreshPanel(); diagPaint(); keepAwake(false); kaStop(); };
 
     let wakeLock = null;
     async function keepAwake(on) {
@@ -3376,6 +3379,14 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.27.0", "d": "2026-12-07", "t": [
+            "Cltizinha aprende sozinha com as leituras reais: páginas, travamentos, recuperações, toques e como a leitura terminou",
+            "Rede neural maior (12 entradas) com memória de experiências, proteção contra dados ruins e limite diário de treino",
+            "Precisão medida de forma honesta: previsão feita antes da leitura, comparada com o resultado e com um chute simples",
+            "Laboratório de melhorias: detecta problemas, investiga causas, testa sem mexer na leitura e propõe ajustes",
+            "Nenhuma melhoria é aplicada sem o botão Autorizar atualização; cada uma pode ser desfeita",
+            "Aba 🧠 com estado do aprendizado, problemas, o que aprendeu, histórico e relatório para copiar"
+        ] },
         { "v": "4.25.1", "d": "2026-12-07", "t": [
             "Preparo: lista as páginas pendentes na barra de progresso e no resumo final",
             "Botão Continuar do preparo indica quantas páginas faltam revisar",
@@ -3794,50 +3805,462 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
 
 
     /* ================================================================== *
-     * 13b. CLTIZINHA — REDE NEURAL LOCAL (MLP 5-6-1)
-     * Aprende por avaliação explícita; pesos ficam neste aparelho.
-     * Não controla a navegação nem envia dados para servidores.
+     * 13b. CLTIZINHA — APRENDIZADO LOCAL + LABORATÓRIO DE MELHORIAS
+     * O que ela realmente faz (sem exageros):
+     *  • Observa cada sessão de leitura (páginas, travamentos, recuperações,
+     *    toques do usuário, erros, como terminou) e transforma isso em um
+     *    exemplo de treino com resultado bom/ruim.
+     *  • Treina uma rede neural pequena (MLP 12-8-1, ~113 pesos) neste
+     *    aparelho, com memória de experiências (replay), regularização e
+     *    limites contra dados ruins e aprendizado exagerado.
+     *  • Mede a própria precisão: prevê o resultado ANTES de cada sessão e
+     *    compara com o que aconteceu (avaliação honesta, sem dados de treino).
+     *  • Detecta problemas por estatística, investiga causas, sugere ajustes
+     *    de configuração, testa-os SEM mexer na leitura (simulação na rede +
+     *    histórico real) e só aplica com o botão "Autorizar atualização".
+     *  • Nunca altera código, nunca publica nada e não faz requisições externas.
      * ================================================================== */
     const Cltizinha = (() => {
-        const KEY = 'ink_cltizinha_brain_v1', INPUTS = 5, HIDDEN = 6;
-        const sigmoid = x => 1 / (1 + Math.exp(-Math.max(-12, Math.min(12, x))));
-        const rand = () => (Math.random() - 0.5) * 0.5;
-        const fresh = () => ({ v: 1, n: 0,
+        const KEY = 'ink_clt_v2', INPUTS = 12, HIDDEN = 8;
+        const MEM_MAX = 120, LOG_MAX = 40, EVAL_MAX = 60, DAY_CAP = 40;
+        const MIN_SEC = 20, MIN_PAGES = 2, MIN_GROUP = 3, MIN_ACC = 10, MIN_EXPLAIN = 10;
+        const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+        const num = (v, d = 0) => (typeof v === 'number' && Number.isFinite(v)) ? v : d;
+        const sigmoid = x => 1 / (1 + Math.exp(-clamp(x, -12, 12)));
+        const rand = () => (Math.random() - 0.5) * 0.6;
+        const FEAT = ['Celular', 'Mangá', 'Vertical', 'Próximo cap. automático', 'Voz', 'Velocidade', 'Tempo entre balões',
+            'Modo leve', 'Recuperação ao travar', 'Gesto já aprendido', 'Leitura noturna', 'Modo ansiedade'];
+        const BIN = [0, 1, 2, 3, 4, 7, 8, 9, 10, 11];
+        const freshNet = () => ({
             w1: Array.from({ length: HIDDEN }, () => Array.from({ length: INPUTS }, rand)),
-            b1: Array.from({ length: HIDDEN }, rand), w2: Array.from({ length: HIDDEN }, rand), b2: rand() });
-        let net = fresh();
+            b1: Array.from({ length: HIDDEN }, rand), w2: Array.from({ length: HIDDEN }, rand), b2: 0
+        });
+        const fresh = () => ({ v: 2, n: 0, net: freshNet(), mem: [], evals: [], log: [], props: [], day: { k: '', n: 0 } });
+
+        /* ---------- carregamento com validação (dados corrompidos são descartados) ---------- */
+        const okArr = (a, len, f) => Array.isArray(a) && a.length === len && a.every(f);
+        const validNet = z => z && okArr(z.w1, HIDDEN, r => okArr(r, INPUTS, Number.isFinite)) &&
+            okArr(z.b1, HIDDEN, Number.isFinite) && okArr(z.w2, HIDDEN, Number.isFinite) && Number.isFinite(z.b2);
+        const validSample = s => s && okArr(s.x, INPUTS, v => Number.isFinite(v) && v >= -0.01 && v <= 1.01) &&
+            Number.isFinite(s.y) && s.y >= 0 && s.y <= 1 && Number.isFinite(s.w) && s.w > 0 && s.w <= 3;
+        let B = fresh();
         try {
             const z = JSON.parse(localStorage.getItem(KEY) || 'null');
-            if (z && z.v === 1 && Number.isFinite(z.n) && Array.isArray(z.w1) && z.w1.length === HIDDEN &&
-                z.w1.every(r => Array.isArray(r) && r.length === INPUTS && r.every(Number.isFinite)) &&
-                Array.isArray(z.b1) && z.b1.length === HIDDEN && z.b1.every(Number.isFinite) &&
-                Array.isArray(z.w2) && z.w2.length === HIDDEN && z.w2.every(Number.isFinite) && Number.isFinite(z.b2)) net = z;
-        } catch (e) { }
-        const features = () => [IS_MOBILE ? 1 : 0, cfg.manga ? 1 : 0, cfg.vert ? 1 : 0, cfg.auto ? 1 : 0, cfg.voice ? 1 : 0];
-        const forward = x => {
-            const h = net.w1.map((row,i) => sigmoid(row.reduce((a,w,j) => a+w*x[j],net.b1[i])));
-            return { h, y: sigmoid(h.reduce((a,v,i) => a+v*net.w2[i],net.b2)) };
-        };
-        const save = () => { try { localStorage.setItem(KEY, JSON.stringify(net)); } catch (e) { } };
-        const learn = target => {
-            const x=features(), {h,y}=forward(x), rate=0.18, delta=(target-y)*y*(1-y), old=net.w2.slice();
-            for(let i=0;i<HIDDEN;i++){
-                const dh=delta*old[i]*h[i]*(1-h[i]);
-                net.w2[i]=Math.max(-4,Math.min(4,net.w2[i]+rate*delta*h[i]));
-                for(let j=0;j<INPUTS;j++) net.w1[i][j]=Math.max(-4,Math.min(4,net.w1[i][j]+rate*dh*x[j]));
-                net.b1[i]=Math.max(-4,Math.min(4,net.b1[i]+rate*dh));
+            if (z && z.v === 2 && validNet(z.net)) {
+                B.net = z.net;
+                B.n = clamp(num(z.n), 0, 1e6);
+                B.mem = (Array.isArray(z.mem) ? z.mem : []).filter(validSample).slice(-MEM_MAX);
+                B.evals = (Array.isArray(z.evals) ? z.evals : []).filter(e => e && Number.isFinite(e.p) && (e.y === 0 || e.y === 1)).slice(-EVAL_MAX);
+                B.log = (Array.isArray(z.log) ? z.log : []).filter(l => l && typeof l.s === 'string').slice(-LOG_MAX);
+                B.props = (Array.isArray(z.props) ? z.props : []).filter(p => p && typeof p.id === 'string' && p.change && typeof p.change === 'object').slice(-30);
+                if (z.day && typeof z.day.k === 'string') B.day = { k: z.day.k, n: clamp(num(z.day.n), 0, 999) };
             }
-            net.b2=Math.max(-4,Math.min(4,net.b2+rate*delta)); net.n=Math.min(1000000,net.n+1); save(); paint();
+        } catch (e) { }
+        // A rede antiga (v1, 5 entradas) não é compatível: avisa uma vez, sem apagar nada.
+        try {
+            const old = JSON.parse(localStorage.getItem('ink_cltizinha_brain_v1') || 'null');
+            if (old && old.n > 0 && !B.log.some(l => l.k === 'v1')) B.log.push({ t: Date.now(), k: 'v1', s: `Encontrei ${old.n | 0} avaliação(ões) da rede antiga (5 entradas). Ela não é compatível com a nova rede de 12 entradas, então começo um aprendizado novo. Os dados antigos continuam guardados.` });
+        } catch (e) { }
+
+        let _sv;
+        const save = () => { clearTimeout(_sv); _sv = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(B)); } catch (e) { } }, 400); };
+        const log = (s, k) => { B.log.push({ t: Date.now(), s: String(s).slice(0, 220), k: k || '' }); if (B.log.length > LOG_MAX) B.log.splice(0, B.log.length - LOG_MAX); save(); };
+
+        /* ---------- entradas da rede (0–1) ---------- */
+        const features = () => {
+            const h = new Date().getHours();
+            return [IS_MOBILE ? 1 : 0, cfg.manga ? 1 : 0, cfg.vert ? 1 : 0, cfg.auto ? 1 : 0, cfg.voice ? 1 : 0,
+                clamp((cfg.speed || 1) / 6, 0, 1), clamp(((cfg.dwellMul || 1) - 0.5) / 1.5, 0, 1),
+                isPerf() ? 1 : 0, cfg.retryStuck !== false ? 1 : 0, (cfg.manga ? cfg.methodM : cfg.method) ? 1 : 0,
+                (h >= 22 || h < 6) ? 1 : 0, cfg.anx > 0 ? 1 : 0];
         };
-        const paint = () => {
-            const el=$('ink-clt-status'), count=$('ink-clt-count'); if(!el)return;
-            const p=Math.round(forward(features()).y*100);
-            el.textContent=net.n<3?'Rede neural ativa. Avalie algumas leituras para começar a reconhecer padrões.':
-                'Para esta configuração, a rede estima '+p+'% de chance de funcionar, com base nas suas avaliações.';
-            if(count) count.textContent=net.n+' avaliações · aprendizado salvo neste aparelho';
+        const modeName = () => cfg.vert ? 'Vertical' : (cfg.manga ? 'Mangá' : 'HQ');
+        const ctxOf = () => ({ mode: modeName(), dev: IS_MOBILE ? 'celular' : 'PC', voice: !!cfg.voice });
+        const ctxKey = c => c.mode + ' · ' + c.dev + (c.voice ? ' · voz' : '');
+
+        /* ---------- rede neural ---------- */
+        const forward = (x, net = B.net) => {
+            const h = net.w1.map((row, i) => sigmoid(row.reduce((a, w, j) => a + w * x[j], net.b1[i])));
+            return { h, y: sigmoid(h.reduce((a, v, i) => a + v * net.w2[i], net.b2)) };
         };
-        const reset=()=>{net=fresh();save();paint();};
-        return {learn,reset,paint};
+        const predict = x => forward(x).y;
+        // Um passo de gradiente com: taxa decrescente, peso limitado, decaimento L2 e corte de gradiente.
+        const step = (x, target, weight) => {
+            const N = B.net, { h, y } = forward(x);
+            const rate = Math.max(0.04, 0.3 / (1 + B.n / 150)) * clamp(weight, 0.2, 2);
+            const decay = 0.0015, cut = g => clamp(g, -0.5, 0.5), lim = v => clamp(v, -4, 4);
+            const d = (target - y) * y * (1 - y), w2 = N.w2.slice();
+            for (let i = 0; i < HIDDEN; i++) {
+                const dh = d * w2[i] * h[i] * (1 - h[i]);
+                N.w2[i] = lim(N.w2[i] + rate * cut(d * h[i]) - decay * N.w2[i]);
+                for (let j = 0; j < INPUTS; j++) N.w1[i][j] = lim(N.w1[i][j] + rate * cut(dh * x[j]) - decay * N.w1[i][j]);
+                N.b1[i] = lim(N.b1[i] + rate * cut(dh));
+            }
+            N.b2 = lim(N.b2 + rate * cut(d));
+        };
+        // Treina o exemplo novo e revisita algumas experiências antigas (replay) para não "esquecer".
+        const train = s => {
+            step(s.x, s.y, s.w);
+            const pool = B.mem.filter(m => m !== s);
+            for (let r = 0; r < Math.min(16, pool.length); r++) { const m = pool[(Math.random() * pool.length) | 0]; step(m.x, m.y, m.w * 0.5); }
+            B.n = Math.min(1e6, B.n + 1);
+        };
+        const remember = s => { B.mem.push(s); if (B.mem.length > MEM_MAX) B.mem.splice(0, B.mem.length - MEM_MAX); };
+
+        /* ---------- observação da sessão de leitura ---------- */
+        let S = null;
+        const begin = () => {
+            if (S) end('');
+            try {
+                const x = features();
+                S = { t0: Date.now(), x, p: B.n >= 5 ? predict(x) : null, ctx: ctxOf(), m: (cfg.manga ? cfg.methodM : cfg.method) || '',
+                    wk: String(workKey() || '').slice(0, 80), pg: 0, ch: 0, st: 0, rc: 0, tc: 0, er0: ERRS.length };
+            } catch (e) { S = null; logErr('cltizinha.begin', e); }
+        };
+        const ev = k => {
+            if (!S) return;
+            if (k === 'page') S.pg = Math.min(5000, S.pg + 1);
+            else if (k === 'chap') S.ch = Math.min(500, S.ch + 1);
+            else if (k === 'stuck') S.st = Math.min(500, S.st + 1);
+            else if (k === 'rec') S.rc = Math.min(500, S.rc + 1);
+            else if (k === 'touch') S.tc = Math.min(5000, S.tc + 1);
+        };
+        const endKind = msg => {
+            const t = String(msg || '');
+            if (/Erro interno/i.test(t)) return 'err';
+            if (/N[aã]o consegui avan[cç]ar/i.test(t)) return 'fail';
+            if (/Fim, mas/i.test(t)) return 'nav';
+            if (/^✓/.test(t)) return 'ok';
+            return 'user';
+        };
+        // Converte o que aconteceu em uma nota de 0 a 1 (regra fixa e documentada, não inventada pela rede).
+        const scoreOf = r => {
+            let y;
+            if (r.end === 'ok') y = 1;
+            else if (r.end === 'nav') y = 0.75;
+            else if (r.end === 'fail' || r.end === 'err') y = 0;
+            else y = r.st === 0 ? 1 : (r.st <= 2 ? (r.rc >= r.st ? 0.75 : 0.5) : 0.2);
+            if (r.st / Math.max(1, r.pg) > 0.2) y = Math.min(y, 0.3);
+            if (r.tc / Math.max(1, r.sec / 60) > 2) y *= 0.7;      // muitos toques: o usuário precisou intervir
+            if (r.er > 0) y = Math.min(y, 0.5);
+            return clamp(y, 0, 1);
+        };
+        const end = msg => {
+            if (!S) return;
+            const r = S; S = null;
+            try {
+                r.sec = Math.round((Date.now() - r.t0) / 1000);
+                r.end = endKind(msg);
+                r.er = Math.max(0, ERRS.length - r.er0);
+                if (r.sec < MIN_SEC || (r.pg < MIN_PAGES && r.end !== 'fail' && r.end !== 'err')) {
+                    log(`Sessão de ${r.sec}s e ${r.pg} pág. ignorada: poucos dados para aprender com segurança.`); paint(); return;
+                }
+                const dk = dkey();
+                if (B.day.k !== dk) B.day = { k: dk, n: 0 };
+                if (B.day.n >= DAY_CAP) { log('Limite diário de aprendizado atingido; sessão não usada no treino (proteção contra excesso).'); paint(); return; }
+                B.day.n++;
+                const y = scoreOf(r);
+                // Avaliação honesta: a previsão foi feita ANTES da sessão, sem conhecer o resultado.
+                if (r.p != null) { B.evals.push({ p: r.p, y: y >= 0.5 ? 1 : 0, t: Date.now() }); if (B.evals.length > EVAL_MAX) B.evals.shift(); }
+                const s = { x: r.x, y, w: 1, t: Date.now(), src: 'auto', ctx: r.ctx, m: r.m, wk: r.wk, pg: r.pg, ch: r.ch, st: r.st, rc: r.rc, tc: r.tc, er: r.er, sec: r.sec, end: r.end };
+                remember(s); train(s);
+                const tag = y >= 0.75 ? 'boa' : (y >= 0.5 ? 'regular' : 'ruim');
+                log(`Sessão ${tag} (${ctxKey(r.ctx)}): ${r.pg} pág., ${r.st} travamento(s), ${r.rc} recuperação(ões), ${r.tc} toque(s), ${fmtT(r.sec)}. Treinei a rede com nota ${Math.round(y * 100)}%.`);
+                analyze(true);
+            } catch (e) { logErr('cltizinha.end', e); }
+            save(); paint();
+        };
+        // Toques do usuário na página durante a leitura automática (fora do painel) = sinal de intervenção.
+        try {
+            document.addEventListener('pointerdown', e => {
+                if (!S || !running) return;
+                const p = $('ink-panel'); if (p && p.contains(e.target)) return;
+                ev('touch');
+            }, true);
+        } catch (e) { }
+
+        /* ---------- avaliação explícita (👍/👎) ---------- */
+        const learn = target => {
+            const x = features(), now = Date.now();
+            // Cliques repetidos na mesma configuração em 2 min substituem a avaliação anterior (evita exagero).
+            const same = B.mem.findIndex(m => m.src === 'user' && now - m.t < 120000 && m.x.every((v, i) => v === x[i]));
+            const s = { x, y: target ? 1 : 0, w: 2, t: now, src: 'user', ctx: ctxOf(), m: (cfg.manga ? cfg.methodM : cfg.method) || '', wk: String(workKey() || '').slice(0, 80) };
+            if (same >= 0) { B.mem.splice(same, 1); log('Avaliação repetida: substituí a anterior em vez de contar duas vezes.'); }
+            remember(s); train(s);
+            log(`Você avaliou ${ctxKey(s.ctx)} como ${target ? '👍 funcionou' : '👎 não funcionou'}. Treinei a rede (peso 2).`);
+            analyze(true); save(); paint();
+        };
+
+        /* ---------- precisão ---------- */
+        const accuracy = () => {
+            const E = B.evals; if (E.length < MIN_ACC) return null;
+            let hit = 0, brier = 0, pos = 0;
+            E.forEach(e => { hit += ((e.p >= 0.5 ? 1 : 0) === e.y) ? 1 : 0; brier += (e.p - e.y) ** 2; pos += e.y; });
+            const base = Math.max(pos, E.length - pos) / E.length;   // acerto de quem sempre chuta o resultado mais comum
+            return { n: E.length, acc: hit / E.length, brier: brier / E.length, base };
+        };
+
+        /* ---------- reconhecimento de padrões e problemas ---------- */
+        const autoMem = () => B.mem.filter(m => m.src === 'auto');
+        const rate = arr => arr.length ? arr.reduce((a, m) => a + (m.y >= 0.5 ? 1 : 0), 0) / arr.length : 0;
+        const pct = v => Math.round(v * 100) + '%';
+        const groupBy = (arr, f) => { const g = {}; arr.forEach(m => { const k = f(m); if (k) (g[k] = g[k] || []).push(m); }); return g; };
+        const sameCtx = (m, c) => m.ctx && m.ctx.mode === c.mode && m.ctx.dev === c.dev && !!m.ctx.voice === !!c.voice;
+        let problems = [];
+        const recentlyClosed = id => B.props.some(p => p.id === id && (p.state === 'applied' || ((p.state === 'discarded' || p.state === 'undone') && Date.now() - p.t < 7 * 864e5)));
+        const findProp = id => B.props.find(p => p.id === id && (p.state === 'open' || p.state === 'tested'));
+
+        function analyze(quiet) {
+            const A = autoMem(), found = [];
+            // 1) Travamentos por contexto (modo + aparelho + voz)
+            const byCtx = groupBy(A, m => m.ctx ? ctxKey(m.ctx) : '');
+            Object.keys(byCtx).forEach(k => {
+                const g = byCtx[k]; if (g.length < MIN_GROUP) return;
+                const pages = g.reduce((a, m) => a + m.pg, 0), stucks = g.reduce((a, m) => a + m.st, 0);
+                const fails = g.filter(m => m.end === 'fail' || m.end === 'err').length;
+                const per100 = stucks / Math.max(1, pages) * 100;
+                if (fails / g.length >= 0.34 || per100 >= 8) {
+                    const c = g[g.length - 1].ctx, causes = [], fixes = [];
+                    const failing = g.filter(m => m.st > 0 || m.end === 'fail');
+                    const meth = groupBy(failing, m => m.m || '');
+                    const topM = Object.keys(meth).sort((a, b) => meth[b].length - meth[a].length)[0];
+                    if (topM && meth[topM].length >= 2) {
+                        causes.push(`O gesto aprendido "${topM}" aparece em ${meth[topM].length} de ${failing.length} sessões com problema.`);
+                        const mk = g[g.length - 1].x[1] >= 0.5 ? 'methodM' : 'method';
+                        if ((cfg[mk] || '') === topM) fixes.push({ kind: 'forget', title: `Reaprender o gesto de avanço (${c.mode})`, change: { type: 'cfg', key: mk, to: '', label: `Gesto aprendido (${c.mode})` } });
+                    }
+                    if (cfg.retryStuck === false) { causes.push('A recuperação automática ao travar está desligada.'); fixes.push({ kind: 'retry', title: 'Ligar recuperação ao travar', change: { type: 'cfg', key: 'retryStuck', to: true, label: 'Recuperação ao travar' } }); }
+                    if (c.dev === 'celular' && !isPerf()) {
+                        const lightOk = g.filter(m => m.x[7] === 1), heavy = g.filter(m => m.x[7] === 0);
+                        causes.push(`No celular o modo leve está desligado${lightOk.length ? ` (com ele: ${pct(rate(lightOk))} boas em ${lightOk.length})` : ''}; o site pode demorar a responder aos gestos.`);
+                        if (heavy.length) fixes.push({ kind: 'perf', title: 'Ativar modo leve no celular', change: { type: 'cfg', key: 'perf', to: true, label: 'Modo leve' } });
+                    }
+                    if (!causes.length) causes.push('Não encontrei uma causa clara nos dados; pode ser mudança no site. Copie o relatório para análise do código.');
+                    found.push({ id: 'stuck:' + k, title: `Leitura trava em ${k}`, evid: `${g.length} sessões · ${fails} falharam · ${per100.toFixed(1)} travamentos a cada 100 páginas`, causes, fixes, ctx: c });
+                }
+            });
+            // 2) Usuário precisa intervir (muitos toques) → leitura rápida demais
+            const auto = A.filter(m => m.ctx && !m.ctx.voice && m.sec >= 60);
+            const byWork = groupBy(auto, m => m.wk || '');
+            Object.keys(byWork).forEach(wk => {
+                const g = byWork[wk]; if (g.length < MIN_GROUP) return;
+                const tpm = g.reduce((a, m) => a + m.tc, 0) / Math.max(1, g.reduce((a, m) => a + m.sec, 0) / 60);
+                if (tpm < 1.5) return;
+                const w = cfg.works[wk], sp = (w && w.speed) || cfg.speed || 1;
+                const i = SPEEDS.indexOf(sp), to = i > 0 ? SPEEDS[i - 1] : null;
+                const fixes = to ? [{ kind: 'wspeed', title: 'Reduzir a velocidade só nesta obra', change: { type: 'work', work: wk, key: 'speed', to, label: `Velocidade em ${wk.split('/').pop() || wk}` } }] : [];
+                found.push({ id: 'touch:' + wk, title: `Você interrompe muito em ${wk.split('/').pop() || wk}`, evid: `${g.length} sessões · ${tpm.toFixed(1)} toques por minuto`,
+                    causes: ['Muitos toques durante a leitura automática costumam indicar que os balões passam rápido demais para essa obra.'], fixes });
+            });
+            const tAll = auto.length >= 5 ? auto.reduce((a, m) => a + m.tc, 0) / Math.max(1, auto.reduce((a, m) => a + m.sec, 0) / 60) : 0;
+            if (tAll >= 1.5 && (cfg.dwellMul || 1) < 2) {
+                const to = Math.min(2, Math.round(((cfg.dwellMul || 1) + 0.25) * 100) / 100);
+                found.push({ id: 'touch:global', title: 'Interrupções frequentes em várias leituras', evid: `${auto.length} sessões · ${tAll.toFixed(1)} toques por minuto`,
+                    causes: ['O tempo entre balões pode estar curto para o seu ritmo em geral.'], fixes: [{ kind: 'dwell', title: 'Aumentar o tempo entre balões', change: { type: 'cfg', key: 'dwellMul', to, label: 'Tempo entre balões' } }] });
+            }
+            // 3) Próximo capítulo não encontrado (precisa de código: só relata)
+            const nav = A.filter(m => m.end === 'nav');
+            if (nav.length >= MIN_GROUP) found.push({ id: 'nav', title: 'Próximo capítulo não encontrado', evid: `${nav.length} sessões terminaram assim`, causes: ['O botão de próximo capítulo do site pode ter mudado. Isso exige alteração de código, que não faço sozinha.'], fixes: [] });
+            // 4) Erros internos
+            const errs = A.filter(m => m.er > 0);
+            if (errs.length >= MIN_GROUP) {
+                const where = [...new Set(ERRS.slice(-5).map(e => e.onde))].join(', ') || 'não registrado nesta página';
+                found.push({ id: 'err', title: 'Erros internos durante a leitura', evid: `${errs.length} sessões com erro · locais recentes: ${where}`, causes: ['Erro no código do Ink ou mudança no site. Use "Copiar relatório" e envie para correção.'], fixes: [] });
+            }
+            problems = found;
+            // Laboratório: cada solução vira uma proposta (uma por vez, individual)
+            found.forEach(pb => pb.fixes.forEach(f => {
+                const id = pb.id + '>' + f.kind;
+                if (findProp(id) || recentlyClosed(id) || getVal(f.change) === f.change.to) return;
+                B.props.push({ id, state: 'open', t: Date.now(), problem: pb.title, evid: pb.evid, causes: pb.causes.slice(0, 3), title: f.title, change: f.change, ctx: pb.ctx || null });
+                log(`Problema detectado: ${pb.title} (${pb.evid}). Preparei a proposta "${f.title}".`);
+            }));
+            if (B.props.length > 30) B.props.splice(0, B.props.length - 30);
+            if (!quiet) log(`Análise manual: ${found.length} problema(s) com dados suficientes.`);
+            followUp();
+            save();
+            return found;
+        }
+
+        /* ---------- leitura/escrita de configurações (lista fechada) ---------- */
+        const ALLOWED = { retryStuck: 1, perf: 1, dwellMul: 1, method: 1, methodM: 1 };
+        const getVal = ch => { if (ch.type !== 'work') return cfg[ch.key]; const w = cfg.works[ch.work]; return (w && w[ch.key] != null) ? w[ch.key] : cfg.speed; };
+        const fmtV = (ch, v) => ch.key === 'dwellMul' ? (num(v, 1) + '×') : ch.key === 'speed' ? (v + '×') :
+            typeof v === 'boolean' ? (v ? 'ligado' : 'desligado') : v == null ? 'automático' : (v === '' ? '(esquecido)' : String(v));
+        const setVal = (ch, v) => {
+            if (ch.type === 'work') {
+                if (ch.key !== 'speed' || !SPEEDS.includes(v)) throw new Error('valor fora da lista permitida');
+                const w = cfg.works[ch.work] || (cfg.works[ch.work] = { speed: cfg.speed, manga: !!cfg.manga, vert: !!cfg.vert });
+                w.speed = v; w.t = Date.now();
+                if (workKey() === ch.work) cfg.speed = v;
+            } else {
+                if (!ALLOWED[ch.key]) throw new Error('configuração fora da lista permitida');
+                cfg[ch.key] = v;
+                if (ch.key === 'method' || ch.key === 'methodM') smoothOff = false;
+            }
+            saveCfg(); try { refreshPanel(); } catch (e) { }
+        };
+
+        /* ---------- teste sem prejudicar a leitura ---------- */
+        function test(p) {
+            const ch = p.change, cur = getVal(ch), A = autoMem();
+            const out = { t: Date.now(), lines: [], verdict: 'inconclusiva' };
+            // a) simulação na rede: mesmas sessões, só trocando a configuração proposta
+            const idx = { dwellMul: 6, perf: 7, retryStuck: 8, method: 9, methodM: 9, speed: 5 }[ch.key];
+            const enc = v => ch.key === 'dwellMul' ? clamp((num(v, 1) - 0.5) / 1.5, 0, 1) : ch.key === 'speed' ? clamp(num(v, 1) / 6, 0, 1) :
+                (ch.key === 'method' || ch.key === 'methodM') ? (v ? 1 : 0) : (v ? 1 : 0);
+            let base = A.filter(m => !p.ctx || sameCtx(m, p.ctx));
+            if (ch.type === 'work') base = A.filter(m => m.wk === ch.work);
+            let delta = null;
+            if (B.n >= MIN_EXPLAIN && base.length >= MIN_GROUP && idx != null) {
+                let sa = 0, sb = 0;
+                base.forEach(m => { const xa = m.x.slice(), xb = m.x.slice(); xa[idx] = enc(cur); xb[idx] = enc(ch.to); sa += predict(xa); sb += predict(xb); });
+                delta = (sb - sa) / base.length;
+                out.lines.push(`Simulação na rede (${base.length} sessões reais, só trocando a configuração): ${pct(sa / base.length)} → ${pct(sb / base.length)} de chance de leitura sem problemas. É uma estimativa, não um teste real.`);
+            } else out.lines.push(`Simulação na rede: dados insuficientes (a rede tem ${B.n} treino(s) e há ${base.length} sessão(ões) nesse contexto; preciso de ${MIN_EXPLAIN} e ${MIN_GROUP}).`);
+            if (ch.key === 'method' || ch.key === 'methodM') {
+                out.lines.push('Observação: "esquecer o gesto" só faz o Ink testar os gestos de novo na próxima leitura; o efeito real só aparece depois de aplicar.');
+            }
+            // b) histórico real: sessões que já usaram o valor proposto vs o atual
+            if (idx != null && ch.type !== 'work') {
+                const withNew = base.filter(m => Math.abs(m.x[idx] - enc(ch.to)) < 0.05), withCur = base.filter(m => Math.abs(m.x[idx] - enc(cur)) < 0.05);
+                if (withNew.length >= MIN_GROUP && withCur.length >= MIN_GROUP) {
+                    out.lines.push(`Histórico real: com o valor proposto ${pct(rate(withNew))} boas (${withNew.length} sessões) · com o atual ${pct(rate(withCur))} (${withCur.length}).`);
+                    const hd = rate(withNew) - rate(withCur);
+                    delta = delta == null ? hd : (delta + hd) / 2;
+                } else out.lines.push(`Histórico real: ainda não há sessões suficientes com os dois valores (${withNew.length} com o proposto, ${withCur.length} com o atual).`);
+            }
+            if (delta != null) out.verdict = delta > 0.03 ? 'promissora' : (delta < -0.03 ? 'piora' : 'inconclusiva');
+            out.lines.push('Nada foi alterado na leitura durante o teste.');
+            p.test = out; p.state = 'tested';
+            log(`Teste de "${p.title}": ${out.verdict}${delta != null ? ` (${delta >= 0 ? '+' : ''}${Math.round(delta * 100)} pontos)` : ''}.`);
+            save(); paint();
+        }
+
+        /* ---------- autorização obrigatória ---------- */
+        function authorize(p) {
+            const ch = p.change, cur = getVal(ch);
+            if (cur === ch.to) { p.state = 'discarded'; p.t = Date.now(); log(`"${p.title}" já estava com o valor proposto; proposta encerrada.`); save(); paint(); return; }
+            if (p.state !== 'tested') { setStatus('🧪 Teste a melhoria antes de autorizar.'); return; }
+            const warn = p.test && p.test.verdict === 'piora' ? '\n⚠ O teste indicou que pode PIORAR.' : (p.test && p.test.verdict === 'inconclusiva' ? '\n⚠ O teste foi inconclusivo.' : '');
+            const msg = `Autorizar esta atualização?\n\n${p.title}\n${ch.label}: ${fmtV(ch, cur)} → ${fmtV(ch, ch.to)}\n\nSó isto será alterado, neste aparelho. Nenhum código é modificado ou publicado. Você pode desfazer depois.${warn}`;
+            if (!confirm(msg)) { log(`Atualização "${p.title}" não autorizada.`); paint(); return; }
+            try {
+                const A = autoMem(), before = A.filter(m => !p.ctx || sameCtx(m, p.ctx));
+                p.from = cur === undefined ? null : cur;
+                setVal(ch, ch.to);
+                p.state = 'applied'; p.t = Date.now(); p.base = { rate: rate(before), n: before.length };
+                log(`✅ Você autorizou: ${ch.label} ${fmtV(ch, p.from)} → ${fmtV(ch, ch.to)}. Vou comparar as próximas leituras com as anteriores.`);
+                setStatus('✅ Melhoria aplicada com sua autorização.');
+            } catch (e) { logErr('cltizinha.authorize', e); setStatus('⚠ Não consegui aplicar: ' + e.message); }
+            save(); paint();
+        }
+        function undo(p) {
+            if (p.state !== 'applied') return;
+            if (!confirm(`Desfazer "${p.title}"?\n${p.change.label}: ${fmtV(p.change, getVal(p.change))} → ${fmtV(p.change, p.from)}`)) return;
+            try { setVal(p.change, p.from); } catch (e) { setStatus('⚠ ' + e.message); return; }
+            p.state = 'undone'; p.t = Date.now();
+            log(`↩ Desfeito: ${p.change.label} voltou para ${fmtV(p.change, p.from)}.`); save(); paint();
+        }
+        function discard(p) { p.state = 'discarded'; p.t = Date.now(); log(`Proposta "${p.title}" descartada por você (não volto a sugerir por 7 dias).`); save(); paint(); }
+        // Depois de aplicar: compara as sessões seguintes com as anteriores (resultado real, não simulado).
+        function followUp() {
+            B.props.filter(p => p.state === 'applied' && !p.result).forEach(p => {
+                const after = autoMem().filter(m => m.t > p.t && (!p.ctx || sameCtx(m, p.ctx)));
+                if (after.length < MIN_GROUP) return;
+                p.result = { rate: rate(after), n: after.length };
+                const d = p.base && p.base.n ? p.result.rate - p.base.rate : null;
+                log(`Resultado real de "${p.title}": ${pct(p.result.rate)} boas em ${after.length} sessões depois${d != null ? ` vs ${pct(p.base.rate)} em ${p.base.n} antes (${d >= 0 ? '+' : ''}${Math.round(d * 100)} pontos)` : ''}.${d != null && d < -0.1 ? ' Piorou: considere desfazer.' : ''}`);
+            });
+        }
+
+        /* ---------- o que a rede aprendeu (explicação) ---------- */
+        const explain = () => {
+            const M = B.mem.slice(-60);
+            if (B.n < MIN_EXPLAIN || M.length < MIN_EXPLAIN) return [`Ainda não há dados suficientes para explicar padrões (${B.n} treinos e ${M.length} experiências; preciso de ${MIN_EXPLAIN} de cada).`];
+            const out = [];
+            BIN.forEach(i => {
+                const on = M.filter(m => m.x[i] >= 0.5).length, off = M.length - on;
+                if (on < 2 || off < 2) return;
+                let d = 0; M.forEach(m => { const a = m.x.slice(), b = m.x.slice(); a[i] = 1; b[i] = 0; d += predict(a) - predict(b); });
+                d /= M.length;
+                if (Math.abs(d) >= 0.05) out.push({ d, s: `${FEAT[i]}: ${d > 0 ? '+' : ''}${Math.round(d * 100)} pontos na chance de leitura sem problemas (visto em ${on} sessões com e ${off} sem).` });
+            });
+            out.sort((a, b) => Math.abs(b.d) - Math.abs(a.d));
+            const lines = out.slice(0, 4).map(o => o.s);
+            if (!lines.length) lines.push('A rede ainda não encontrou diferenças fortes entre as configurações que você usa.');
+            lines.push('São correlações nos seus dados, não provas de causa.');
+            return lines;
+        };
+
+        /* ---------- interface ---------- */
+        const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
+        const btn = (txt, f, dis) => { const b = el('button', 'ia-chip', txt); b.onclick = guard('cltizinha.ui', f); if (dis) { b.disabled = true; b.style.opacity = '.45'; } return b; };
+        const when = t => { try { const d = new Date(t); return d.toLocaleDateString(undefined, { day: '2-digit', month: '2-digit' }) + ' ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); } catch (e) { return ''; } };
+        const STATE = { open: '🔍 investigada · aguardando teste', tested: '🧪 testada · aguardando sua autorização', applied: '✅ aplicada com sua autorização', undone: '↩ desfeita', discarded: '✕ descartada' };
+        function paint() {
+            const st = $('ink-clt-status'); if (!st) return;
+            const A = autoMem(), U = B.mem.length - A.length;
+            st.textContent = B.n === 0 ? 'Observando. Leia com "Ler sozinho" ou avalie com 👍/👎 para eu começar a aprender.' :
+                B.n < MIN_EXPLAIN ? `Aprendendo: ${B.n} treino(s). Preciso de pelo menos ${MIN_EXPLAIN} para reconhecer padrões com alguma confiança.` :
+                `Para a configuração atual, estimo ${pct(predict(features()))} de chance de leitura sem problemas (${ctxKey(ctxOf())}).`;
+            const c = $('ink-clt-count');
+            if (c) c.textContent = `${B.mem.length} experiência(s) na memória (${A.length} de leituras reais, ${U} avaliações suas) · ${B.n} treino(s) · ${S ? 'observando esta sessão…' : 'tudo salvo só neste aparelho'}`;
+            const ac = $('ink-clt-acc');
+            if (ac) {
+                const a = accuracy();
+                ac.textContent = a ? `🎯 Precisão: ${pct(a.acc)} de acerto em ${a.n} previsões feitas antes da leitura (chutar sempre o mais comum daria ${pct(a.base)}) · erro de Brier ${a.brier.toFixed(2)}.` :
+                    `🎯 Precisão: aparece após ${MIN_ACC} leituras avaliadas (agora: ${B.evals.length}).`;
+            }
+            const lab = $('ink-clt-lab');
+            if (lab) {
+                lab.textContent = '';
+                const show = B.props.filter(p => p.state === 'open' || p.state === 'tested' || (p.state === 'applied' && Date.now() - p.t < 30 * 864e5)).slice(-6).reverse();
+                if (!show.length) lab.appendChild(el('div', 'ia-mstat', 'Nenhuma melhoria proposta. Preciso de pelo menos 3 sessões parecidas com o mesmo problema para propor algo.'));
+                show.forEach(p => {
+                    const box = el('div', 'ia-statbox'), ch = p.change;
+                    box.appendChild(el('b', '', '💡 ' + p.title));
+                    box.appendChild(el('div', '', `Problema: ${p.problem} (${p.evid})`));
+                    (p.causes || []).forEach(x => box.appendChild(el('div', '', '• Causa provável: ' + x)));
+                    box.appendChild(el('div', '', `Mudança exata: ${ch.label}: ${fmtV(ch, p.state === 'applied' ? p.from : getVal(ch))} → ${fmtV(ch, ch.to)}`));
+                    box.appendChild(el('div', '', 'Estado: ' + (STATE[p.state] || p.state)));
+                    if (p.test) { box.appendChild(el('div', '', `Teste (${when(p.test.t)}): ${p.test.verdict}`)); p.test.lines.forEach(x => box.appendChild(el('div', 'ia-mstat', x))); }
+                    if (p.state === 'applied') box.appendChild(el('div', 'ia-mstat', p.result ? `Resultado real: ${pct(p.result.rate)} boas em ${p.result.n} sessões depois · antes ${p.base && p.base.n ? pct(p.base.rate) + ' em ' + p.base.n : 'sem dados'}.` : 'Aguardando 3 leituras para medir o resultado real.'));
+                    const row = el('div', 'ia-row');
+                    if (p.state === 'open' || p.state === 'tested') {
+                        row.append(btn('🧪 Testar melhoria', () => test(p)), btn('✅ Autorizar atualização', () => authorize(p), p.state !== 'tested'), Object.assign(btn('✕', () => discard(p)), { title: 'Descartar proposta' })); row.lastChild.style.flex = '0 0 44px';
+                    } else if (p.state === 'applied') row.append(btn('↩ Desfazer', () => undo(p)));
+                    box.appendChild(row); lab.appendChild(box);
+                });
+            }
+            const pr = $('ink-clt-problems');
+            if (pr) {
+                pr.textContent = '';
+                if (!problems.length) pr.textContent = A.length < MIN_GROUP ? `Poucas leituras registradas (${A.length}). Continue lendo para eu ter o que analisar.` : 'Nenhum problema recorrente encontrado nas leituras registradas.';
+                problems.forEach(pb => { pr.appendChild(el('b', '', '⚠ ' + pb.title)); pr.appendChild(el('div', 'ia-mstat', pb.evid + (pb.fixes.length ? '' : ' · sem ajuste automático seguro: precisa de correção no código'))); });
+            }
+            const le = $('ink-clt-learned');
+            if (le) { le.textContent = ''; explain().forEach(s => le.appendChild(el('div', '', '• ' + s))); }
+            const lg = $('ink-clt-log');
+            if (lg) {
+                lg.textContent = '';
+                if (!B.log.length) lg.textContent = 'Sem registros ainda.';
+                B.log.slice(-15).reverse().forEach(l => lg.appendChild(el('div', '', `${when(l.t)} · ${l.s}`)));
+            }
+        }
+        function report() {
+            const a = accuracy();
+            const lines = [`Ink ${VERSION} · relatório da Cltizinha · ${new Date().toISOString()}`,
+                `Treinos: ${B.n} · memória: ${B.mem.length} · precisão: ${a ? pct(a.acc) + ` em ${a.n} (base ${pct(a.base)})` : 'dados insuficientes'}`,
+                '', 'Problemas:', ...(problems.length ? problems.map(p => `- ${p.title} (${p.evid}) · ${p.causes.join(' ')}`) : ['- nenhum']),
+                '', 'Propostas:', ...(B.props.length ? B.props.map(p => `- [${p.state}] ${p.title}: ${p.change.label} → ${fmtV(p.change, p.change.to)}${p.test ? ' · teste: ' + p.test.verdict : ''}`) : ['- nenhuma']),
+                '', 'O que aprendi:', ...explain().map(s => '- ' + s),
+                '', 'Últimas leituras:', ...autoMem().slice(-10).map(m => `- ${ctxKey(m.ctx)} · ${m.pg} pág · ${m.st} trav · ${m.rc} rec · ${m.tc} toques · ${m.sec}s · fim=${m.end} · nota ${Math.round(m.y * 100)}%`)];
+            copyText(lines.join('\n')).then(ok => setStatus(ok ? '📋 Relatório da Cltizinha copiado (sem enviar nada para a internet).' : '⚠ Não consegui copiar o relatório'));
+        }
+        const reset = () => { B = fresh(); problems = []; S = null; log('Aprendizado reiniciado por você.'); save(); paint(); };
+        try { analyze(true); } catch (e) { logErr('cltizinha.analyze', e); }
+        return { learn, reset, paint, begin, ev, end, scan: () => { analyze(false); paint(); setStatus(`🔎 Cltizinha analisou ${autoMem().length} leitura(s): ${problems.length} problema(s) recorrente(s).`); }, report };
     })();
 
     /* ================================================================== *
@@ -3869,16 +4292,35 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
   </div>
 
   <div class="ia-pane hide" data-pane="ai">
-    <div class="ia-sec">🧠 Cltizinha · cérebro local</div>
-    <div class="ia-statbox" id="ink-clt-status" aria-live="polite">Estou começando a aprender com suas avaliações.</div>
+    <div class="ia-sec">🧠 Cltizinha · aprendizado local</div>
+    <div class="ia-statbox" id="ink-clt-status" aria-live="polite">Observando.</div>
+    <div class="ia-mstat" id="ink-clt-count"></div>
+    <div class="ia-mstat" id="ink-clt-acc"></div>
     <div class="ia-sec">Como foi esta configuração de leitura?</div>
     <div class="ia-row">
       <button class="ia-chip" id="ink-clt-good">👍 Funcionou</button>
       <button class="ia-chip" id="ink-clt-bad">👎 Não funcionou</button>
     </div>
+    <div class="ia-sec">🔬 Laboratório de melhorias</div>
+    <div id="ink-clt-lab"></div>
+    <div class="ia-row">
+      <button class="ia-chip" id="ink-clt-scan">🔎 Analisar agora</button>
+      <button class="ia-chip" id="ink-clt-copy">📋 Copiar relatório</button>
+    </div>
+    <details class="ia-fold">
+      <summary>⚠ Problemas detectados</summary>
+      <div class="ia-statbox" id="ink-clt-problems"></div>
+    </details>
+    <details class="ia-fold">
+      <summary>💡 O que aprendi</summary>
+      <div class="ia-statbox" id="ink-clt-learned"></div>
+    </details>
+    <details class="ia-fold">
+      <summary>📜 Histórico de aprendizado</summary>
+      <div class="ia-statbox" id="ink-clt-log" style="max-height:220px;overflow:auto"></div>
+    </details>
     <div class="ia-row"><button class="ia-chip" id="ink-clt-reset">♻ Reiniciar aprendizado</button></div>
-    <div class="ia-mstat" id="ink-clt-count">0 avaliações · aprendizado salvo neste aparelho</div>
-    <div class="ia-mstat">A rede aprende padrões a partir das suas avaliações. Ela não muda a leitura nem publica código sozinha.</div>
+    <div class="ia-mstat">Ela aprende só com o que acontece neste aparelho e não envia dados. Pode analisar e propor, mas só muda uma configuração quando você aperta "Autorizar atualização". Ela não altera nem publica código; as atualizações do Ink continuam pelo botão 🔄.</div>
   </div>
 
   <div class="ia-pane" data-pane="read">
@@ -4122,7 +4564,9 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         $('ink-upd-chk').onclick = () => checkUpdate(true);
         $('ink-clt-good').onclick = () => { Cltizinha.learn(1); setStatus('🧠 Cltizinha aprendeu: esta configuração funcionou.'); };
         $('ink-clt-bad').onclick = () => { Cltizinha.learn(0); setStatus('🧠 Cltizinha aprendeu: esta configuração não funcionou.'); };
-        $('ink-clt-reset').onclick = () => { if (confirm('Apagar o aprendizado local da Cltizinha?')) { Cltizinha.reset(); setStatus('Aprendizado da Cltizinha reiniciado.'); } };
+        $('ink-clt-reset').onclick = () => { if (confirm('Apagar o aprendizado local da Cltizinha (rede, memória, propostas e histórico)?')) { Cltizinha.reset(); setStatus('Aprendizado da Cltizinha reiniciado.'); } };
+        $('ink-clt-scan').onclick = () => Cltizinha.scan();
+        $('ink-clt-copy').onclick = () => Cltizinha.report();
         $('ink-news-btn').onclick = () => openNews();
         $('ink-min').onclick = () => { cfg.min = !cfg.min; saveCfg(); applyMin(); };
         $$('[data-tab]', u).forEach(b => b.onclick = () => { cfg.tab = b.dataset.tab; saveCfg(); applyTab(); });
