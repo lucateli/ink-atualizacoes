@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.30.6
+// @version      4.30.7
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.30.6';
+    window.__inkState.version = '4.30.7';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.30.6';
+    const VERSION = '4.30.7';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -4695,7 +4695,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
             if (!source.includes('/*INK_EOF*/')) throw new Error('O arquivo do GitHub parece incompleto; análise cancelada.');
             const version = (source.match(/@version\s+([0-9.]+)/) || [,'desconhecida'])[1];
             const catalog = [];
-            const decl = /(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(|(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/g;
+            const decl = /(?:async\\s+)?function\\s+([A-Za-z_$][\\w$]*)\\s*\\(|(?:const|let)\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*(?!\\(\\s*\\()\\s*(?:async\\s*)?(?:\\([^)]*\\)|[A-Za-z_$][\\w$]*)\\s*=>/g;
             const seen = new Set();
             let m;
             while ((m = decl.exec(source))) {
@@ -4718,9 +4718,22 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
             const chunkSize = 1250;
             if (listRequest) {
                 const pageItems = catalog.slice((listPage - 1) * listPageSize, listPage * listPageSize);
-                context += '\nINVENTÁRIO DE DECLARAÇÕES DO GITHUB v' + version + ' | ' + catalog.length + ' funções únicas | página ' + listPage + '/' + listPages + ':\n';
+                context += '\nINVENTÁRIO DE DECLARAÇÕES DO GITHUB v' + version + ' | ' + catalog.length + ' identificadores únicos | página ' + listPage + '/' + listPages + ':\n';
                 context += pageItems.map(x => x.name + '(L' + x.line + ')').join(', ');
-                context += '\nSomente declarações encontradas no arquivo contam. Chamadas como objeto.metodo() e nomes apenas citados não são declarações. Para continuar: "lista de funções parte ' + Math.min(listPage + 1, listPages) + ' de ' + listPages + '".';
+                context += '\nNão apresente esta página como inventário completo quando houver mais páginas. Informe explicitamente página ' + listPage + '/' + listPages + ' e ofereça a continuação "lista de funções parte ' + Math.min(listPage + 1, listPages) + ' de ' + listPages + '". setTimeout e setInterval são declarações arrow se const/let os declarar; SAFE é uma constante IIFE, não uma função.';
+                if (mentioned.length) {
+                    for (const item of mentioned.slice(0, 3)) {
+                        const found = cltizinhaFindFunction(source, item.name);
+                        if (!found) {
+                            context += '\nDECLARAÇÃO ' + item.name + ' (L' + item.line + '): identificador catalogado, mas não foi possível delimitar o corpo; não invente.';
+                            continue;
+                        }
+                        const totalParts = Math.max(1, Math.ceil(found.code.length / chunkSize));
+                        const piece = found.code.slice(0, chunkSize);
+                        context += '\nCÓDIGO-FONTE GITHUB v' + version + ' | ' + item.name + ' | linha ' + item.line + ' | parte 1/' + totalParts + ' | ' + (found.complete ? 'delimitação concluída' : 'delimitação incompleta') + ':\n' + piece;
+                    }
+                }
+                context += '\nSomente declarações encontradas no arquivo contam. Chamadas como objeto.metodo() e nomes apenas citados não são declarações.';
             } else if (mentioned.length) {
                 const requested = mentioned.slice(0, 2);
                 for (const item of requested) {
@@ -4742,7 +4755,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                 context += '\nPara listar, peça "liste as funções declaradas" (resultado paginado).';
             }
             context += '\nREGRAS: use somente o trecho-fonte anexado; não diga que recebeu funções não exibidas; diferencie código completo de parte; não invente evidências nem afirme testes não executados; não altere nem publique.';
-            return context.slice(0, 2200);
+            return context.slice(0, 6800);
         }
         const sendCltCommand = guard('cltizinha.command', async () => {
             const value = String(cltCommandInput.value || '').trim();
@@ -4762,7 +4775,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
             try {
                 cltCommandResult.textContent = '🧠 Cltizinha está reunindo o diagnóstico e os trechos do código...';
                 const context = await cltizinhaBuildContext(value);
-                const message = (value.slice(0, 600) + '\n\n' + context).slice(0, 2800);
+                const message = (value.slice(0, 600) + '\n\n' + context).slice(0, 7400);
                 const response = await fetch(CLTIZINHA_API, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
