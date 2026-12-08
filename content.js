@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.44.0
+// @version      4.45.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.44.0';
+    window.__inkState.version = '4.45.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.44.0';
+    const VERSION = '4.45.0';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3537,6 +3537,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.45.0", "d": "2026-12-08", "t": ["Remove o botão manual antigo de reparo de mangás/HQs: o Bubble Zoom e o reparo automático já são executados pela Cltizinha"] },
         { "v": "4.44.0", "d": "2026-12-08", "t": ["Bubble Zoom é ativado automaticamente ao abrir um capítulo", "Reparo automático dos balões na página atual e a cada mudança de página, sem varrer o capítulo inteiro", "Coordenação entre guias: só executa quando há uma única guia do Ink aberta; pausa se outra guia aparecer e retoma quando restar uma", "A rotina continua elegível em segundo plano, respeitando a limitação de suspensão de abas do navegador"] },
         { "v": "4.43.0", "d": "2026-12-08", "t": ["Base de conhecimento sobre mangá, manhwa, manhua, webtoon, Turma da Mônica Jovem e HQ ocidental", "Orienta direção de leitura, quadros, balões, páginas duplas, rolagem vertical e onomatopeias sem tratar convenções como regras absolutas", "Inclui o conhecimento no diagnóstico manual e evita inferir páginas ausentes sem evidência"] },
         { "v": "4.42.0", "d": "2026-12-08", "t": ["Reorganização manual de páginas do capítulo quando há numeração explícita, única e uma lista isolada de imagens", "Mostra prévia e pede confirmação antes de mudar a ordem", "Não tenta adivinhar a sequência, não remove nem cria páginas; se a estrutura não for segura, apenas informa"] },
@@ -5047,7 +5048,6 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
       <div class="ia-progress-track"><div class="ia-progress-fill" id="ink-progress-fill"></div></div>
     </div>
     <button class="ia-go" id="ink-go">${ICO.play}<span>Ler sozinho</span></button>
-    <div class="ia-row"><button class="ia-chip" id="ink-comics-repair" type="button" style="width:100%;min-height:44px;border:1px solid #8b7cff;color:#e8e5ff;font-weight:800">🛠 Reparar mangá / HQ</button></div>
     <div class="ia-row"><button class="ia-chip" id="ink-prep" title="Arruma e salva as bolhas de todas as páginas">🧰 Preparar capítulo</button></div>
     <div class="ia-row" id="ink-tmj-row" hidden><button class="ia-chip" id="ink-tmj-sort" title="Organiza e salva automaticamente todas as páginas do capítulo com a ordem Turma da Mônica Jovem" style="background:#168c73;color:#fff;font-weight:800">⚡ TMJ automático · capítulo inteiro</button></div>
     <div id="ink-tmj-status" style="font-size:.85em;line-height:1.35;color:#8fd9c1"></div>
@@ -5260,7 +5260,6 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         $('ink-go').onclick = () => { if (Prep.on) setStatus('⚠ Espere o preparo terminar ou pare-o'); else if (running) stop('Parado.'); else mainLoop(); };
         $('ink-mini-go').onclick = $('ink-go').onclick;
         $('ink-prep').onclick = () => Prep.start();
-        $('ink-comics-repair').onclick = guard('reparo-manga-hq', repairComicImages);
         $('ink-prep-go').onclick = () => Prep.start(true);
         $('ink-tmj-sort').onclick = () => {
             const b = $('ink-tmj-sort');
