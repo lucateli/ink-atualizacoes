@@ -4811,7 +4811,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             } catch (e) { return { runs: [] }; }
         };
         const save = data => { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) { } };
-        const INPUTS = 6, HIDDEN = 8, ARCH = 'clt-mlp-6x8x1-v1';
+        const INPUTS = 6, HIDDEN = 100, ARCH = 'clt-mlp-6x100x1-v1';
         const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Number(v) || 0));
         const sigmoid = x => 1 / (1 + Math.exp(-clamp(x, -30, 30)));
         function freshModel() {
@@ -4826,6 +4826,18 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
                 Array.isArray(m.b1) && m.b1.length === HIDDEN &&
                 Array.isArray(m.w2) && m.w2.length === HIDDEN && Number.isFinite(m.b2));
         }
+        function migrateModel(m) {
+            if (!m || m.arch !== 'clt-mlp-6x8x1-v1' || !Array.isArray(m.w1) ||
+                m.w1.length !== INPUTS || !m.w1.every(row => Array.isArray(row) && row.length === 8) ||
+                !Array.isArray(m.b1) || m.b1.length !== 8 ||
+                !Array.isArray(m.w2) || m.w2.length !== 8 || !Number.isFinite(m.b2)) return null;
+            const next = freshModel();
+            for (let i=0;i<INPUTS;i++) for (let j=0;j<8;j++) next.w1[i][j] = m.w1[i][j];
+            for (let j=0;j<8;j++) { next.b1[j] = m.b1[j]; next.w2[j] = m.w2[j]; }
+            next.b2 = m.b2;
+            next.trainedSamples = Number.isSafeInteger(m.trainedSamples) ? m.trainedSamples : 0;
+            return next;
+        }
         function forward(m, x) {
             const h = m.b1.map((b,j) => Math.tanh(b + x.reduce((sum,v,i) => sum + v*m.w1[i][j], 0)));
             return { h, y: sigmoid(m.b2 + h.reduce((sum,v,j) => sum + v*m.w2[j], 0)) };
@@ -4833,7 +4845,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
         function trainModel(data) {
             const samples = data.runs.filter(r => r && r.verified && Array.isArray(r.features) &&
                 r.features.length === INPUTS && Number.isFinite(r.target));
-            let m = validModel(data.model) ? data.model : freshModel();
+            let m = validModel(data.model) ? data.model : (migrateModel(data.model) || freshModel());
             for (let epoch=0; epoch<18; epoch++) for (const sample of samples) {
                 const x = sample.features.map(v => clamp(v, 0, 1));
                 const {h,y} = forward(m,x), target = sample.target ? 1 : 0;
@@ -4913,7 +4925,8 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             window.__inkCltNeural = { arch: ARCH, trainedSamples: model.trainedSamples, prediction: model.trainedSamples >= 8 ? prediction : null, model };
         };
         const initial = load();
-        const initialModel = validModel(initial.model) ? initial.model : freshModel();
+        const initialModel = validModel(initial.model) ? initial.model : (migrateModel(initial.model) || freshModel());
+        if (!validModel(initial.model) && migrateModel(initial.model)) { initial.model = initialModel; save(initial); }
         window.__inkCltNeural = { arch: ARCH, trainedSamples: initialModel.trainedSamples || 0, prediction: null, model: initialModel };
         window.__inkCltRepairLearning = { stats: initial.stats || { total: initial.runs.length, improved: 0, verified: 0 } };
         document.addEventListener('click', async event => {
