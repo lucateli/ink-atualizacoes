@@ -1281,6 +1281,7 @@
         let on = false;
         const RX = /^(?:(\d+)\s*\/\s*(\d+)\s*[·•|-]\s*)?(\d+)\s*\/\s*(\d+)$/;
         const STOP = new Error('parado');
+        let allowHiddenWait = false;
         const check = () => { if (!on) throw STOP; };
         const visible = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
         const mine = e => e.closest('#ink-panel,#ink-news,#ink-auto-row');
@@ -1308,7 +1309,7 @@
             const t0 = Date.now();
             for (;;) {
                 check();
-                while (document.hidden) { await sleep(500); check(); }
+                while (document.hidden && !allowHiddenWait) { await sleep(500); check(); }
                 const v = fn();
                 if (v) return v;
                 if (Date.now() - t0 >= ms) return null;
@@ -1699,6 +1700,8 @@
 
         // Repara somente a página atual no Bubble Zoom, preservando página e estado do zoom.
         async function repairCurrentPage() {
+            const previousHiddenMode = allowHiddenWait;
+            allowHiddenWait = true;
             if (on) { report('⚠ Já existe um preparo em andamento'); return 'busy'; }
             if (!location.pathname.startsWith('/ler/')) { report('📚 Abra um capítulo primeiro'); return 'unavailable'; }
             if (BubbleSorter.findModal()) { report('⚠ Feche “Arrumar as bolhas” antes de iniciar'); return 'busy'; }
@@ -1735,13 +1738,14 @@
                     if (!restored) report('⚠ Reparo encerrado, mas não consegui restaurar o Zoom desligado.');
                 }
                 on = false; paint();
+                allowHiddenWait = previousHiddenMode;
             }
         }
 
         // Esc também para o preparo
         document.addEventListener('keydown', e => { if (on && e.key === 'Escape') { on = false; BubbleSorter.halt(); } }, true);
 
-        return { start, startTMJ, paint, exportReport, isZoomOn: zoomIsOn, enableZoom: () => setZoom(true), currentPageKey: () => { const c = counter(); return c ? location.pathname + ':' + c.p + '/' + c.pt : ''; }, repairCurrentPage, get on() { return on; } };
+        return { start, startTMJ, paint, exportReport, isZoomOn: zoomIsOn, enableZoom: async () => { const prev = allowHiddenWait; allowHiddenWait = true; try { return await setZoom(true); } finally { allowHiddenWait = prev; } }, currentPageKey: () => { const c = counter(); return c ? location.pathname + ':' + c.p + '/' + c.pt : ''; }, repairCurrentPage, get on() { return on; } };
     })();
 
     /* ================================================================== *
