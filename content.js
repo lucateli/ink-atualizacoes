@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.42.0
+// @version      4.43.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.42.0';
+    window.__inkState.version = '4.43.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.42.0';
+    const VERSION = '4.43.0';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3533,6 +3533,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.43.0", "d": "2026-12-08", "t": ["Base de conhecimento sobre mangá, manhwa, manhua, webtoon, Turma da Mônica Jovem e HQ ocidental", "Orienta direção de leitura, quadros, balões, páginas duplas, rolagem vertical e onomatopeias sem tratar convenções como regras absolutas", "Inclui o conhecimento no diagnóstico manual e evita inferir páginas ausentes sem evidência"] },
         { "v": "4.42.0", "d": "2026-12-08", "t": ["Reorganização manual de páginas do capítulo quando há numeração explícita, única e uma lista isolada de imagens", "Mostra prévia e pede confirmação antes de mudar a ordem", "Não tenta adivinhar a sequência, não remove nem cria páginas; se a estrutura não for segura, apenas informa"] },
         { "v": "4.41.0", "d": "2026-12-08", "t": ["Detecção de avanço mais rigorosa: só confirma quando o contador de página/balão realmente aumenta", "Sem contador, exige mudança de conteúdo visível ou rolagem relevante estável por várias leituras", "Ignora animações CSS isoladas e não registra avanço quando não consegue confirmar"] },
         { "v": "4.40.0", "d": "2026-12-08", "t": ["Diagnóstico do leitor: conta imagens carregadas, quebradas e ainda carregando na região visível", "Aponta possíveis URLs duplicadas e lacunas somente quando há numeração explícita confiável", "Tenta recuperar imagens quebradas, mantém Bubble Zoom na página atual e não reordena nem remove páginas"] },
@@ -4556,6 +4557,44 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
         return { learn, reset, paint, begin, ev, end, command, scan: () => { analyze(false); paint(); setStatus(`🔎 Cltizinha analisou ${autoMem().length} leitura(s): ${problems.length} problema(s) recorrente(s).`); }, report };
     })();
 
+    /* Base de conhecimento editorial: regras de leitura e formatos de quadrinhos.
+       Serve como orientação conservadora; não substitui metadados explícitos nem a ordem escolhida pelo leitor. */
+    const ComicKnowledge = (() => {
+        const norm = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+        function profile() {
+            let title = '';
+            try { title = sessionStorage.getItem('ink_work_title') || ''; } catch (e) { }
+            const evidence = norm([title, document.title, location.pathname].join(' '));
+            if (/webtoon|web comic vertical/.test(evidence)) return 'webtoon';
+            if (/manhwa|korean comic|coreano/.test(evidence)) return 'manhwa';
+            if (/manhua|chinese comic|chines/.test(evidence)) return 'manhua';
+            if (/turma da monica jovem/.test(evidence)) return 'tmj';
+            if (/manga|manga japonesa|japanese manga/.test(evidence)) return 'manga';
+            return cfg.manga ? 'manga' : 'comic';
+        }
+        const rules = {
+            manga: ['Mangá (modo japonês)', 'Direção convencional: direita para esquerda; de cima para baixo.', 'A ordem dos quadros e dos balões deve respeitar a composição da página; páginas espelhadas e páginas duplas exigem cuidado.'],
+            manhwa: ['Manhwa (quadrinhos coreanos)', 'Muitos títulos digitais usam leitura da esquerda para a direita e rolagem vertical; obras impressas podem variar.', 'Não inverter automaticamente: seguir a direção configurada e a ordem fornecida pelo leitor.'],
+            manhua: ['Manhua (quadrinhos chineses)', 'A direção varia conforme época, publicação e adaptação digital.', 'Não presumir direção pelo país: respeitar a configuração e os sinais explícitos da obra.'],
+            webtoon: ['Webtoon (formato de rolagem)', 'A narrativa costuma fluir de cima para baixo em uma faixa vertical.', 'Espaços grandes entre cenas podem ser pausas narrativas, não páginas ausentes.'],
+            tmj: ['Turma da Mônica Jovem', 'A leitura costuma seguir o padrão ocidental: esquerda para direita e de cima para baixo.', 'Balões, quadros sobrepostos e composição da página podem alterar a sequência geométrica simples.'],
+            comic: ['HQ / quadrinhos ocidentais', 'Convenção comum: esquerda para direita e de cima para baixo.', 'A composição pode usar quadros sobrepostos, páginas duplas e balões fora da grade; não forçar uma grade rígida.']
+        };
+        function summary() {
+            const item = rules[profile()] || rules.comic;
+            return item[0] + ' — ' + item[1] + ' ' + item[2];
+        }
+        function principles() {
+            return [
+                'Quadros e balões: seguir primeiro a composição visual e a direção da obra; proximidade geométrica é apenas uma pista.',
+                'Onomatopeias, efeitos sonoros e caixas de narração não são necessariamente balões de diálogo.',
+                'Páginas em preto e branco, páginas coloridas, páginas duplas, capas e páginas de créditos não são defeitos por si só.',
+                'Só declarar página faltando ou duplicada com evidência verificável; não inventar páginas nem inferir sequência apenas pela quantidade.'
+            ];
+        }
+        return { profile, summary, principles };
+    })();
+
     /* ---- Diagnóstico e reparo manual de mangás/HQs ---- */
     function inspectComicPages() {
         const stage = stageRect();
@@ -4677,6 +4716,8 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
                 zoomResult === 'busy' ? 'Bubble Zoom: outro preparo já está em andamento.' : '';
             const lines = [
                 '🩺 Diagnóstico do capítulo (região visível do leitor)',
+                'Conhecimento aplicado: ' + ComicKnowledge.summary(),
+                ...ComicKnowledge.principles(),
                 'Imagens de página: ' + scan.images.length + ' · carregadas: ' + scan.loaded.length +
                     ' · quebradas: ' + scan.broken.length + ' · carregando: ' + scan.pending.length,
                 'Tentativas de recuperação: ' + recovered + ' recuperada(s) · ' + failed + ' sem recuperação confirmada.',
