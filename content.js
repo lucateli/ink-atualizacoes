@@ -3390,10 +3390,10 @@
     function validScript(t) {
         if (typeof t !== 'string' || t.length < 100000) return false;
         if (!t.trimEnd().endsWith('/*' + 'INK_EOF' + '*/')) return false;
-        const header = (t.match(/^\/\/ @version\\s+(\\S+)/m) || [])[1];
-        const internal = (t.match(/^\\s*const VERSION = '(\\d+\\.\\d+\\.\\d+)';/m) || [])[1];
+        const header = (t.match(/^\/\/ @version\s+(\S+)/m) || [])[1];
+        const internal = (t.match(/^\s*const VERSION = '(\d+\.\d+\.\d+)';/m) || [])[1];
         if (!header || !internal || header !== internal) return false;
-        if (!/^\\d+\\.\\d+\\.\\d+$/.test(internal)) return false;
+        if (!/^\d+\.\d+\.\d+$/.test(internal)) return false;
         try { new Function(t); } catch (e) { if (e instanceof SyntaxError) return false; } // CSP pode bloquear Function; nesse caso os marcadores e versões ainda são conferidos.
         return true;
     }
