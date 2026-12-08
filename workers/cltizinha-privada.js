@@ -446,19 +446,21 @@ async function tratarAcoesCerebro(env, dados, userKey) {
 
 // ---------------- SINCRONIZAÇÃO NEURAL (PESOS, SEM EXECUÇÃO DE CÓDIGO) ----------------
 async function tratarNeuralSync(env, dados, userKey) {
-  const arquitetura = "clt-mlp-6x100x1-v1";
-  if (dados.architecture !== arquitetura) {
-    return resposta({ erro: "Arquitetura neural não suportada." }, 400);
+  const arquiteturaInformada = String(dados.architecture || "");
+  const matchArquitetura = /^clt-mlp-6x(100|1[1-9][0-9]|2[0-4][0-9]|25[0-6])x1-v1$/.exec(arquiteturaInformada);
+  const tamanhoOculto = matchArquitetura ? Number(matchArquitetura[1]) : 0;
+  if (!tamanhoOculto || (tamanhoOculto !== 256 && (tamanhoOculto - 100) % 16 !== 0)) {
+    return resposta({ erro: "Arquitetura neural não suportada (limite de 100 a 256 neurônios)." }, 400);
   }
-
+  const arquitetura = arquiteturaInformada;
   const model = dados.model;
   const finiteArray = (value, length) =>
     Array.isArray(value) && value.length === length &&
     value.every(Number.isFinite);
 
   if (!model || !Array.isArray(model.w1) || model.w1.length !== 6 ||
-      !model.w1.every(row => finiteArray(row, 100)) ||
-      !finiteArray(model.b1, 100) || !finiteArray(model.w2, 100) ||
+      !model.w1.every(row => finiteArray(row, tamanhoOculto)) ||
+      !finiteArray(model.b1, tamanhoOculto) || !finiteArray(model.w2, tamanhoOculto) ||
       !Number.isFinite(model.b2)) {
     return resposta({ erro: "Formato ou dimensões dos pesos neurais inválidos." }, 400);
   }
