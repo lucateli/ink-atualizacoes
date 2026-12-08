@@ -5301,12 +5301,61 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         });
         $('ink-clt-send').onclick = sendCltCommand;
         cltCommandInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); sendCltCommand(); } });
+        // Monitoramento contínuo local enquanto o Ink estiver aberto.
+        // Observa somente erros do Ink, mudanças no DOM e sinais básicos do leitor.
+        const CLT_WATCH_KEY = '__inkCltWatchStarted';
+        if (!window[CLT_WATCH_KEY]) {
+            window[CLT_WATCH_KEY] = true;
+            const watchState = { startedAt: Date.now(), mutations: 0, lastMutationAt: 0, lastErrorAt: 0, alerts: [] };
+            window.__inkCltWatch = watchState;
+            const addWatchAlert = (message) => {
+                const item = { time: new Date().toLocaleTimeString(), message: String(message).slice(0, 220) };
+                watchState.alerts.unshift(item);
+                watchState.alerts = watchState.alerts.slice(0, 12);
+                const status = $('ink-clt-status');
+                if (status) status.textContent = 'Cltizinha ativa · ' + item.message;
+                const out = $('ink-clt-site-result');
+                if (out) out.textContent = 'Cltizinha monitorando. Último alerta: ' + item.time + ' — ' + item.message;
+            };
+            const previousErrorHandler = window.onerror;
+            window.addEventListener('error', event => {
+                watchState.lastErrorAt = Date.now();
+                const message = event && event.message ? event.message : 'Erro JavaScript detectado na página.';
+                if (String(message).toLowerCase().includes('ink')) addWatchAlert('Erro da página: ' + message);
+            });
+            window.addEventListener('unhandledrejection', event => {
+                watchState.lastErrorAt = Date.now();
+                const reason = event && event.reason;
+                addWatchAlert('Promessa rejeitada: ' + String((reason && (reason.message || reason)) || 'erro desconhecido'));
+            });
+            try {
+                const observer = new MutationObserver(records => {
+                    watchState.mutations += records.length;
+                    watchState.lastMutationAt = Date.now();
+                });
+                const startObserver = () => {
+                    const root = document.body || document.documentElement;
+                    if (root) observer.observe(root, { childList: true, subtree: true });
+                };
+                startObserver();
+                if (!document.body) document.addEventListener('DOMContentLoaded', startObserver, { once: true });
+                watchState.observer = observer;
+            } catch (e) { logErr('cltizinha.monitor', e); }
+            // Atualiza o indicador periodicamente sem varrer ou ler o conteúdo da página.
+            const updateWatchIndicator = () => {
+                const status = $('ink-clt-status');
+                if (status && !status.textContent.includes('Último alerta')) status.textContent = '🟢 Cltizinha ativa · monitoramento local ligado';
+            };
+            updateWatchIndicator();
+            window.addEventListener('load', updateWatchIndicator, { once: true });
+        }
         // Diagnóstico local: não lê textos de capítulos, campos, cookies ou armazenamento.
         let cltSiteReport = '';
         const cltSiteScan = $('ink-clt-site-scan');
         const cltSiteCopy = $('ink-clt-site-copy');
         const cltSiteResult = $('ink-clt-site-result');
         function analyzeOpenSite() {
+            const watch = window.__inkCltWatch || { mutations: 0, alerts: [] };
             const visible = el => {
                 try { const r = el.getBoundingClientRect(), c = getComputedStyle(el); return r.width > 0 && r.height > 0 && c.display !== 'none' && c.visibility !== 'hidden'; }
                 catch (e) { return false; }
@@ -5341,6 +5390,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                 elementosVisiveis: { imagens: imageCount, canvas: canvasCount, videos: videoCount, botoes: readerControls },
                 painelInkEncontrado: !!$('ink-panel'),
                 leituraAutomaticaAtiva: !!running,
+                monitoramentoAutomatico: { ativo: !!window.__inkCltWatch, mudancasDOMObservadas: watch.mutations || 0, alertasRecentes: watch.alerts || [] },
                 errosRecentesDoInk: errors,
                 observacoes: findings.length ? findings : ['Nenhum sinal óbvio de falha foi detectado nesta verificação.']
             };
