@@ -672,15 +672,42 @@
 
         function getTiles() {
             const modal = findModal();
-            let t = $$(TILE, modal || document);
+            const scope = modal || document;
+            let t = $(TILE, scope);
             if (!t.length) {
-                const tr = (modal || document).querySelector('.bz-order__track');
-                if (tr) t = [...tr.children];
+                const track = scope.querySelector('.bz-order__track');
+                if (track) t = [...track.children];
             }
-            // o quadrado "+" (adicionar) não tem miniatura e não pode contar como bolha
-            const comThumb = t.filter(k => k.querySelector('.bz-order__thumb'));
-            if (comThumb.length) return comThumb;
-            return t.filter(k => /bolha/i.test(k.getAttribute('aria-label') || ''));
+
+            // O Ink pode montar a miniatura como <img> ou background em um
+            // descendente, antes de aplicar .bz-order__thumb. Não confundir o
+            // botão "+" de adicionar com uma bolha real.
+            const hasVisual = el => {
+                if (!el) return false;
+                if (el.querySelector('.bz-order__thumb,img,canvas,svg image')) return true;
+                const nodes = [el, ...el.querySelectorAll('*')].slice(0, 30);
+                return nodes.some(node => {
+                    try {
+                        const bg = getComputedStyle(node).backgroundImage;
+                        return !!bg && bg !== 'none' && /url\(/i.test(bg);
+                    } catch (e) { return false; }
+                });
+            };
+            const real = t.filter(el => {
+                if (!el || el.matches('button,[role="button"]')) return false;
+                const label = [el.getAttribute('aria-label'), el.getAttribute('title'),
+                    el.getAttribute('data-testid'), el.className].join(' ');
+                if (/adicionar|add|\+/i.test(label) && !hasVisual(el)) return false;
+                return hasVisual(el) || /bolha|bal[aã]o|bubble/i.test(label);
+            });
+            if (real.length) return real;
+
+            // Último fallback: somente itens explicitamente identificados como
+            // bolhas; evita contar controles e o espaço de adicionar.
+            return t.filter(el => /bolha|bal[aã]o|bubble/i.test([
+                el.getAttribute('aria-label'), el.getAttribute('title'),
+                el.getAttribute('data-testid'), el.className
+            ].join(' ')));
         }
 
         // plano A: posição da bolha na página (frações 0..1), lida do recorte da miniatura
