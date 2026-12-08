@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.30.14
+// @version      4.31.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.30.14';
+    window.__inkState.version = '4.31.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.30.14';
+    const VERSION = '4.31.0';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3379,6 +3379,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.31.0", "d": "2026-12-07", "t": ["Reformulação visual geral do Ink Leitor: painel, navegação, controles, cartões e formulários", "Novo tema escuro elegante, hierarquia visual mais clara e melhor adaptação a PC e celular", "Leitor e automações preservados: nenhuma lógica da leitura automática foi alterada"] },
         { "v": "4.30.9", "d": "2026-12-07", "t": [
             "Prévia do Laboratório de Interface ajustada automaticamente à largura do iframe",
             "Redução de larguras mínimas, margens fixas e quebra excessiva de palavras no protótipo",
@@ -3814,6 +3815,47 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
 #ink-order .io-seg button.on{color:#fff;background:linear-gradient(135deg,#e8573f,#ff8a4c)}
 #ink-order-status{font:12.5px/1.4 system-ui,-apple-system,sans-serif;padding:8px 11px;margin:6px 0 2px;border-radius:10px;background:rgba(90,170,255,.1);border:1px solid rgba(90,170,255,.22);color:#a9d2ff}
 #ink-order-status:empty{display:none}
+
+ /* INK 4.31 — redesign geral seguro: camada visual, sem alterar a lógica do leitor */
+ html.ink-general-ui{color-scheme:dark;scrollbar-color:#52617e #101729}
+ html.ink-general-ui body{background-color:#0b1020!important;color:#e8eefc!important;font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif!important}
+ html.ink-general-ui body>header,html.ink-general-ui body>nav,html.ink-general-ui body>[role="navigation"],html.ink-general-ui body [class*="navbar"],html.ink-general-ui body [class*="Navbar"],html.ink-general-ui body [class*="topbar"],html.ink-general-ui body [class*="Topbar"]{background:linear-gradient(115deg,#111a30,#151d35 55%,#1b1b3b)!important;color:#eef2ff!important;border-color:#293652!important;box-shadow:0 8px 28px #03071255!important}
+ html.ink-general-ui body main [class~="card"],html.ink-general-ui body main [class*="Card"],html.ink-general-ui body main [class*="card"],html.ink-general-ui body [role="dialog"]{border-color:#293653!important;border-radius:16px!important}
+ html.ink-general-ui body a{color:#a9a4ff}
+ html.ink-general-ui body input:not([type="checkbox"]):not([type="radio"]),html.ink-general-ui body select,html.ink-general-ui body textarea{border:1px solid #344363!important;border-radius:11px!important;background:#111a2d!important;color:#eef2ff!important;box-shadow:inset 0 1px 2px #0003!important}
+ html.ink-general-ui body input:focus,html.ink-general-ui body select:focus,html.ink-general-ui body textarea:focus{outline:2px solid #8075ff!important;outline-offset:1px}
+ html.ink-general-ui body button:not(#ink-panel button):not(#ink-news button){border-radius:10px;transition:filter .16s ease,transform .16s ease}
+ html.ink-general-ui body button:not(#ink-panel button):not(#ink-news button):hover{filter:brightness(1.12)}
+ html.ink-general-ui body button:not(#ink-panel button):not(#ink-news button):active{transform:translateY(1px)}
+ #ink-panel{--ib-bg:#10182b;--ib-card:#1a2740;--ib-line:#344665;--ib-txt:#f1f5ff;--ib-dim:#aab8d2;--ib-ac:#7568f5;width:min(360px,calc(100vw - 24px));max-height:min(86dvh,calc(100dvh - 24px));padding:12px;border:1px solid #45547a;border-radius:22px;background:linear-gradient(155deg,#141f36,#10182b 60%,#171a35);box-shadow:0 20px 60px #020617a8,0 0 0 1px #ffffff08 inset;backdrop-filter:blur(16px);font-size:12.5px}
+ #ink-panel.mob{width:min(360px,calc(100vw - 20px));max-height:min(82dvh,calc(100dvh - 20px));padding:12px;border-radius:22px}
+ #ink-panel.skin-lobo{--ib-bg:#111c31;--ib-card:#1c2b45;--ib-line:#3a5274;--ib-ac:#69a7ed}
+ #ink-panel.boy{--ib-bg:#151923;--ib-card:#242c3d;--ib-line:#414b61;--ib-ac:#ff795f}
+ #ink-panel .ia-head{gap:7px;padding:2px 1px 10px;border-bottom:1px solid #ffffff14}
+ #ink-panel .ia-title{font-size:14px;letter-spacing:.2px;color:#c2bcff}
+ #ink-panel .ia-ib{width:34px;height:34px;border:1px solid #ffffff12;background:#202d49;border-radius:11px}
+ #ink-panel .ia-tabs{gap:4px;margin-top:10px;padding:4px;background:#0b1324;border:1px solid #ffffff0d;border-radius:14px}
+ #ink-panel .ia-tab{min-height:42px;border-radius:10px;font-size:.82em;transition:background .16s ease,color .16s ease}
+ #ink-panel .ia-tab.on{background:linear-gradient(135deg,#7165ed,#8c68ee);box-shadow:0 5px 16px #6558d955;color:white}
+ #ink-panel .ia-status{margin-top:9px;padding:8px 10px;border:1px solid #ffffff10;border-radius:11px;background:#ffffff08;color:#c4d0e7}
+ #ink-panel .ia-go{height:48px;border-radius:14px;background:linear-gradient(110deg,#665de6,#9870f4);box-shadow:0 7px 20px #665de644;font-size:1.08em}
+ #ink-panel.run .ia-go{background:#1e3150;box-shadow:inset 0 0 0 2px var(--ib-ac)}
+ #ink-panel .ia-cont,#ink-panel .ia-statbox{border:1px solid #ffffff12;border-radius:13px;background:#18253d}
+ #ink-panel .ia-chip{border:1px solid #ffffff0b;border-radius:12px;background:#1b2943;min-height:42px}
+ #ink-panel .ia-chip.on,#ink-panel .ia-skin.on,#ink-panel .ia-trk.on{background:linear-gradient(135deg,#665de6,#8a69e9);border-color:#a59bff66}
+ #ink-panel .ia-fold{margin-top:10px;border-top:1px solid #ffffff18}
+ #ink-panel .ia-fold>summary{min-height:42px}
+ #ink-panel .ia-sec{margin-top:14px;color:#b7c4df;letter-spacing:1px}
+ #ink-panel .ia-inp{min-height:42px;border-radius:11px;background:#111b30;border-color:#344665}
+ #ink-panel .ia-progress-track{height:7px;background:#263550}
+ #ink-panel .ia-progress-fill{background:linear-gradient(90deg,#6d65eb,#a17af4)}
+ #ink-panel #ink-upd{border-radius:12px;background:linear-gradient(110deg,#665de6,#8c69ee)}
+ #ink-panel.min{padding:6px;border-radius:16px}
+ #ink-panel.min .ia-ib{width:40px;height:40px}
+ #ink-panel :focus-visible{outline:2px solid #a59cff;outline-offset:2px}
+ @media(max-width:420px){#ink-panel.mob{right:10px;bottom:max(10px,env(safe-area-inset-bottom));width:calc(100vw - 20px)}#ink-panel .ia-tab{font-size:.76em}}
+ @media(prefers-reduced-motion:reduce){html.ink-general-ui *,#ink-panel *{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+
 @media (pointer:coarse),(max-width:700px){
 #ink-order{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 #ink-order .io-pill{justify-content:center;min-height:48px;font-size:13.5px}
@@ -3823,6 +3865,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
 `;
 
     function injectCSS() {
+        try { document.documentElement.classList.add('ink-general-ui'); } catch (e) { }
         if ($('ink-css') && $('ink-css').dataset.v === VERSION) return;
         const old = $('ink-css'); if (old) old.remove();
         const s = document.createElement('style');
