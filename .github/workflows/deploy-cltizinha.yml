@@ -50,7 +50,7 @@ jobs:
           curl --fail-with-body --silent --show-error \
             -X PUT "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/workers/scripts/cltizinha-privada/content" \
             -H "Authorization: Bearer $CF_TOKEN" \
-            -H "CF-WORKER-MAIN-MODULE-PART: worker.js" \
+            -F metadata='{"main_module":"worker.js"}' \
             -F "worker.js=@workers/cltizinha-privada.js;type=application/javascript+module" \
             -o /tmp/cloudflare-upload.json
           cat /tmp/cloudflare-upload.json
