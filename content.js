@@ -4926,7 +4926,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
                 improved, verified, outcome: improved ? 'melhorou' : verified ? 'estável' : 'não confirmado'
             };
             data.runs.unshift(record);
-            data.runs = data.runs.slice(0, 30);
+            data.runs = data.runs.slice(0, 120);
             data.stats = {
                 total: data.runs.length,
                 improved: data.runs.filter(x => x.improved).length,
