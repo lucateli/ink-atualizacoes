@@ -1700,11 +1700,11 @@
 
         // Repara somente a página atual no Bubble Zoom, preservando página e estado do zoom.
         async function repairCurrentPage() {
-            const previousHiddenMode = allowHiddenWait;
-            allowHiddenWait = true;
             if (on) { report('⚠ Já existe um preparo em andamento'); return 'busy'; }
             if (!location.pathname.startsWith('/ler/')) { report('📚 Abra um capítulo primeiro'); return 'unavailable'; }
             if (BubbleSorter.findModal()) { report('⚠ Feche “Arrumar as bolhas” antes de iniciar'); return 'busy'; }
+            const previousHiddenMode = allowHiddenWait;
+            allowHiddenWait = true;
             const zoomWasOn = zoomIsOn();
             let page = 0, result = 'failed';
             on = true; paint();
