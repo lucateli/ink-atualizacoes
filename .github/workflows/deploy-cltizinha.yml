@@ -1,0 +1,93 @@
+name: Cltizinha — instalar Caixa de Pensamentos
+
+on:
+  pull_request:
+    paths:
+      - "workers/cltizinha-privada.js"
+      - ".github/workflows/deploy-cltizinha.yml"
+  workflow_dispatch:
+    inputs:
+      autorizar_publicacao:
+        description: "Marque true somente quando quiser publicar o Worker em produção"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  validar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar repositório
+        uses: actions/checkout@v4
+      - name: Validar sintaxe do Worker
+        run: node --check workers/cltizinha-privada.js
+
+  publicar:
+    needs: validar
+    if: github.event_name == 'workflow_dispatch' && inputs.autorizar_publicacao == true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar repositório
+        uses: actions/checkout@v4
+
+      - name: Verificar segredos
+        env:
+          CF_TOKEN: \${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: \${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          test -n "$CF_TOKEN" || (echo "Secret CLOUDFLARE_API_TOKEN ausente"; exit 1)
+          test -n "$CF_ACCOUNT" || (echo "Secret CLOUDFLARE_ACCOUNT_ID ausente"; exit 1)
+
+      - name: Publicar código sem substituir bindings existentes
+        env:
+          CF_TOKEN: \${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: \${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          curl --fail-with-body --silent --show-error \
+            -X PUT "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/workers/scripts/cltizinha-privada/content" \
+            -H "Authorization: Bearer $CF_TOKEN" \
+            -H "CF-WORKER-MAIN-MODULE-PART: worker.js" \
+            -F "worker.js=@workers/cltizinha-privada.js;type=application/javascript+module" \
+            -o /tmp/cloudflare-upload.json
+          cat /tmp/cloudflare-upload.json
+          node -e "const x=require('/tmp/cloudflare-upload.json'); if(!x.success) { console.error(x.errors); process.exit(1) }"
+
+      - name: Ativar pensamento agendado a cada seis horas
+        env:
+          CF_TOKEN: \${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: \${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          API="https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/workers/scripts/cltizinha-privada/schedules"
+          curl --fail-with-body --silent --show-error "$API" \
+            -H "Authorization: Bearer $CF_TOKEN" \
+            -o /tmp/current-schedules.json
+          node <<'NODE'
+          const fs = require("fs");
+          const current = JSON.parse(fs.readFileSync("/tmp/current-schedules.json", "utf8"));
+          if (!current.success) {
+            console.error(current.errors || current);
+            process.exit(1);
+          }
+          const schedules = Array.isArray(current.result?.schedules)
+            ? current.result.schedules.map(x => ({ cron: x.cron }))
+            : [];
+          const target = "0 3,9,15,21 * * *";
+          if (!schedules.some(x => x.cron === target)) schedules.push({ cron: target });
+          fs.writeFileSync("/tmp/new-schedules.json", JSON.stringify(schedules));
+          NODE
+          curl --fail-with-body --silent --show-error \
+            -X PUT "$API" \
+            -H "Authorization: Bearer $CF_TOKEN" \
+            -H "Content-Type: application/json" \
+            --data-binary @/tmp/new-schedules.json \
+            -o /tmp/updated-schedules.json
+          cat /tmp/updated-schedules.json
+          node -e "const x=require('/tmp/updated-schedules.json'); if(!x.success) { console.error(x.errors); process.exit(1) }"
+
+      - name: Confirmar instalação
+        run: echo "Código enviado e Cron Trigger configurado. Verifique os eventos agendados no painel Cloudflare."
