@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.35.0
+// @version      4.36.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.35.0';
+    window.__inkState.version = '4.36.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.35.0';
+    const VERSION = '4.36.0';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -5317,7 +5317,6 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                 const out = $('ink-clt-site-result');
                 if (out) out.textContent = 'Cltizinha monitorando. Último alerta: ' + item.time + ' — ' + item.message;
             };
-            const previousErrorHandler = window.onerror;
             window.addEventListener('error', event => {
                 watchState.lastErrorAt = Date.now();
                 const message = event && event.message ? event.message : 'Erro JavaScript detectado na página.';
