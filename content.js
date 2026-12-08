@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.49.0
+// @version      4.50.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.49.0';
+    window.__inkState.version = '4.50.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.49.0';
+    const VERSION = '4.50.0';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -4791,6 +4791,70 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             if (button) { button.dataset.busy = '0'; button.disabled = false; button.textContent = '🧠 Reparar com a Cltizinha'; }
         }
     }
+    /* ================================================================== *
+     * 13a. CLTIZINHA APRENDE COM REPAROS — histórico e verificação local
+     * Aprende por resultados observados, sem rede neural ou envio de dados.
+     * ================================================================== */
+    (() => {
+        const KEY = 'ink_clt_repair_learning_v1';
+        const load = () => {
+            try {
+                const v = JSON.parse(localStorage.getItem(KEY) || '{}');
+                return v && typeof v === 'object' && Array.isArray(v.runs) ? v : { runs: [] };
+            } catch (e) { return { runs: [] }; }
+        };
+        const save = data => { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) { } };
+        const snapshot = () => {
+            try {
+                const x = inspectComicPages();
+                return { path: location.pathname, at: Date.now(), images: x.images.length,
+                    loaded: x.loaded.length, broken: x.broken.length, pending: x.pending.length };
+            } catch (e) { return null; }
+        };
+        const original = repairComicImages;
+        repairComicImages = async function () {
+            const before = snapshot();
+            const started = Date.now();
+            await original.apply(this, arguments);
+            const after = snapshot();
+            if (!before || !after || before.path !== after.path) {
+                setStatus('🧠 Comparação não concluída: a página mudou ou o diagnóstico não ficou disponível.');
+                return;
+            }
+            const verified = after.broken < before.broken ||
+                (before.broken === 0 && after.broken === 0 && after.pending <= before.pending &&
+                 after.loaded >= before.loaded && after.images === before.images);
+            const improved = after.broken < before.broken ||
+                (after.pending < before.pending && after.loaded >= before.loaded);
+            const record = {
+                at: Date.now(), path: before.path, duration: Date.now() - started,
+                before: { images: before.images, loaded: before.loaded, broken: before.broken, pending: before.pending },
+                after: { images: after.images, loaded: after.loaded, broken: after.broken, pending: after.pending },
+                improved, verified, outcome: improved ? 'melhorou' : verified ? 'estável' : 'não confirmado'
+            };
+            const data = load();
+            data.runs.unshift(record);
+            data.runs = data.runs.slice(0, 30);
+            data.stats = {
+                total: data.runs.length,
+                improved: data.runs.filter(x => x.improved).length,
+                verified: data.runs.filter(x => x.verified).length
+            };
+            save(data);
+            const priorWins = data.runs.slice(1).filter(x => x.improved).length;
+            const result = improved ? '✓ Comparação: houve melhora observável.' :
+                verified ? '✓ Comparação: estado permaneceu estável; não havia falha para corrigir.' :
+                '⚠ Comparação: não consegui confirmar que a correção funcionou.';
+            setStatus(result + ' Antes: ' + before.broken + ' imagem(ns) quebrada(s), ' +
+                before.pending + ' carregando. Depois: ' + after.broken + ' quebrada(s), ' +
+                after.pending + ' carregando. Aprendizado local: ' + data.stats.total +
+                ' reparo(s), ' + data.stats.improved + ' com melhora observada.' +
+                (priorWins ? ' Histórico usado para comparar resultados anteriores.' : ' Ainda reunindo histórico.'));
+            window.__inkCltRepairLearning = { latest: record, stats: data.stats, history: data.runs };
+        };
+        window.__inkCltRepairLearning = { stats: load().stats || { total: load().runs.length, improved: 0, verified: 0 } };
+    })();
+
     /* ================================================================== *
      * 13b. CLTIZINHA AUTOMÁTICA — Bubble Zoom em uma única guia do Ink
      * ================================================================== */
