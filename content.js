@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.48.0
+// @version      4.49.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.48.0';
+    window.__inkState.version = '4.49.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.48.0';
+    const VERSION = '4.49.0';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -4947,6 +4947,13 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
         <button class="ia-chip" id="ink-clt-site-copy" type="button" disabled>📋 Copiar relatório</button>
       </div>
       <div class="ia-statbox" id="ink-clt-site-result" role="status" aria-live="polite">Aguardando você tocar em analisar.</div>
+      <div class="ia-sec" style="margin-top:12px">📡 Diagnóstico contínuo</div>
+      <div class="ia-mstat">Acompanha erros, cliques em botões e sinais de falha. O histórico fica salvo somente neste navegador.</div>
+      <div class="ia-statbox" id="ink-clt-watch-summary" role="status" aria-live="polite">Iniciando monitoramento local…</div>
+      <details class="ia-fold">
+        <summary>🗂 Histórico de problemas e alertas</summary>
+        <div class="ia-statbox" id="ink-clt-watch-history" style="max-height:220px;overflow:auto">Nenhum alerta registrado.</div>
+      </details>
     </div>
     <details class="ia-fold" id="ink-clt-interface-fold">
       <summary>🎨 Laboratório de Interface · criar um novo visual</summary>
@@ -5755,27 +5762,77 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         const CLT_WATCH_KEY = '__inkCltWatchStarted';
         if (!window[CLT_WATCH_KEY]) {
             window[CLT_WATCH_KEY] = true;
-            const watchState = { startedAt: Date.now(), mutations: 0, lastMutationAt: 0, lastErrorAt: 0, alerts: [] };
+            const CLT_HISTORY_KEY = 'ink_clt_watch_history_v1';
+            let savedWatch = [];
+            try {
+                const parsed = JSON.parse(localStorage.getItem(CLT_HISTORY_KEY) || '[]');
+                if (Array.isArray(parsed)) savedWatch = parsed.filter(x => x && typeof x.message === 'string').slice(0, 40);
+            } catch (e) { }
+            const watchState = {
+                startedAt: Date.now(), mutations: 0, lastMutationAt: 0, lastErrorAt: 0,
+                alerts: savedWatch, buttonClicks: 0, recentButtons: [], lastAlertAt: 0
+            };
             window.__inkCltWatch = watchState;
-            const addWatchAlert = (message) => {
-                const item = { time: new Date().toLocaleTimeString(), message: String(message).slice(0, 220) };
+            const persistWatch = () => {
+                try { localStorage.setItem(CLT_HISTORY_KEY, JSON.stringify(watchState.alerts.slice(0, 40))); } catch (e) { }
+            };
+            const renderWatchHistory = () => {
+                const history = $('ink-clt-watch-history');
+                if (history) history.textContent = watchState.alerts.length
+                    ? watchState.alerts.slice(0, 20).map(x => '[' + (x.time || '') + '] ' + x.message).join('\n')
+                    : 'Nenhum alerta registrado.';
+                const summary = $('ink-clt-watch-summary');
+                if (summary) {
+                    const last = watchState.alerts[0];
+                    summary.textContent = (last ? '⚠ Último alerta: ' + last.message + '\n' : '🟢 Sem alertas registrados.\n')
+                        + 'Cliques observados: ' + watchState.buttonClicks
+                        + ' · Erros recentes do script: ' + ERRS.length
+                        + ' · Histórico salvo neste navegador.';
+                }
+            };
+            const addWatchAlert = (message, kind) => {
+                const now = Date.now();
+                const recent = watchState.recentButtons.find(x => now - x.t <= 6000);
+                let detail = String(message).slice(0, 180);
+                if (kind === 'error' && recent) detail += ' · possível relação com clique em "' + recent.label + '" (até 6 s antes; não confirma defeito do botão)';
+                const item = { at: now, time: new Date(now).toLocaleString(), kind: kind || 'alerta', message: detail };
                 watchState.alerts.unshift(item);
-                watchState.alerts = watchState.alerts.slice(0, 12);
+                watchState.alerts = watchState.alerts.slice(0, 40);
+                watchState.lastAlertAt = now;
+                persistWatch();
                 const status = $('ink-clt-status');
                 if (status) status.textContent = 'Cltizinha ativa · ' + item.message;
                 const out = $('ink-clt-site-result');
                 if (out) out.textContent = 'Cltizinha monitorando. Último alerta: ' + item.time + ' — ' + item.message;
+                renderWatchHistory();
             };
+            document.addEventListener('click', event => {
+                const target = event.target && event.target.closest
+                    ? event.target.closest('button,[role="button"],input[type="button"],input[type="submit"]') : null;
+                if (!target || target.closest('#ink-panel')) return;
+                const label = String(target.getAttribute('aria-label') || target.title || target.innerText || target.value || target.id || 'botão sem rótulo')
+                    .replace(/\s+/g, ' ').trim().slice(0, 70);
+                watchState.buttonClicks++;
+                watchState.recentButtons.unshift({ t: Date.now(), label });
+                watchState.recentButtons = watchState.recentButtons.slice(0, 8);
+                if (target.disabled || target.getAttribute('aria-disabled') === 'true') {
+                    addWatchAlert('Controle "' + label + '" recebeu tentativa de clique, mas está desativado.', 'button');
+                }
+            }, true);
             window.addEventListener('error', event => {
                 watchState.lastErrorAt = Date.now();
                 const message = event && event.message ? event.message : 'Erro JavaScript detectado na página.';
-                if (String(message).toLowerCase().includes('ink')) addWatchAlert('Erro da página: ' + message);
+                addWatchAlert('Erro JavaScript da página: ' + message, 'error');
             });
             window.addEventListener('unhandledrejection', event => {
                 watchState.lastErrorAt = Date.now();
                 const reason = event && event.reason;
-                addWatchAlert('Promessa rejeitada: ' + String((reason && (reason.message || reason)) || 'erro desconhecido'));
+                addWatchAlert('Promessa rejeitada: ' + String((reason && (reason.message || reason)) || 'erro desconhecido'), 'error');
             });
+            window.addEventListener('offline', () => addWatchAlert('O navegador ficou sem conexão de rede.', 'network'));
+            window.addEventListener('online', () => addWatchAlert('A conexão de rede foi restabelecida.', 'network'));
+            renderWatchHistory();
+            setInterval(renderWatchHistory, 10000);
             try {
                 const observer = new MutationObserver(records => {
                     watchState.mutations += records.length;
@@ -5816,6 +5873,8 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
             const canvasCount = count('canvas');
             const videoCount = count('video');
             const readerControls = count('button,[role="button"]');
+            const disabledControls = count('button:disabled,[role="button"][aria-disabled="true"]');
+            const watchClicks = Number(watch.buttonClicks || 0);
             const errors = Array.isArray(ERRS) ? ERRS.slice(-10).map(e => ({
                 area: String(e.onde || 'desconhecida').slice(0, 80),
                 message: String(e.msg || '').slice(0, 220),
@@ -5826,6 +5885,8 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
             if (isReader && imageCount + canvasCount === 0) findings.push('Página de leitura sem imagens ou canvas visíveis; o conteúdo pode ainda estar carregando ou ter falhado.');
             if (isReader && readerControls === 0) findings.push('Nenhum controle de botão visível foi encontrado na página de leitura.');
             if (errors.length) findings.push('Há erros recentes registrados pelo Ink; confira a lista abaixo.');
+            if (disabledControls) findings.push(disabledControls + ' controle(s) visível(is) estão desativados; isso pode ser intencional.');
+            if (watch.alerts && watch.alerts.length) findings.push(watch.alerts.length + ' alerta(s) no histórico contínuo; veja a seção de histórico.');
             if (!isReader) findings.push('Você não está em uma rota /ler/; abra um capítulo para verificar os elementos do leitor.');
             const report = {
                 ferramenta: 'Cltizinha — diagnóstico local',
@@ -5835,7 +5896,8 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                 estadoDocumento: document.readyState,
                 conexao: navigator.onLine ? 'online' : 'offline',
                 rotaDeLeitura: isReader,
-                elementosVisiveis: { imagens: imageCount, canvas: canvasCount, videos: videoCount, botoes: readerControls },
+                elementosVisiveis: { imagens: imageCount, canvas: canvasCount, videos: videoCount, botoes: readerControls, botoesDesativados: disabledControls },
+                monitoramentoDeBotoes: { cliquesObservados: watchClicks, cliquesRecentes: (watch.recentButtons || []).slice(0, 5).map(x => x.label) },
                 painelInkEncontrado: !!$('ink-panel'),
                 leituraAutomaticaAtiva: !!running,
                 monitoramentoAutomatico: { ativo: !!window.__inkCltWatch, mudancasDOMObservadas: watch.mutations || 0, alertasRecentes: watch.alerts || [] },
@@ -5892,7 +5954,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                     'Se o trecho estiver incompleto ou não houver evidência suficiente, não invente uma correção: explique o que falta.',
                     'Não afirme que executou testes, não publique e não alegue que alterou o arquivo.',
                     context
-                ].join('\\n');
+                ].join('\n');
                 const response = await fetch(CLTIZINHA_API, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -6037,7 +6099,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                     'O HTML será exibido em iframe sandbox sem scripts. Não afirme que alterou o aplicativo.',
                     'Pedido do usuário: ' + idea.slice(0, 1200),
                     'Contexto: Ink Leitor é um leitor de HQ/mangá com leitura automática, voz, progresso, música e painel de ajustes.'
-                ].join('\n');
+                ].join('\\n');
                 const response = await fetch(CLTIZINHA_API, {
                     method: 'POST', headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ message: message.slice(0, 3800), sessionId: CLT_SESSION_ID })
