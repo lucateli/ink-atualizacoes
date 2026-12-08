@@ -4811,20 +4811,25 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             } catch (e) { return { runs: [] }; }
         };
         const save = data => { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) { } };
-        const INPUTS = 6, HIDDEN = 100, ARCH = 'clt-mlp-6x100x1-v1';
+        const INPUTS = 6, START_HIDDEN = 100, MAX_HIDDEN = 256;
         const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Number(v) || 0));
         const sigmoid = x => 1 / (1 + Math.exp(-clamp(x, -30, 30)));
-        function freshModel() {
-            let seed = 49731;
+        const architecture = size => 'clt-mlp-6x' + size + 'x1-v1';
+        const hiddenSize = m => m && Array.isArray(m.w1) && Array.isArray(m.w1[0]) ? m.w1[0].length : 0;
+        function freshModel(size = START_HIDDEN) {
+            let seed = 49731 + size;
             const rand = () => { seed = (seed * 16807) % 2147483647; return (seed / 2147483647 - 0.5) * 0.4; };
-            return { arch: ARCH, w1: Array.from({length: INPUTS}, () => Array.from({length: HIDDEN}, rand)),
-                b1: Array(HIDDEN).fill(0), w2: Array.from({length: HIDDEN}, rand), b2: 0, trainedSamples: 0 };
+            return { arch: architecture(size), w1: Array.from({length: INPUTS}, () => Array.from({length: size}, rand)),
+                b1: Array(size).fill(0), w2: Array.from({length: size}, rand), b2: 0, trainedSamples: 0 };
         }
         function validModel(m) {
-            return !!(m && m.arch === ARCH && Array.isArray(m.w1) && m.w1.length === INPUTS &&
-                m.w1.every(row => Array.isArray(row) && row.length === HIDDEN) &&
-                Array.isArray(m.b1) && m.b1.length === HIDDEN &&
-                Array.isArray(m.w2) && m.w2.length === HIDDEN && Number.isFinite(m.b2));
+            const size = hiddenSize(m);
+            return !!(m && size >= START_HIDDEN && size <= MAX_HIDDEN &&
+                m.arch === architecture(size) && Array.isArray(m.w1) && m.w1.length === INPUTS &&
+                m.w1.every(row => Array.isArray(row) && row.length === size) &&
+                Array.isArray(m.b1) && m.b1.length === size &&
+                Array.isArray(m.w2) && m.w2.length === size && Number.isFinite(m.b2) &&
+                [...m.w1.flat(), ...m.b1, ...m.w2].every(Number.isFinite));
         }
         function migrateModel(m) {
             if (!m || m.arch !== 'clt-mlp-6x8x1-v1' || !Array.isArray(m.w1) ||
@@ -4832,10 +4837,22 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
                 !Array.isArray(m.b1) || m.b1.length !== 8 ||
                 !Array.isArray(m.w2) || m.w2.length !== 8 || !Number.isFinite(m.b2)) return null;
             const next = freshModel();
+            next.w2.fill(0);
             for (let i=0;i<INPUTS;i++) for (let j=0;j<8;j++) next.w1[i][j] = m.w1[i][j];
             for (let j=0;j<8;j++) { next.b1[j] = m.b1[j]; next.w2[j] = m.w2[j]; }
             next.b2 = m.b2;
             next.trainedSamples = Number.isSafeInteger(m.trainedSamples) ? m.trainedSamples : 0;
+            return next;
+        }
+        function expandModel(m) {
+            const oldSize = hiddenSize(m), newSize = Math.min(MAX_HIDDEN, oldSize + 16);
+            if (newSize <= oldSize) return m;
+            const next = freshModel(newSize);
+            next.w2.fill(0);
+            for (let i=0;i<INPUTS;i++) for (let j=0;j<oldSize;j++) next.w1[i][j] = m.w1[i][j];
+            for (let j=0;j<oldSize;j++) { next.b1[j] = m.b1[j]; next.w2[j] = m.w2[j]; }
+            next.b2 = m.b2;
+            next.trainedSamples = m.trainedSamples || 0;
             return next;
         }
         function forward(m, x) {
@@ -4846,17 +4863,26 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             const samples = data.runs.filter(r => r && r.verified && Array.isArray(r.features) &&
                 r.features.length === INPUTS && Number.isFinite(r.target));
             let m = validModel(data.model) ? data.model : (migrateModel(data.model) || freshModel());
+            const size = hiddenSize(m);
             for (let epoch=0; epoch<18; epoch++) for (const sample of samples) {
                 const x = sample.features.map(v => clamp(v, 0, 1));
                 const {h,y} = forward(m,x), target = sample.target ? 1 : 0;
                 const deltaOut = y - target, lr = 0.035;
                 const deltaHidden = h.map((v,j) => deltaOut*m.w2[j]*(1-v*v));
-                for (let j=0;j<HIDDEN;j++) m.w2[j] -= lr*deltaOut*h[j];
+                for (let j=0;j<size;j++) m.w2[j] -= lr*deltaOut*h[j];
                 m.b2 -= lr*deltaOut;
-                for (let i=0;i<INPUTS;i++) for (let j=0;j<HIDDEN;j++) m.w1[i][j] -= lr*deltaHidden[j]*x[i];
-                for (let j=0;j<HIDDEN;j++) m.b1[j] -= lr*deltaHidden[j];
+                for (let i=0;i<INPUTS;i++) for (let j=0;j<size;j++) m.w1[i][j] -= lr*deltaHidden[j]*x[i];
+                for (let j=0;j<size;j++) m.b1[j] -= lr*deltaHidden[j];
             }
             m.trainedSamples = samples.length;
+            // Só amplia após pelo menos 32 exemplos verificados e erro médio ainda elevado.
+            if (samples.length >= 32 && size < MAX_HIDDEN) {
+                const meanError = samples.reduce((sum, sample) => {
+                    const x = sample.features.map(v => clamp(v, 0, 1));
+                    return sum + Math.abs(forward(m, x).y - (sample.target ? 1 : 0));
+                }, 0) / samples.length;
+                if (meanError > 0.28) m = expandModel(m);
+            }
             data.model = m;
             return m;
         }
@@ -4911,8 +4937,8 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             save(data);
             const priorWins = data.runs.slice(1).filter(x => x.improved).length;
             const neuralText = model.trainedSamples >= 8
-                ? ' Rede neural: ' + Math.round(prediction*100) + '% de chance estimada de melhora.'
-                : ' Rede neural treinando: ' + model.trainedSamples + '/8 exemplos verificados.';
+                ? ' Rede neural (' + hiddenSize(model) + ' neurônios): ' + Math.round(prediction*100) + '% de chance estimada de melhora.'
+                : ' Rede neural (' + hiddenSize(model) + ' neurônios) treinando: ' + model.trainedSamples + '/8 exemplos verificados.';
             const result = improved ? '✓ Comparação: houve melhora observável.' :
                 verified ? '✓ Comparação: estado permaneceu estável; não havia falha para corrigir.' :
                 '⚠ Comparação: não consegui confirmar que a correção funcionou.';
@@ -4922,17 +4948,17 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
                 ' reparo(s), ' + data.stats.improved + ' com melhora observada.' +
                 (priorWins ? ' Histórico usado para comparar resultados anteriores.' : ' Ainda reunindo histórico.') + neuralText);
             window.__inkCltRepairLearning = { latest: record, stats: data.stats, history: data.runs };
-            window.__inkCltNeural = { arch: ARCH, trainedSamples: model.trainedSamples, prediction: model.trainedSamples >= 8 ? prediction : null, model };
+            window.__inkCltNeural = { arch: model.arch, hiddenNeurons: hiddenSize(model), trainedSamples: model.trainedSamples, prediction: model.trainedSamples >= 8 ? prediction : null, model };
         };
         const initial = load();
         const initialModel = validModel(initial.model) ? initial.model : (migrateModel(initial.model) || freshModel());
         if (!validModel(initial.model) && migrateModel(initial.model)) { initial.model = initialModel; save(initial); }
-        window.__inkCltNeural = { arch: ARCH, trainedSamples: initialModel.trainedSamples || 0, prediction: null, model: initialModel };
+        window.__inkCltNeural = { arch: initialModel.arch, hiddenNeurons: hiddenSize(initialModel), trainedSamples: initialModel.trainedSamples || 0, prediction: null, model: initialModel };
         window.__inkCltRepairLearning = { stats: initial.stats || { total: initial.runs.length, improved: 0, verified: 0 } };
         document.addEventListener('click', async event => {
             const button = event.target && event.target.closest ? event.target.closest('#ink-clt-neural-sync') : null;
             if (!button) return;
-            const current = load(), model = validModel(current.model) ? current.model : freshModel();
+            const current = load(), model = validModel(current.model) ? current.model : (migrateModel(current.model) || freshModel());
             if (!model.trainedSamples) { setStatus('🧠 Ainda não há exemplos suficientes para sincronizar o modelo.'); return; }
             if (!window.confirm('Enviar somente os pesos da rede neural e a quantidade de exemplos para o servidor Cltizinha? Nenhum histórico bruto será enviado.')) return;
             const endpoint = window.__INK_CLTIZINHA_API;
@@ -4940,7 +4966,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             button.disabled = true;
             try {
                 const response = await fetch(endpoint, { method:'POST', headers:{'Content-Type':'application/json'},
-                    body: JSON.stringify({ action:'neural_sync', architecture:ARCH, model:{w1:model.w1,b1:model.b1,w2:model.w2,b2:model.b2}, sample_count:model.trainedSamples }) });
+                    body: JSON.stringify({ action:'neural_sync', architecture:model.arch, model:{w1:model.w1,b1:model.b1,w2:model.w2,b2:model.b2}, sample_count:model.trainedSamples }) });
                 const payload = await response.json().catch(() => ({}));
                 if (!response.ok || payload.neural_sync !== true)
                     throw new Error(payload.erro || 'O servidor ainda não confirmou suporte ao protocolo neural.');
