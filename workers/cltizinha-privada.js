@@ -614,6 +614,13 @@ async function driveRequest(token, url, options = {}) {
 async function coletarBackup(env, userKey) {
   await garantirCaixaPensamentos(env.DB);
   await garantirCerebro(env.DB);
+  // O backup consulta os modelos neurais mesmo quando ainda não houve neural_sync.
+  // Garanta a tabela antes do SELECT para permitir o primeiro backup em bancos novos.
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS cltizinha_neural_models (" +
+    "user_key TEXT NOT NULL, architecture TEXT NOT NULL, model_json TEXT NOT NULL, " +
+    "sample_count INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, " +
+    "PRIMARY KEY(user_key, architecture))"
+  ).run();
   const queries = [
     ["memories", "SELECT memory_key, content, updated_at FROM memories WHERE user_key = ? ORDER BY updated_at DESC LIMIT 500"],
     ["messages", "SELECT session_id, role, content, created_at FROM messages WHERE user_key = ? ORDER BY created_at DESC LIMIT 500"],
