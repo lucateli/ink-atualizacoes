@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.37.0
+// @version      4.38.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.37.0';
+    window.__inkState.version = '4.38.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.37.0';
+    const VERSION = '4.38.0';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3423,6 +3423,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.38.0", "d": "2026-12-08", "t": ["Botão manual Reparar mangá / HQ na tela principal", "Verifica imagens quebradas do capítulo aberto e tenta recuperá-las sem alterar a ordem das páginas ou as configurações", "Mostra o resultado; não publica nem altera código do site"] },
         { "v": "4.37.0", "d": "2026-12-08", "t": ["Reparo automático em três etapas: histórico de gestos, reaprendizado e revalidação local do leitor", "A terceira etapa limpa somente caches transitórios e tenta um avanço confirmado, sem recarregar o site", "Limite de tentativas e mensagens claras; não altera configurações, capítulos ou código do site"] },
         { "v": "4.34.0", "d": "2026-12-08", "t": ["Nova camada visual do painel com navegação mais clara, cartões refinados e ajustes para telas pequenas", "Melhorias de foco por teclado, contraste e rolagem interna", "Alterações restritas ao CSS; lógica da leitura automática, OCR, voz e música preservada"] },
         { "v": "4.32.0", "d": "2026-12-08", "t": ["Nova aba visual Caixa de Pensamentos integrada ao painel da Cltizinha", "Sincronizar, guardar, gerar, classificar, concluir e excluir pensamentos pelo D1", "Leitura automática preservada; a caixa não altera nem publica código"] },
@@ -4441,6 +4442,33 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
         return { learn, reset, paint, begin, ev, end, command, scan: () => { analyze(false); paint(); setStatus(`🔎 Cltizinha analisou ${autoMem().length} leitura(s): ${problems.length} problema(s) recorrente(s).`); }, report };
     })();
 
+    /* ---- Reparo manual e conservador de imagens de mangá/HQ ---- */
+    async function repairComicImages() {
+        if (!location.pathname.startsWith('/ler/')) { setStatus('📚 Abra um capítulo de mangá ou HQ para usar o reparo.'); return; }
+        const button = $('ink-comics-repair');
+        if (button && button.dataset.busy === '1') return;
+        if (button) { button.dataset.busy = '1'; button.disabled = true; button.textContent = '⏳ Verificando imagens…'; }
+        try {
+            const images = [...document.images].filter(img => img.isConnected && (img.currentSrc || img.src));
+            const broken = images.filter(img => img.complete && img.naturalWidth === 0);
+            if (!broken.length) { setStatus(images.length ? '✓ Verificação concluída: ' + images.length + ' imagem(ns) carregada(s), nenhuma imagem quebrada detectada.' : '⚠ Não encontrei imagens neste capítulo.'); return; }
+            let recovered = 0, failed = 0;
+            await Promise.all(broken.map(async img => {
+                const src = img.currentSrc || img.src;
+                try {
+                    const probe = new Image();
+                    if (img.crossOrigin) probe.crossOrigin = img.crossOrigin;
+                    if (img.referrerPolicy) probe.referrerPolicy = img.referrerPolicy;
+                    probe.src = src;
+                    await Promise.race([probe.decode(), sleep(10000).then(() => { throw new Error('tempo esgotado'); })]);
+                    img.src = src;
+                    recovered++;
+                } catch (e) { failed++; }
+            }));
+            setStatus(recovered ? '🛠 Tentei recuperar ' + recovered + ' de ' + broken.length + ' imagem(ns) quebrada(s).' + (failed ? ' ' + failed + ' ainda falharam; pode ser problema do servidor ou do endereço da imagem.' : ' Confira as páginas novamente.') : '⚠ Encontrei ' + broken.length + ' imagem(ns) quebrada(s), mas não consegui recuperá-las. Pode ser falha do servidor ou endereço indisponível.');
+        } catch (e) { logErr("reparo-manga-hq", e); setStatus("⚠ Não consegui concluir a verificação: " + (e.message || e)); }
+        finally { if (button) { button.dataset.busy = '0'; button.disabled = false; button.textContent = '🛠 Reparar mangá / HQ'; } }
+    }
     /* ================================================================== *
      * 14. PAINEL
      * ================================================================== */
@@ -4678,6 +4706,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
       <div class="ia-progress-track"><div class="ia-progress-fill" id="ink-progress-fill"></div></div>
     </div>
     <button class="ia-go" id="ink-go">${ICO.play}<span>Ler sozinho</span></button>
+    <div class="ia-row"><button class="ia-chip" id="ink-comics-repair" type="button" style="width:100%;min-height:44px;border:1px solid #8b7cff;color:#e8e5ff;font-weight:800">🛠 Reparar mangá / HQ</button></div>
     <div class="ia-row"><button class="ia-chip" id="ink-prep" title="Arruma e salva as bolhas de todas as páginas">🧰 Preparar capítulo</button></div>
     <div class="ia-row" id="ink-tmj-row" hidden><button class="ia-chip" id="ink-tmj-sort" title="Organiza e salva automaticamente todas as páginas do capítulo com a ordem Turma da Mônica Jovem" style="background:#168c73;color:#fff;font-weight:800">⚡ TMJ automático · capítulo inteiro</button></div>
     <div id="ink-tmj-status" style="font-size:.85em;line-height:1.35;color:#8fd9c1"></div>
@@ -4890,6 +4919,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         $('ink-go').onclick = () => { if (Prep.on) setStatus('⚠ Espere o preparo terminar ou pare-o'); else if (running) stop('Parado.'); else mainLoop(); };
         $('ink-mini-go').onclick = $('ink-go').onclick;
         $('ink-prep').onclick = () => Prep.start();
+        $('ink-comics-repair').onclick = guard('reparo-manga-hq', repairComicImages);
         $('ink-prep-go').onclick = () => Prep.start(true);
         $('ink-tmj-sort').onclick = () => {
             const b = $('ink-tmj-sort');
