@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.47.0
+// @version      4.48.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.47.0';
+    window.__inkState.version = '4.48.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.47.0';
+    const VERSION = '4.48.0';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3537,6 +3537,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.48.0", "d": "2026-12-08", "t": ["Análise contextual do formato da obra e da provável direção de leitura", "Avalia proporções das imagens, páginas duplas, tiras verticais e formatos mistos", "Relatório explica evidências e níveis de confiança sem tratar suspeitas como defeitos"] },
         { "v": "4.47.0", "d": "2026-12-08", "t": ["Botão da Cltizinha percorre o capítulo página por página", "Reinicia do começo e retorna à primeira página ao terminar", "Mantém diagnóstico de imagens e reparo automático"] },
         { "v": "4.46.0", "d": "2026-12-08", "t": ["Deixa um único botão de reparo da Cltizinha no painel", "Remove os botões Preparar capítulo e Recuperar leitura da interface", "Mantém o preparo automático, o reparo automático e o Bubble Zoom"] },
         { "v": "4.45.0", "d": "2026-12-08", "t": ["Remove o botão manual antigo de reparo de mangás/HQs: o Bubble Zoom e o reparo automático já são executados pela Cltizinha"] },
@@ -4597,10 +4598,56 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
                 'Quadros e balões: seguir primeiro a composição visual e a direção da obra; proximidade geométrica é apenas uma pista.',
                 'Onomatopeias, efeitos sonoros e caixas de narração não são necessariamente balões de diálogo.',
                 'Páginas em preto e branco, páginas coloridas, páginas duplas, capas e páginas de créditos não são defeitos por si só.',
-                'Só declarar página faltando ou duplicada com evidência verificável; não inventar páginas nem inferir sequência apenas pela quantidade.'
+                'Só declarar página faltando ou duplicada com evidência verificável; não inventar páginas nem inferir sequência apenas pela quantidade.',
+                'Uma imagem muito larga pode ser página dupla; uma imagem muito alta pode ser tira vertical. Proporção é pista de formato, nunca prova de erro.',
+                'Uma URL repetida pode ser repetição intencional do leitor ou prévia duplicada; não apagar nem reorganizar por esse sinal isolado.',
+                'A ordem de leitura depende da composição e da edição; país de origem e gênero não bastam para inverter páginas automaticamente.'
             ];
         }
-        return { profile, summary, principles };
+        function analyze(scan) {
+            const title = (() => { try { return sessionStorage.getItem('ink_work_title') || document.title || ''; } catch (e) { return document.title || ''; } })();
+            const evidence = norm([title, location.pathname].join(' '));
+            const explicit = [
+                ['webtoon', /webtoon|web comic vertical/],
+                ['manhwa', /manhwa|korean comic|coreano/],
+                ['manhua', /manhua|chinese comic|chines/],
+                ['tmj', /turma da monica jovem/],
+                ['manga', /manga|manga japonesa|japanese manga/]
+            ].find(([, rx]) => rx.test(evidence));
+            const chosen = explicit ? explicit[0] : (cfg.manga ? 'manga' : 'comic');
+            const confidence = explicit ? 'alta (nome/formato identificado no título ou endereço)' :
+                cfg.manga ? 'média (modo Mangá selecionado no Ink)' : 'baixa (formato genérico; não há identificação explícita)';
+            const dimensions = (scan.loaded || []).map(img => ({
+                w: img.naturalWidth || 0, h: img.naturalHeight || 0,
+                ratio: img.naturalHeight > 0 ? img.naturalWidth / img.naturalHeight : 0
+            })).filter(x => x.w > 0 && x.h > 0);
+            const vertical = dimensions.filter(x => x.ratio <= 0.55).length;
+            const wide = dimensions.filter(x => x.ratio >= 1.35).length;
+            const portrait = dimensions.filter(x => x.ratio > 0.55 && x.ratio < 0.85).length;
+            let layout = 'formato ainda indeterminado pelas imagens visíveis';
+            if (dimensions.length) {
+                if (vertical && wide) layout = 'formato misto: imagens verticais e largas; pode haver páginas especiais ou composição variada';
+                else if (vertical >= 2 && vertical / dimensions.length >= 0.6) layout = 'predomínio de tiras/imagens verticais, compatível com leitura por rolagem';
+                else if (wide >= 1 && wide / dimensions.length >= 0.35) layout = 'há imagens largas, possivelmente páginas duplas ou quadros panorâmicos';
+                else if (portrait / dimensions.length >= 0.6) layout = 'predomínio de páginas em retrato';
+                else layout = 'proporções variadas, sem um padrão dominante seguro';
+            }
+            const item = rules[chosen] || rules.comic;
+            const lines = [
+                'Perfil provável: ' + item[0] + ' — confiança ' + confidence + '.',
+                'Formato observado: ' + layout + (dimensions.length ? ' (' + dimensions.length + ' imagem(ns) carregada(s) analisada(s)).' : '.'),
+                'Convenção de leitura: ' + item[1],
+                'Cuidado editorial: ' + item[2],
+                'Quadros/balões: a sequência deve considerar posição, continuidade do diálogo, caudas dos balões e composição; coordenadas isoladas não bastam.'
+            ];
+            if (scan.pageNumbers && scan.pageNumbers.length >= 3) lines.push('Sequência: há ' + scan.pageNumbers.length + ' números explícitos; lacunas só são apontadas entre números observados.');
+            else lines.push('Sequência: sem numeração explícita suficiente; não é possível afirmar que faltem páginas.');
+            if (scan.duplicates && scan.duplicates.length) lines.push('Repetição: ' + scan.duplicates.length + ' grupo(s) de URL repetida; isso é suspeita para revisão, não duplicata confirmada.');
+            if (scan.broken && scan.broken.length) lines.push('Falha real de carregamento: ' + scan.broken.length + ' imagem(ns) concluída(s) sem dimensão válida.');
+            if (scan.pending && scan.pending.length) lines.push('Carregamento pendente: ' + scan.pending.length + ' imagem(ns); diagnóstico parcial até terminarem.');
+            return lines;
+        }
+        return { profile, summary, principles, analyze };
     })();
 
     /* ---- Diagnóstico e reparo manual de mangás/HQs ---- */
@@ -4721,8 +4768,8 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
 
             const zoomText = 'Percurso do capítulo: preparo página por página executado; retorno à primeira página solicitado.';
             const lines = [
-                '🩺 Diagnóstico do capítulo (região visível do leitor)',
-                'Conhecimento aplicado: ' + ComicKnowledge.summary(),
+                '🩺 Diagnóstico inteligente do capítulo (evidências da região visível do leitor)',
+                ...ComicKnowledge.analyze(scan),
                 ...ComicKnowledge.principles(),
                 'Imagens de página: ' + scan.images.length + ' · carregadas: ' + scan.loaded.length +
                     ' · quebradas: ' + scan.broken.length + ' · carregando: ' + scan.pending.length,
