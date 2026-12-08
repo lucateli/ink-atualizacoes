@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.33.0
+// @version      4.34.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -47,7 +47,7 @@
     });
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.33.0';
+    window.__inkState.version = '4.34.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -88,7 +88,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.33.0';
+    const VERSION = '4.34.0';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -168,23 +168,23 @@
     if (!cfg.stats || typeof cfg.stats !== 'object' || !cfg.stats.days) cfg.stats = { days: {} };
 
     let _saveT;
-    const saveCfg = () => {
+    const flushCfg = () => {
         clearTimeout(_saveT);
-        _saveT = setTimeout(() => {
-            try {
-                const atual = localStorage.getItem(CFG_KEY);
-                if (atual) {
-                    try {
-                        const validado = JSON.parse(atual);
-                        if (validado && typeof validado === 'object' && !Array.isArray(validado)) {
-                            localStorage.setItem(CFG_BACKUP_KEY, atual);
-                        }
-                    } catch (e) { /* não substitui uma cópia boa por dados corrompidos */ }
-                }
-                localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
-            } catch (e) { logErr('salvar-configuracoes', e); }
-        }, 150);
+        try {
+            const atual = localStorage.getItem(CFG_KEY);
+            if (atual) {
+                try {
+                    const validado = JSON.parse(atual);
+                    if (validado && typeof validado === 'object' && !Array.isArray(validado)) {
+                        localStorage.setItem(CFG_BACKUP_KEY, atual);
+                    }
+                } catch (e) { /* não substitui uma cópia boa por dados corrompidos */ }
+            }
+            localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
+            return true;
+        } catch (e) { logErr('salvar-configuracoes', e); return false; }
     };
+    const saveCfg = () => { clearTimeout(_saveT); _saveT = setTimeout(flushCfg, 150); };
     if (cfg.seenVer === '4.24.0') saveCfg();
     const isPerf = () => cfg.perf == null ? IS_MOBILE : !!cfg.perf;
 
@@ -2867,8 +2867,8 @@
 
     /* ---- Continuar de onde parou ---- */
     let _lastRec = '';
-    function trackRead() {
-        if (document.hidden || !location.pathname.startsWith('/ler/')) return;
+    function trackRead(force) {
+        if ((!force && document.hidden) || !location.pathname.startsWith('/ler/')) return;
         const label = stateLabel(readState());
         const path = location.pathname + location.search;
         const sig = path + '|' + label;
@@ -2889,6 +2889,16 @@
         const s = b.querySelector('span'), v = '↩ Continuar: ' + l.label;
         if (s && s.textContent !== v) { s.textContent = v; b.title = l.label; }
     }
+    // Salva o último capítulo e descarrega a gravação pendente ao ocultar/fechar a página.
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) { try { trackRead(true); } catch (e) { logErr('salvar-progresso-hidden', e); } flushCfg(); }
+    });
+    window.addEventListener('pagehide', () => {
+        try { trackRead(true); } catch (e) { logErr('salvar-progresso-pagehide', e); }
+        flushCfg();
+    });
+    window.addEventListener('pageshow', () => { try { contPaint(); } catch (e) { logErr('restaurar-continuar', e); } });
+
     function goContinue() {
         if (!cfg.last || !cfg.last.path) return;
         try { sessionStorage.setItem('ink_resume', JSON.stringify(cfg.last)); } catch (e) { }
@@ -3378,9 +3388,13 @@
     }
     // O arquivo precisa terminar com o marcador de fim e compilar. Evita instalar uma cópia cortada.
     function validScript(t) {
-        if (typeof t !== 'string' || t.length < 20000) return false;
+        if (typeof t !== 'string' || t.length < 100000) return false;
         if (!t.trimEnd().endsWith('/*' + 'INK_EOF' + '*/')) return false;
-        try { new Function(t); } catch (e) { if (e instanceof SyntaxError) return false; }   // CSP pode bloquear Function: aí só vale o marcador
+        const header = (t.match(/^\/\/ @version\\s+(\\S+)/m) || [])[1];
+        const internal = (t.match(/^\\s*const VERSION = '(\\d+\\.\\d+\\.\\d+)';/m) || [])[1];
+        if (!header || !internal || header !== internal) return false;
+        if (!/^\\d+\\.\\d+\\.\\d+$/.test(internal)) return false;
+        try { new Function(t); } catch (e) { if (e instanceof SyntaxError) return false; } // CSP pode bloquear Function; nesse caso os marcadores e versões ainda são conferidos.
         return true;
     }
     async function checkUpdate(manual) {
@@ -3414,6 +3428,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.34.0", "d": "2026-12-08", "t": ["Salvamento imediato das configurações e do último capítulo ao ocultar ou fechar a página", "Recuperação visual do botão Continuar ao retornar à aba", "Validação de atualização reforçada: tamanho, marcador final, sintaxe e versões consistentes", "Captura de erros globais e recuperação de configurações com backup"] },
         { "v": "4.32.0", "d": "2026-12-08", "t": ["Nova aba visual Caixa de Pensamentos integrada ao painel da Cltizinha", "Sincronizar, guardar, gerar, classificar, concluir e excluir pensamentos pelo D1", "Leitura automática preservada; a caixa não altera nem publica código"] },
         { "v": "4.31.0", "d": "2026-12-07", "t": ["Reformulação visual geral do Ink Leitor: painel, navegação, controles, cartões e formulários", "Novo tema escuro elegante, hierarquia visual mais clara e melhor adaptação a PC e celular", "Leitor e automações preservados: nenhuma lógica da leitura automática foi alterada"] },
         { "v": "4.30.9", "d": "2026-12-07", "t": [
