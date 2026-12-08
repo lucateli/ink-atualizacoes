@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.51.0
+// @version      4.51.1
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.51.0';
+    window.__inkState.version = '4.51.1';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.51.0';
+    const VERSION = '4.51.1';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -1279,10 +1279,11 @@
      * ================================================================== */
     const Prep = (() => {
         let on = false;
+        let repairing = false;
         const RX = /^(?:(\d+)\s*\/\s*(\d+)\s*[·•|-]\s*)?(\d+)\s*\/\s*(\d+)$/;
         const STOP = new Error('parado');
         let allowHiddenWait = false;
-        const check = () => { if (!on) throw STOP; };
+        const check = () => { if (!on && !repairing) throw STOP; };
         const visible = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
         const mine = e => e.closest('#ink-panel,#ink-news,#ink-auto-row');
 
@@ -1617,6 +1618,7 @@
             const e = $('ink-prep-st'); if (e) e.textContent = t;
         }
         async function start(resume, forceTMJ) {
+            if (repairing) { report('⚠ Aguarde o reparo automático terminar antes de iniciar o preparo.'); return 'busy'; }
             if (on) { on = false; BubbleSorter.halt(); report('⏹ Parando…'); return; }
             if (!location.pathname.startsWith('/ler/')) { report('⚠ Abra um capítulo primeiro'); return; }
             if (BubbleSorter.findModal()) { report('⚠ Feche Arrumar as bolhas antes de começar'); return; }
@@ -1700,14 +1702,14 @@
 
         // Repara somente a página atual no Bubble Zoom, preservando página e estado do zoom.
         async function repairCurrentPage() {
-            if (on) { report('⚠ Já existe um preparo em andamento'); return 'busy'; }
+            if (on || repairing) { report('⚠ Já existe uma organização em andamento'); return 'busy'; }
             if (!location.pathname.startsWith('/ler/')) { report('📚 Abra um capítulo primeiro'); return 'unavailable'; }
             if (BubbleSorter.findModal()) { report('⚠ Feche “Arrumar as bolhas” antes de iniciar'); return 'busy'; }
             const previousHiddenMode = allowHiddenWait;
             allowHiddenWait = true;
             const zoomWasOn = zoomIsOn();
             let page = 0, result = 'failed';
-            on = true; paint();
+            repairing = true; paint();
             try {
                 const current = await waitFor(counter, 5000);
                 if (!current) throw new Error('não consegui identificar a página atual');
@@ -1737,15 +1739,19 @@
                     const restored = await setZoom(false);
                     if (!restored) report('⚠ Reparo encerrado, mas não consegui restaurar o Zoom desligado.');
                 }
-                on = false; paint();
+                repairing = false; paint();
                 allowHiddenWait = previousHiddenMode;
             }
         }
 
         // Esc também para o preparo
-        document.addEventListener('keydown', e => { if (on && e.key === 'Escape') { on = false; BubbleSorter.halt(); } }, true);
+        document.addEventListener('keydown', e => {
+            if (e.key !== 'Escape') return;
+            if (on) { on = false; BubbleSorter.halt(); }
+            else if (repairing) { repairing = false; BubbleSorter.halt(); }
+        }, true);
 
-        return { start, startTMJ, restartFromZero: () => { if (on) return Promise.resolve('busy'); cfg.prep = null; saveCfg(); return start(false, false); }, paint, exportReport, isZoomOn: zoomIsOn, enableZoom: async () => { const prev = allowHiddenWait; allowHiddenWait = true; try { return await setZoom(true); } finally { allowHiddenWait = prev; } }, currentPageKey: () => { const c = counter(); return c ? location.pathname + ':' + c.p + '/' + c.pt : ''; }, repairCurrentPage, get on() { return on; } };
+        return { start, startTMJ, restartFromZero: () => { if (on) return Promise.resolve('busy'); cfg.prep = null; saveCfg(); return start(false, false); }, paint, exportReport, isZoomOn: zoomIsOn, enableZoom: async () => { const prev = allowHiddenWait; allowHiddenWait = true; try { return await setZoom(true); } finally { allowHiddenWait = prev; } }, currentPageKey: () => { const c = counter(); return c ? location.pathname + ':' + c.p + '/' + c.pt : ''; }, repairCurrentPage, get on() { return on || repairing; } };
     })();
 
     /* ================================================================== *
