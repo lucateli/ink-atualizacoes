@@ -684,6 +684,47 @@ async function restaurarDoDrive(env, userKey) {
 }
 
 
+// ---------------- BACKUP AUTOMÁTICO DO GOOGLE DRIVE ----------------
+async function executarBackupsAgendados(env) {
+  if (!env.DB || !env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET ||
+      !env.GOOGLE_REDIRECT_URI || !env.GOOGLE_TOKEN_ENCRYPTION_KEY) return;
+
+  await garantirGoogle(env.DB);
+  await env.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS cltizinha_google_backup_schedule (" +
+    "user_key TEXT PRIMARY KEY, last_success_at INTEGER NOT NULL)"
+  ).run();
+
+  const linked = await env.DB.prepare(
+    "SELECT user_key FROM cltizinha_google_tokens"
+  ).all();
+  const agora = Date.now();
+  const intervalo = 24 * 60 * 60 * 1000;
+
+  for (const row of linked.results || []) {
+    const userKey = String(row.user_key || "");
+    if (!userKey) continue;
+
+    try {
+      const previous = await env.DB.prepare(
+        "SELECT last_success_at FROM cltizinha_google_backup_schedule WHERE user_key = ?"
+      ).bind(userKey).first();
+      if (previous && agora - Number(previous.last_success_at) < intervalo) continue;
+
+      const backup = await salvarNoDrive(env, userKey);
+      await env.DB.prepare(
+        "INSERT INTO cltizinha_google_backup_schedule (user_key, last_success_at) VALUES (?, ?) " +
+        "ON CONFLICT(user_key) DO UPDATE SET last_success_at = excluded.last_success_at"
+      ).bind(userKey, Date.now()).run();
+      console.log("Cltizinha — backup automático do Drive concluído:", JSON.stringify({
+        file_id: backup.file_id, bytes: backup.bytes
+      }));
+    } catch (error) {
+      console.error("Cltizinha — falha no backup automático do Drive:", textoSeguro(error?.message || error, 400));
+    }
+  }
+}
+
 // ---------------- API EXISTENTE + NOVAS AÇÕES ----------------
 
 export default {
@@ -915,6 +956,10 @@ export default {
       } catch (error) {
         console.error("Cltizinha — erro no pensamento automático:", error?.stack || error);
       }
+
+      // O Cron já executa quatro vezes ao dia; o controle D1 limita o backup
+      // a uma execução bem-sucedida por usuário a cada 24 horas.
+      await executarBackupsAgendados(env);
     })());
   }
 };
