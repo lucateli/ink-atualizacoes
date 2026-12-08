@@ -5314,7 +5314,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
             const count = selector => {
                 try { return $(selector).filter(visible).length; } catch (e) { return 0; }
             };
-            const isReader = /^\\/ler\\//.test(location.pathname);
+            const isReader = location.pathname.startsWith('/ler/');
             const imageCount = count('img');
             const canvasCount = count('canvas');
             const videoCount = count('video');
