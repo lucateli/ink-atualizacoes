@@ -6558,6 +6558,12 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         if (t === 'ai') Cltizinha.paint();
         if (t === 'thoughts') cltThoughtLoad();
         if (m) m.classList.toggle('ghost', t !== 'music'); // fica fora da tela (não some) p/ o YouTube continuar tocando
+        // Força a visibilidade no próprio elemento: CSS do site hospedeiro não pode
+        // impedir a troca das abas. A música permanece montada para não parar o player.
+        u.querySelectorAll('[data-pane]').forEach(p => {
+            const keepAlive = p.dataset.pane === 'music';
+            p.style.setProperty('display', (p.dataset.pane === t || keepAlive) ? 'block' : 'none', 'important');
+        });
         if (t === 'more') { statsPaint(); diagPaint(); }
         applyPos();
     }
