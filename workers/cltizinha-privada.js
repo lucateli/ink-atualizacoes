@@ -444,6 +444,63 @@ async function tratarAcoesCerebro(env, dados, userKey) {
   return resposta({ erro: "Ação do cérebro desconhecida." }, 400);
 }
 
+// ---------------- SINCRONIZAÇÃO NEURAL (PESOS, SEM EXECUÇÃO DE CÓDIGO) ----------------
+async function tratarNeuralSync(env, dados, userKey) {
+  const arquitetura = "clt-mlp-6x8x1-v1";
+  if (dados.architecture !== arquitetura) {
+    return resposta({ erro: "Arquitetura neural não suportada." }, 400);
+  }
+
+  const model = dados.model;
+  const finiteArray = (value, length) =>
+    Array.isArray(value) && value.length === length &&
+    value.every(Number.isFinite);
+
+  if (!model || !Array.isArray(model.w1) || model.w1.length !== 6 ||
+      !model.w1.every(row => finiteArray(row, 8)) ||
+      !finiteArray(model.b1, 8) || !finiteArray(model.w2, 8) ||
+      !Number.isFinite(model.b2)) {
+    return resposta({ erro: "Formato ou dimensões dos pesos neurais inválidos." }, 400);
+  }
+
+  // Limites defensivos: impedem valores absurdos ou payloads que possam degradar o modelo.
+  const pesos = [...model.w1.flat(), ...model.b1, ...model.w2, model.b2];
+  if (pesos.some(value => Math.abs(value) > 100)) {
+    return resposta({ erro: "Peso neural fora do intervalo permitido." }, 400);
+  }
+
+  const sampleCount = Number(dados.sample_count);
+  if (!Number.isSafeInteger(sampleCount) || sampleCount < 0 || sampleCount > 1000000) {
+    return resposta({ erro: "Quantidade de exemplos inválida." }, 400);
+  }
+
+  const agora = Date.now();
+  await env.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS cltizinha_neural_models (" +
+    "user_key TEXT NOT NULL, architecture TEXT NOT NULL, model_json TEXT NOT NULL, " +
+    "sample_count INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, " +
+    "PRIMARY KEY(user_key, architecture))"
+  ).run();
+
+  await env.DB.prepare(
+    "INSERT INTO cltizinha_neural_models " +
+    "(user_key, architecture, model_json, sample_count, updated_at) VALUES (?, ?, ?, ?, ?) " +
+    "ON CONFLICT(user_key, architecture) DO UPDATE SET " +
+    "model_json = excluded.model_json, sample_count = excluded.sample_count, updated_at = excluded.updated_at"
+  ).bind(userKey, arquitetura, JSON.stringify({
+    w1: model.w1, b1: model.b1, w2: model.w2, b2: model.b2
+  }), sampleCount, agora).run();
+
+  return resposta({
+    sucesso: true,
+    neural_sync: true,
+    architecture: arquitetura,
+    sample_count: sampleCount,
+    updated_at: agora,
+    mensagem: "Pesos recebidos e armazenados. O modelo local não foi alterado."
+  });
+}
+
 // ---------------- API EXISTENTE + NOVAS AÇÕES ----------------
 
 export default {
@@ -480,6 +537,10 @@ export default {
       const dados = await request.json();
       const action = textoSeguro(dados.action || "chat", 40);
       const userKey = ip;
+
+      if (action === "neural_sync") {
+        return await tratarNeuralSync(env, dados, userKey);
+      }
 
       if (action.startsWith("thought_")) {
         return await tratarAcoesPensamentos(env, dados, userKey);
