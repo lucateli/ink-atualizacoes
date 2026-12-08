@@ -5615,7 +5615,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
     function applyTab() {
         const u = $('ink-panel'); if (!u) return;
         const t = ['music', 'tune', 'more', 'ai', 'thoughts'].includes(cfg.tab) ? cfg.tab : 'read';
-        $('[data-tab]', u).forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+        $$('[data-tab]', u).forEach(b => b.classList.toggle('on', b.dataset.tab === t));
         const r = u.querySelector('[data-pane="read"]'), m = u.querySelector('[data-pane="music"]'), x = u.querySelector('[data-pane="more"]'), tu = u.querySelector('[data-pane="tune"]'), ai = u.querySelector('[data-pane="ai"]'), thoughts = u.querySelector('[data-pane="thoughts"]');
         if (r) r.classList.toggle('hide', t !== 'read');
         if (tu) tu.classList.toggle('hide', t !== 'tune');
