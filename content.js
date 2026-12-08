@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.46.0
+// @version      4.47.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.46.0';
+    window.__inkState.version = '4.47.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.46.0';
+    const VERSION = '4.47.0';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -1745,7 +1745,7 @@
         // Esc também para o preparo
         document.addEventListener('keydown', e => { if (on && e.key === 'Escape') { on = false; BubbleSorter.halt(); } }, true);
 
-        return { start, startTMJ, paint, exportReport, isZoomOn: zoomIsOn, enableZoom: async () => { const prev = allowHiddenWait; allowHiddenWait = true; try { return await setZoom(true); } finally { allowHiddenWait = prev; } }, currentPageKey: () => { const c = counter(); return c ? location.pathname + ':' + c.p + '/' + c.pt : ''; }, repairCurrentPage, get on() { return on; } };
+        return { start, startTMJ, restartFromZero: () => { if (on) return Promise.resolve('busy'); cfg.prep = null; saveCfg(); return start(false, false); }, paint, exportReport, isZoomOn: zoomIsOn, enableZoom: async () => { const prev = allowHiddenWait; allowHiddenWait = true; try { return await setZoom(true); } finally { allowHiddenWait = prev; } }, currentPageKey: () => { const c = counter(); return c ? location.pathname + ':' + c.p + '/' + c.pt : ''; }, repairCurrentPage, get on() { return on; } };
     })();
 
     /* ================================================================== *
@@ -3537,6 +3537,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.47.0", "d": "2026-12-08", "t": ["Botão da Cltizinha percorre o capítulo página por página", "Reinicia do começo e retorna à primeira página ao terminar", "Mantém diagnóstico de imagens e reparo automático"] },
         { "v": "4.46.0", "d": "2026-12-08", "t": ["Deixa um único botão de reparo da Cltizinha no painel", "Remove os botões Preparar capítulo e Recuperar leitura da interface", "Mantém o preparo automático, o reparo automático e o Bubble Zoom"] },
         { "v": "4.45.0", "d": "2026-12-08", "t": ["Remove o botão manual antigo de reparo de mangás/HQs: o Bubble Zoom e o reparo automático já são executados pela Cltizinha"] },
         { "v": "4.44.0", "d": "2026-12-08", "t": ["Bubble Zoom é ativado automaticamente ao abrir um capítulo", "Reparo automático dos balões na página atual e a cada mudança de página, sem varrer o capítulo inteiro", "Coordenação entre guias: só executa quando há uma única guia do Ink aberta; pausa se outra guia aparecer e retoma quando restar uma", "A rotina continua elegível em segundo plano, respeitando a limitação de suspensão de abas do navegador"] },
@@ -4680,10 +4681,11 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
         if (!location.pathname.startsWith('/ler/')) { setStatus('📚 Abra um capítulo de mangá ou HQ para usar o reparo.'); return; }
         const button = $('ink-clt-repair');
         if (button && button.dataset.busy === '1') return;
-        if (button) { button.dataset.busy = '1'; button.disabled = true; button.textContent = '🧠 Cltizinha reparando…'; }
+        if (Prep.on) { setStatus('⏳ Já existe um reparo/preparo em andamento. Aguarde terminar.'); return; }
+        if (button) { button.dataset.busy = '1'; button.disabled = true; button.textContent = '🧠 Percorrendo capítulo…'; }
         try {
-            let zoomResult = null;
-            if (Prep.isZoomOn()) zoomResult = await Prep.repairCurrentPage();
+            setStatus('🧠 Cltizinha começando do início: vai avançar por todas as páginas e voltar à primeira…');
+            await Prep.restartFromZero();
 
             let scan = inspectComicPages();
             let orderResult = reorderExplicitComicPages(scan);
@@ -4717,10 +4719,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
                 scan = inspectComicPages();
             }
 
-            const zoomText = zoomResult === 'ok' ? 'Bubble Zoom: balões da página atual organizados e salvos.' :
-                zoomResult === 'vazia' ? 'Bubble Zoom: nenhum balão encontrado na página atual.' :
-                zoomResult === 'failed' ? 'Bubble Zoom: não foi possível confirmar uma organização segura.' :
-                zoomResult === 'busy' ? 'Bubble Zoom: outro preparo já está em andamento.' : '';
+            const zoomText = 'Percurso do capítulo: preparo página por página executado; retorno à primeira página solicitado.';
             const lines = [
                 '🩺 Diagnóstico do capítulo (região visível do leitor)',
                 'Conhecimento aplicado: ' + ComicKnowledge.summary(),
