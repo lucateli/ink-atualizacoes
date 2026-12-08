@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.49.0
+// @version      4.51.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.49.0';
+    window.__inkState.version = '4.51.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.49.0';
+    const VERSION = '4.51.0';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -4792,6 +4792,147 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
         }
     }
     /* ================================================================== *
+     * 13a. CLTIZINHA NEURAL — MLP local treinável + ponte híbrida opcional
+     * Rede neural real (6 entradas, 8 neurônios ocultos, 1 saída), treino supervisionado local.
+     * A nuvem só recebe pesos agregados após clique e confirmação; depende do suporte do Worker.
+     * ================================================================== */
+    (() => {
+        const KEY = 'ink_clt_repair_learning_v1';
+        const load = () => {
+            try {
+                const v = JSON.parse(localStorage.getItem(KEY) || '{}');
+                return v && typeof v === 'object' && Array.isArray(v.runs) ? v : { runs: [] };
+            } catch (e) { return { runs: [] }; }
+        };
+        const save = data => { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) { } };
+        const INPUTS = 6, HIDDEN = 8, ARCH = 'clt-mlp-6x8x1-v1';
+        const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Number(v) || 0));
+        const sigmoid = x => 1 / (1 + Math.exp(-clamp(x, -30, 30)));
+        function freshModel() {
+            let seed = 49731;
+            const rand = () => { seed = (seed * 16807) % 2147483647; return (seed / 2147483647 - 0.5) * 0.4; };
+            return { arch: ARCH, w1: Array.from({length: INPUTS}, () => Array.from({length: HIDDEN}, rand)),
+                b1: Array(HIDDEN).fill(0), w2: Array.from({length: HIDDEN}, rand), b2: 0, trainedSamples: 0 };
+        }
+        function validModel(m) {
+            return !!(m && m.arch === ARCH && Array.isArray(m.w1) && m.w1.length === INPUTS &&
+                m.w1.every(row => Array.isArray(row) && row.length === HIDDEN) &&
+                Array.isArray(m.b1) && m.b1.length === HIDDEN &&
+                Array.isArray(m.w2) && m.w2.length === HIDDEN && Number.isFinite(m.b2));
+        }
+        function forward(m, x) {
+            const h = m.b1.map((b,j) => Math.tanh(b + x.reduce((sum,v,i) => sum + v*m.w1[i][j], 0)));
+            return { h, y: sigmoid(m.b2 + h.reduce((sum,v,j) => sum + v*m.w2[j], 0)) };
+        }
+        function trainModel(data) {
+            const samples = data.runs.filter(r => r && r.verified && Array.isArray(r.features) &&
+                r.features.length === INPUTS && Number.isFinite(r.target));
+            let m = validModel(data.model) ? data.model : freshModel();
+            for (let epoch=0; epoch<18; epoch++) for (const sample of samples) {
+                const x = sample.features.map(v => clamp(v, 0, 1));
+                const {h,y} = forward(m,x), target = sample.target ? 1 : 0;
+                const deltaOut = y - target, lr = 0.035;
+                const deltaHidden = h.map((v,j) => deltaOut*m.w2[j]*(1-v*v));
+                for (let j=0;j<HIDDEN;j++) m.w2[j] -= lr*deltaOut*h[j];
+                m.b2 -= lr*deltaOut;
+                for (let i=0;i<INPUTS;i++) for (let j=0;j<HIDDEN;j++) m.w1[i][j] -= lr*deltaHidden[j]*x[i];
+                for (let j=0;j<HIDDEN;j++) m.b1[j] -= lr*deltaHidden[j];
+            }
+            m.trainedSamples = samples.length;
+            data.model = m;
+            return m;
+        }
+        function makeFeatures(snap, priorRuns) {
+            const total = Math.max(1, snap.images);
+            const prior = priorRuns.filter(r => r && r.verified);
+            const successRate = prior.length ? prior.filter(r => r.improved).length/prior.length : 0;
+            return [clamp(snap.broken/total,0,1), clamp(snap.pending/total,0,1),
+                clamp(snap.loaded/total,0,1), clamp(snap.images/100,0,1),
+                clamp(snap.broken/20,0,1), clamp(successRate,0,1)];
+        }
+        const snapshot = () => {
+            try {
+                const x = inspectComicPages();
+                return { path: location.pathname, at: Date.now(), images: x.images.length,
+                    loaded: x.loaded.length, broken: x.broken.length, pending: x.pending.length };
+            } catch (e) { return null; }
+        };
+        const original = repairComicImages;
+        repairComicImages = async function () {
+            const before = snapshot();
+            const started = Date.now();
+            await original.apply(this, arguments);
+            const after = snapshot();
+            if (!before || !after || before.path !== after.path) {
+                setStatus('🧠 Comparação não concluída: a página mudou ou o diagnóstico não ficou disponível.');
+                return;
+            }
+            const verified = after.broken < before.broken ||
+                (before.broken === 0 && after.broken === 0 && after.pending <= before.pending &&
+                 after.loaded >= before.loaded && after.images === before.images);
+            const improved = after.broken < before.broken ||
+                (after.pending < before.pending && after.loaded >= before.loaded);
+            const data = load();
+            const features = makeFeatures(before, data.runs);
+            const record = {
+                at: Date.now(), path: before.path, duration: Date.now() - started,
+                before: { images: before.images, loaded: before.loaded, broken: before.broken, pending: before.pending },
+                after: { images: after.images, loaded: after.loaded, broken: after.broken, pending: after.pending },
+                features, target: improved ? 1 : 0,
+                improved, verified, outcome: improved ? 'melhorou' : verified ? 'estável' : 'não confirmado'
+            };
+            data.runs.unshift(record);
+            data.runs = data.runs.slice(0, 30);
+            data.stats = {
+                total: data.runs.length,
+                improved: data.runs.filter(x => x.improved).length,
+                verified: data.runs.filter(x => x.verified).length
+            };
+            const model = trainModel(data);
+            const prediction = forward(model, features).y;
+            save(data);
+            const priorWins = data.runs.slice(1).filter(x => x.improved).length;
+            const neuralText = model.trainedSamples >= 8
+                ? ' Rede neural: ' + Math.round(prediction*100) + '% de chance estimada de melhora.'
+                : ' Rede neural treinando: ' + model.trainedSamples + '/8 exemplos verificados.';
+            const result = improved ? '✓ Comparação: houve melhora observável.' :
+                verified ? '✓ Comparação: estado permaneceu estável; não havia falha para corrigir.' :
+                '⚠ Comparação: não consegui confirmar que a correção funcionou.';
+            setStatus(result + ' Antes: ' + before.broken + ' imagem(ns) quebrada(s), ' +
+                before.pending + ' carregando. Depois: ' + after.broken + ' quebrada(s), ' +
+                after.pending + ' carregando. Aprendizado local: ' + data.stats.total +
+                ' reparo(s), ' + data.stats.improved + ' com melhora observada.' +
+                (priorWins ? ' Histórico usado para comparar resultados anteriores.' : ' Ainda reunindo histórico.') + neuralText);
+            window.__inkCltRepairLearning = { latest: record, stats: data.stats, history: data.runs };
+            window.__inkCltNeural = { arch: ARCH, trainedSamples: model.trainedSamples, prediction: model.trainedSamples >= 8 ? prediction : null, model };
+        };
+        const initial = load();
+        const initialModel = validModel(initial.model) ? initial.model : freshModel();
+        window.__inkCltNeural = { arch: ARCH, trainedSamples: initialModel.trainedSamples || 0, prediction: null, model: initialModel };
+        window.__inkCltRepairLearning = { stats: initial.stats || { total: initial.runs.length, improved: 0, verified: 0 } };
+        document.addEventListener('click', async event => {
+            const button = event.target && event.target.closest ? event.target.closest('#ink-clt-neural-sync') : null;
+            if (!button) return;
+            const current = load(), model = validModel(current.model) ? current.model : freshModel();
+            if (!model.trainedSamples) { setStatus('🧠 Ainda não há exemplos suficientes para sincronizar o modelo.'); return; }
+            if (!window.confirm('Enviar somente os pesos da rede neural e a quantidade de exemplos para o servidor Cltizinha? Nenhum histórico bruto será enviado.')) return;
+            const endpoint = window.__INK_CLTIZINHA_API;
+            if (!endpoint) { setStatus('☁️ Servidor neural ainda não configurado nesta versão.'); return; }
+            button.disabled = true;
+            try {
+                const response = await fetch(endpoint, { method:'POST', headers:{'Content-Type':'application/json'},
+                    body: JSON.stringify({ action:'neural_sync', architecture:ARCH, model:{w1:model.w1,b1:model.b1,w2:model.w2,b2:model.b2}, sample_count:model.trainedSamples }) });
+                const payload = await response.json().catch(() => ({}));
+                if (!response.ok || payload.neural_sync !== true)
+                    throw new Error(payload.erro || 'O servidor ainda não confirmou suporte ao protocolo neural.');
+                setStatus('☁️ Pesos enviados; servidor confirmou o recebimento. O modelo local foi preservado.');
+            } catch (error) {
+                setStatus('☁️ Sincronização indisponível: ' + String(error.message || error) + ' O cérebro local continua funcionando.');
+            } finally { button.disabled = false; }
+        });
+    })();
+
+    /* ================================================================== *
      * 13b. CLTIZINHA AUTOMÁTICA — Bubble Zoom em uma única guia do Ink
      * ================================================================== */
     const ComicAutoRepair = (() => {
@@ -4950,6 +5091,9 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
       <div class="ia-sec" style="margin-top:12px">📡 Diagnóstico contínuo</div>
       <div class="ia-mstat">Acompanha erros, cliques em botões e sinais de falha. O histórico fica salvo somente neste navegador.</div>
       <div class="ia-statbox" id="ink-clt-watch-summary" role="status" aria-live="polite">Iniciando monitoramento local…</div>
+      <div class="ia-sec" style="margin-top:12px">🧠 Rede neural híbrida</div>
+      <div class="ia-mstat">Modelo MLP treinável no navegador. A sincronização envia somente pesos agregados, após sua confirmação; depende de suporte no servidor.</div>
+      <button class="ia-chip" id="ink-clt-neural-sync" type="button">☁️ Sincronizar pesos (manual)</button>
       <details class="ia-fold">
         <summary>🗂 Histórico de problemas e alertas</summary>
         <div class="ia-statbox" id="ink-clt-watch-history" style="max-height:220px;overflow:auto">Nenhum alerta registrado.</div>
@@ -5339,6 +5483,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         const cltCommandInput = $('ink-clt-command'), cltCommandResult = $('ink-clt-command-result');
         const cltSendButton = $('ink-clt-send');
         const CLTIZINHA_API = 'https://cltizinha-privada.gabriellucateli33.workers.dev/';
+        window.__INK_CLTIZINHA_API = CLTIZINHA_API;
         const CLTIZINHA_SOURCE_URL = 'https://raw.githubusercontent.com/lucateli/ink-atualizacoes/main/content.js';
         // Identificador aleatório e persistente apenas durante esta aba/sessão.
         const CLT_SESSION_KEY = 'ink_clt_session_v1';
