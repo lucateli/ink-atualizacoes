@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.31.0
+// @version      4.32.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.31.0';
+    window.__inkState.version = '4.32.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.31.0';
+    const VERSION = '4.32.0';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3379,6 +3379,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.32.0", "d": "2026-12-08", "t": ["Nova aba visual Caixa de Pensamentos integrada ao painel da Cltizinha", "Sincronizar, guardar, gerar, classificar, concluir e excluir pensamentos pelo D1", "Leitura automática preservada; a caixa não altera nem publica código"] },
         { "v": "4.31.0", "d": "2026-12-07", "t": ["Reformulação visual geral do Ink Leitor: painel, navegação, controles, cartões e formulários", "Novo tema escuro elegante, hierarquia visual mais clara e melhor adaptação a PC e celular", "Leitor e automações preservados: nenhuma lógica da leitura automática foi alterada"] },
         { "v": "4.30.9", "d": "2026-12-07", "t": [
             "Prévia do Laboratório de Interface ajustada automaticamente à largura do iframe",
@@ -4382,6 +4383,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
     <button class="ia-tab" data-tab="tune">🎚 Ajustes</button>
     <button class="ia-tab" data-tab="more">⚙ Mais</button>
     <button class="ia-tab" data-tab="ai">🧠 Cltizinha</button>
+    <button class="ia-tab" data-tab="thoughts" title="Caixa de Pensamentos da Cltizinha">💭 Ideias</button>
   </div>
 
   <div class="ia-pane hide" data-pane="ai">
@@ -4499,6 +4501,81 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
     </details>
     <div class="ia-row"><button class="ia-chip" id="ink-clt-reset">♻ Reiniciar aprendizado</button></div>
     <div class="ia-mstat">Ela aprende com os dados locais. No Laboratório de Interface, pode gerar protótipos para prévia isolada; nada é aplicado ao Ink nem publicado. As alterações reais de código continuam dependendo de preparação e autorização explícita.</div>
+  </div>
+
+
+  <div class="ia-pane hide" data-pane="thoughts">
+    <style id="ink-clt-thoughts-style">
+      #ink-body [data-pane="thoughts"]{color:#e8eaf5;padding:12px 10px 22px}
+      #ink-panel .ia-tabs{overflow-x:auto;scrollbar-width:thin}
+      #ink-panel .ia-tabs .ia-tab{flex:0 0 auto;padding-left:9px;padding-right:9px}
+      #ink-body [data-pane="thoughts"] .clt-thought-hero{border:1px solid #635bff55;border-radius:18px;padding:16px;margin:0 0 12px;background:radial-gradient(ellipse at 90% 0%,#815bff44 0,transparent 45%),linear-gradient(135deg,#11152b,#202047);box-shadow:0 10px 26px #080b1e44}
+      #ink-body [data-pane="thoughts"] .clt-thought-kicker{font-size:10px;letter-spacing:1.7px;text-transform:uppercase;color:#b8b2ff;font-weight:800}
+      #ink-body [data-pane="thoughts"] .clt-thought-title{font-size:22px;line-height:1.2;font-weight:850;color:#fff;margin:7px 0}
+      #ink-body [data-pane="thoughts"] .clt-thought-copy{font-size:12px;line-height:1.5;color:#c5c9e5}
+      #ink-body [data-pane="thoughts"] .clt-thought-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}
+      #ink-body [data-pane="thoughts"] .clt-thought-stat{background:#20243a;border:1px solid #858bb52b;border-radius:12px;padding:10px}
+      #ink-body [data-pane="thoughts"] .clt-thought-stat small{display:block;color:#aeb5d0;font-size:10px;text-transform:uppercase;letter-spacing:.7px}
+      #ink-body [data-pane="thoughts"] .clt-thought-stat strong{display:block;color:#fff;font-size:19px;margin-top:3px}
+      #ink-body [data-pane="thoughts"] .clt-thought-compose{border:1px solid #8177ff55;background:linear-gradient(150deg,#242440,#171b2c);border-radius:16px;padding:12px;margin:12px 0}
+      #ink-body [data-pane="thoughts"] .clt-thought-field{box-sizing:border-box;width:100%;min-width:0;padding:10px 11px;margin:5px 0 9px;border:1px solid #7773c955;border-radius:10px;background:#101426;color:#fff;font:inherit}
+      #ink-body [data-pane="thoughts"] .clt-thought-field:focus{outline:none;border-color:#a49aff;box-shadow:0 0 0 3px #8d7cff22}
+      #ink-body [data-pane="thoughts"] .clt-thought-label{display:block;color:#c9c5ff;font-size:11px;font-weight:750;margin-top:6px}
+      #ink-body [data-pane="thoughts"] .clt-thought-actions{display:flex;flex-wrap:wrap;gap:7px}
+      #ink-body [data-pane="thoughts"] .clt-thought-list{display:grid;gap:9px;margin-top:10px}
+      #ink-body [data-pane="thoughts"] .clt-thought-card{min-width:0;border:1px solid #858bb533;border-radius:14px;background:linear-gradient(145deg,#22263b,#171b2d);padding:12px;overflow-wrap:anywhere}
+      #ink-body [data-pane="thoughts"] .clt-thought-card h3{font-size:14px;line-height:1.35;color:#fff;margin:8px 0 6px}
+      #ink-body [data-pane="thoughts"] .clt-thought-card p{font-size:12px;line-height:1.55;color:#e1e4f5;margin:5px 0;white-space:pre-wrap}
+      #ink-body [data-pane="thoughts"] .clt-thought-chip{display:inline-flex;align-items:center;border:1px solid #8d82ff55;border-radius:99px;padding:3px 8px;margin:0 5px 0 0;color:#d7d2ff;font-size:10px;font-weight:750}
+      #ink-body [data-pane="thoughts"] .clt-thought-meta{color:#aeb5d0;font-size:10px;margin-top:9px}
+      #ink-body [data-pane="thoughts"] .clt-thought-card select{max-width:100%;padding:7px;border:1px solid #7773c955;border-radius:9px;background:#101426;color:#fff}
+      #ink-body [data-pane="thoughts"] .clt-thought-delete{border:1px solid #b86b7655;border-radius:9px;background:#4a202c;color:#ffdce1;padding:7px 9px}
+      @media(max-width:360px){#ink-body [data-pane="thoughts"] .clt-thought-actions>*{flex:1 1 100%}}
+    </style>
+    <section class="clt-thought-hero">
+      <div class="clt-thought-kicker">MEMÓRIA CRIATIVA · INK LEITOR</div>
+      <div class="clt-thought-title">Caixa de Pensamentos 💭</div>
+      <div class="clt-thought-copy">Ideias, descobertas, reflexões e projetos que a Cltizinha guarda na nuvem. Ela pode sugerir melhorias; você continua decidindo o que será alterado ou publicado.</div>
+    </section>
+    <div class="clt-thought-stats">
+      <div class="clt-thought-stat"><small>Pensamentos guardados</small><strong id="ink-clt-thought-count">—</strong></div>
+      <div class="clt-thought-stat"><small>Aguardando revisão</small><strong id="ink-clt-thought-pending">—</strong></div>
+    </div>
+    <div class="clt-thought-actions">
+      <button class="ia-chip" id="ink-clt-thought-refresh" type="button">↻ Atualizar caixa</button>
+      <button class="ia-chip" id="ink-clt-thought-generate" type="button">✨ Pensar em uma melhoria</button>
+    </div>
+    <section class="clt-thought-compose">
+      <div class="ia-sec" style="margin-top:0">✍️ Guardar um pensamento</div>
+      <label class="clt-thought-label" for="ink-clt-thought-title">Título</label>
+      <input class="clt-thought-field" id="ink-clt-thought-title" type="text" maxlength="150" placeholder="Ex.: Melhorar a organização dos capítulos">
+      <div class="ia-row">
+        <div style="flex:1;min-width:120px">
+          <label class="clt-thought-label" for="ink-clt-thought-type">Categoria</label>
+          <select class="clt-thought-field" id="ink-clt-thought-type">
+            <option value="ideia">💡 Ideia</option>
+            <option value="descoberta">🔍 Descoberta</option>
+            <option value="reflexao">🧠 Reflexão</option>
+            <option value="projeto">🛠️ Projeto</option>
+          </select>
+        </div>
+        <div style="flex:1;min-width:120px">
+          <label class="clt-thought-label" for="ink-clt-thought-priority">Prioridade</label>
+          <select class="clt-thought-field" id="ink-clt-thought-priority">
+            <option value="baixa">Baixa</option>
+            <option value="media" selected>Média</option>
+            <option value="alta">Alta</option>
+          </select>
+        </div>
+      </div>
+      <label class="clt-thought-label" for="ink-clt-thought-body">Pensamento</label>
+      <textarea class="clt-thought-field" id="ink-clt-thought-body" rows="4" maxlength="3000" placeholder="Escreva a ideia, descoberta ou reflexão..." style="resize:vertical"></textarea>
+      <button class="ia-chip" id="ink-clt-thought-save" type="button">💾 Guardar na nuvem</button>
+    </section>
+    <div class="ia-sec">📚 Pensamentos salvos</div>
+    <div class="ia-statbox" id="ink-clt-thought-status" role="status" aria-live="polite">Abra esta aba para carregar a Caixa de Pensamentos.</div>
+    <div class="clt-thought-list" id="ink-clt-thought-list" aria-live="polite"></div>
+    <div class="ia-mstat">Os pensamentos ficam no banco D1 do Cloudflare. Alterar o status aqui apenas organiza a caixa; não autoriza mudanças no código nem publicação.</div>
   </div>
 
   <div class="ia-pane" data-pane="read">
@@ -4766,6 +4843,205 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
             }
         }
         const CLT_SESSION_ID = cltizinhaSessionId();
+
+        // Caixa de Pensamentos da Cltizinha: UI ligada às ações persistentes do Worker.
+        const cltThoughtList = $('ink-clt-thought-list');
+        const cltThoughtStatus = $('ink-clt-thought-status');
+        const cltThoughtCount = $('ink-clt-thought-count');
+        const cltThoughtPending = $('ink-clt-thought-pending');
+        let cltThoughtLoading = false;
+
+        async function cltThoughtRequest(payload) {
+            const response = await fetch(CLTIZINHA_API, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(Object.assign({ sessionId: CLT_SESSION_ID }, payload))
+            });
+            let data = {};
+            try { data = await response.json(); } catch (e) { }
+            if (!response.ok || data.erro || data.sucesso === false) {
+                throw new Error(data.erro || ('Falha na Caixa de Pensamentos (' + response.status + ').'));
+            }
+            return data;
+        }
+
+        function cltThoughtElement(tag, className, value) {
+            const node = document.createElement(tag);
+            if (className) node.className = className;
+            if (value !== undefined && value !== null) node.textContent = String(value);
+            return node;
+        }
+
+        function cltThoughtDate(value) {
+            const date = new Date(Number(value));
+            return Number.isNaN(date.getTime())
+                ? 'Data não informada'
+                : date.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+        }
+
+        function cltThoughtRender(items) {
+            if (!cltThoughtList) return;
+            cltThoughtList.replaceChildren();
+            const thoughts = Array.isArray(items) ? items : [];
+            if (cltThoughtCount) cltThoughtCount.textContent = String(thoughts.length);
+            if (cltThoughtPending) {
+                cltThoughtPending.textContent = String(thoughts.filter(x => x.status === 'pendente' || x.status === 'investigando').length);
+            }
+            if (!thoughts.length) {
+                cltThoughtList.appendChild(cltThoughtElement('div', 'ia-statbox', 'A caixa ainda está vazia. Você pode guardar uma ideia ou pedir à Cltizinha para pensar em uma melhoria.'));
+                return;
+            }
+
+            const statusLabels = {
+                pendente: 'Pendente',
+                investigando: 'Investigando',
+                aprovado: 'Aprovado',
+                concluido: 'Concluído',
+                descartado: 'Descartado'
+            };
+            const typeLabels = {
+                ideia: '💡 Ideia',
+                descoberta: '🔍 Descoberta',
+                reflexao: '🧠 Reflexão',
+                projeto: '🛠️ Projeto'
+            };
+
+            for (const item of thoughts) {
+                const card = cltThoughtElement('article', 'clt-thought-card');
+                const chips = cltThoughtElement('div', '');
+                chips.appendChild(cltThoughtElement('span', 'clt-thought-chip', typeLabels[item.tipo] || 'Pensamento'));
+                chips.appendChild(cltThoughtElement('span', 'clt-thought-chip', 'Prioridade ' + String(item.prioridade || 'média')));
+                card.appendChild(chips);
+                card.appendChild(cltThoughtElement('h3', '', item.titulo || 'Pensamento sem título'));
+                card.appendChild(cltThoughtElement('p', '', item.pensamento || ''));
+
+                if (item.motivo) {
+                    const reason = cltThoughtElement('p', '', 'Por que importa: ' + item.motivo);
+                    card.appendChild(reason);
+                }
+                if (item.proximo_passo) {
+                    const next = cltThoughtElement('p', '', 'Próximo passo: ' + item.proximo_passo);
+                    card.appendChild(next);
+                }
+
+                card.appendChild(cltThoughtElement(
+                    'div',
+                    'clt-thought-meta',
+                    cltThoughtDate(item.created_at) + ' · ' + (item.origem === 'automatico' ? 'Pensamento automático da Cltizinha' : item.origem === 'manual_ia' ? 'Gerado a pedido' : 'Anotação manual')
+                ));
+
+                const controls = cltThoughtElement('div', 'ia-row');
+                const select = document.createElement('select');
+                select.setAttribute('aria-label', 'Status do pensamento ' + (item.titulo || ''));
+                for (const status of ['pendente', 'investigando', 'aprovado', 'concluido', 'descartado']) {
+                    const option = document.createElement('option');
+                    option.value = status;
+                    option.textContent = statusLabels[status];
+                    select.appendChild(option);
+                }
+                select.value = statusLabels[item.status] ? item.status : 'pendente';
+                select.addEventListener('change', async () => {
+                    select.disabled = true;
+                    try {
+                        await cltThoughtRequest({ action: 'thought_update', id: Number(item.id), status: select.value });
+                        if (cltThoughtStatus) cltThoughtStatus.textContent = 'Status atualizado. Nenhum código foi alterado.';
+                        await cltThoughtLoad();
+                    } catch (e) {
+                        select.disabled = false;
+                        if (cltThoughtStatus) cltThoughtStatus.textContent = '⚠ ' + String(e.message || e);
+                    }
+                });
+                controls.appendChild(select);
+
+                const remove = cltThoughtElement('button', 'clt-thought-delete', 'Excluir');
+                remove.type = 'button';
+                remove.addEventListener('click', async () => {
+                    if (!confirm('Excluir este pensamento da Caixa da Cltizinha?')) return;
+                    remove.disabled = true;
+                    try {
+                        await cltThoughtRequest({ action: 'thought_delete', id: Number(item.id) });
+                        if (cltThoughtStatus) cltThoughtStatus.textContent = 'Pensamento excluído da caixa.';
+                        await cltThoughtLoad();
+                    } catch (e) {
+                        remove.disabled = false;
+                        if (cltThoughtStatus) cltThoughtStatus.textContent = '⚠ ' + String(e.message || e);
+                    }
+                });
+                controls.appendChild(remove);
+                card.appendChild(controls);
+                cltThoughtList.appendChild(card);
+            }
+        }
+
+        async function cltThoughtLoad() {
+            if (!cltThoughtList || cltThoughtLoading) return;
+            cltThoughtLoading = true;
+            if (cltThoughtStatus) cltThoughtStatus.textContent = '☁ Carregando pensamentos da nuvem...';
+            if (cltThoughtList) cltThoughtList.replaceChildren();
+            try {
+                const data = await cltThoughtRequest({ action: 'thought_list' });
+                cltThoughtRender(data.pensamentos || []);
+                if (cltThoughtStatus) cltThoughtStatus.textContent = '☁ Caixa sincronizada com o Cloudflare D1.';
+            } catch (e) {
+                if (cltThoughtStatus) cltThoughtStatus.textContent = '⚠ Não consegui carregar a caixa: ' + String(e.message || e);
+                logErr('cltizinha.thoughts.load', e);
+            } finally {
+                cltThoughtLoading = false;
+            }
+        }
+
+        const cltThoughtRefresh = $('ink-clt-thought-refresh');
+        const cltThoughtGenerate = $('ink-clt-thought-generate');
+        const cltThoughtSave = $('ink-clt-thought-save');
+
+        if (cltThoughtRefresh) cltThoughtRefresh.onclick = () => cltThoughtLoad();
+        if (cltThoughtGenerate) cltThoughtGenerate.onclick = async () => {
+            cltThoughtGenerate.disabled = true;
+            if (cltThoughtStatus) cltThoughtStatus.textContent = '🧠 A Cltizinha está pensando em uma melhoria...';
+            try {
+                const data = await cltThoughtRequest({ action: 'thought_generate' });
+                const result = data.resultado || {};
+                if (cltThoughtStatus) {
+                    cltThoughtStatus.textContent = result.criado
+                        ? '✨ Novo pensamento guardado: ' + result.titulo
+                        : (result.motivo || 'A Cltizinha não criou um pensamento novo nesta tentativa.');
+                }
+                await cltThoughtLoad();
+            } catch (e) {
+                if (cltThoughtStatus) cltThoughtStatus.textContent = '⚠ Não foi possível gerar um pensamento: ' + String(e.message || e);
+                logErr('cltizinha.thoughts.generate', e);
+            } finally {
+                cltThoughtGenerate.disabled = false;
+            }
+        };
+        if (cltThoughtSave) cltThoughtSave.onclick = async () => {
+            const title = $('ink-clt-thought-title');
+            const body = $('ink-clt-thought-body');
+            if (!title || !body || !String(title.value || '').trim() || !String(body.value || '').trim()) {
+                if (cltThoughtStatus) cltThoughtStatus.textContent = 'Digite um título e o pensamento antes de guardar.';
+                return;
+            }
+            cltThoughtSave.disabled = true;
+            try {
+                await cltThoughtRequest({
+                    action: 'thought_add',
+                    title: title.value,
+                    pensamento: body.value,
+                    tipo: $('ink-clt-thought-type').value,
+                    prioridade: $('ink-clt-thought-priority').value
+                });
+                title.value = '';
+                body.value = '';
+                if (cltThoughtStatus) cltThoughtStatus.textContent = '💾 Pensamento guardado permanentemente no D1.';
+                await cltThoughtLoad();
+            } catch (e) {
+                if (cltThoughtStatus) cltThoughtStatus.textContent = '⚠ Não consegui guardar o pensamento: ' + String(e.message || e);
+                logErr('cltizinha.thoughts.save', e);
+            } finally {
+                cltThoughtSave.disabled = false;
+            }
+        };
+
         // Consulta verificável do código: inventário de funções e envio de trechos numerados sob demanda.
         function cltizinhaFindFunction(source, name) {
             if (!/^[A-Za-z_$][\w$]*$/.test(name)) return null;
@@ -5338,14 +5614,16 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
 
     function applyTab() {
         const u = $('ink-panel'); if (!u) return;
-        const t = ['music', 'tune', 'more', 'ai'].includes(cfg.tab) ? cfg.tab : 'read';
+        const t = ['music', 'tune', 'more', 'ai', 'thoughts'].includes(cfg.tab) ? cfg.tab : 'read';
         $$('[data-tab]', u).forEach(b => b.classList.toggle('on', b.dataset.tab === t));
-        const r = u.querySelector('[data-pane="read"]'), m = u.querySelector('[data-pane="music"]'), x = u.querySelector('[data-pane="more"]'), tu = u.querySelector('[data-pane="tune"]'), ai = u.querySelector('[data-pane="ai"]');
+        const r = u.querySelector('[data-pane="read"]'), m = u.querySelector('[data-pane="music"]'), x = u.querySelector('[data-pane="more"]'), tu = u.querySelector('[data-pane="tune"]'), ai = u.querySelector('[data-pane="ai"]'), thoughts = u.querySelector('[data-pane="thoughts"]');
         if (r) r.classList.toggle('hide', t !== 'read');
         if (tu) tu.classList.toggle('hide', t !== 'tune');
         if (x) x.classList.toggle('hide', t !== 'more');
         if (ai) ai.classList.toggle('hide', t !== 'ai');
+        if (thoughts) thoughts.classList.toggle('hide', t !== 'thoughts');
         if (t === 'ai') Cltizinha.paint();
+        if (t === 'thoughts') cltThoughtLoad();
         if (m) m.classList.toggle('ghost', t !== 'music'); // fica fora da tela (não some) p/ o YouTube continuar tocando
         if (t === 'more') { statsPaint(); diagPaint(); }
         applyPos();
