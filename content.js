@@ -3379,7 +3379,8 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
-        { "v": "4.32.0", "d": "2026-12-07", "t": ["Reformulação visual geral do Ink Leitor: painel, navegação, controles, cartões e formulários", "Novo tema escuro elegante, hierarquia visual mais clara e melhor adaptação a PC e celular", "Leitor e automações preservados: nenhuma lógica da leitura automática foi alterada"] },
+        { "v": "4.32.0", "d": "2026-12-08", "t": ["Nova aba visual Caixa de Pensamentos integrada ao painel da Cltizinha", "Sincronizar, guardar, gerar, classificar, concluir e excluir pensamentos pelo D1", "Leitura automática preservada; a caixa não altera nem publica código"] },
+        { "v": "4.31.0", "d": "2026-12-07", "t": ["Reformulação visual geral do Ink Leitor: painel, navegação, controles, cartões e formulários", "Novo tema escuro elegante, hierarquia visual mais clara e melhor adaptação a PC e celular", "Leitor e automações preservados: nenhuma lógica da leitura automática foi alterada"] },
         { "v": "4.30.9", "d": "2026-12-07", "t": [
             "Prévia do Laboratório de Interface ajustada automaticamente à largura do iframe",
             "Redução de larguras mínimas, margens fixas e quebra excessiva de palavras no protótipo",
@@ -4506,6 +4507,8 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
   <div class="ia-pane hide" data-pane="thoughts">
     <style id="ink-clt-thoughts-style">
       #ink-body [data-pane="thoughts"]{color:#e8eaf5;padding:12px 10px 22px}
+      #ink-panel .ia-tabs{overflow-x:auto;scrollbar-width:thin}
+      #ink-panel .ia-tabs .ia-tab{flex:0 0 auto;padding-left:9px;padding-right:9px}
       #ink-body [data-pane="thoughts"] .clt-thought-hero{border:1px solid #635bff55;border-radius:18px;padding:16px;margin:0 0 12px;background:radial-gradient(ellipse at 90% 0%,#815bff44 0,transparent 45%),linear-gradient(135deg,#11152b,#202047);box-shadow:0 10px 26px #080b1e44}
       #ink-body [data-pane="thoughts"] .clt-thought-kicker{font-size:10px;letter-spacing:1.7px;text-transform:uppercase;color:#b8b2ff;font-weight:800}
       #ink-body [data-pane="thoughts"] .clt-thought-title{font-size:22px;line-height:1.2;font-weight:850;color:#fff;margin:7px 0}
