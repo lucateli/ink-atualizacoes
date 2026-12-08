@@ -2971,9 +2971,10 @@
     const metaKey = st => { const c = st.p != null ? st.p : st.pg; return c == null ? null : location.pathname + '#' + c; };
 
     function metaToggle() {
-        if (meta.on) { meta.on = false; metaPaint(); setStatus('Meta desligada'); return; }
+        if (meta.on) { meta.on = false; try { Cltizinha.mission('stopped', { done: meta.done, goal: cfg.metaGoal, path: location.pathname }); } catch (e) { } metaPaint(); setStatus('Meta desligada'); return; }
         meta.on = true; meta.done = 0; meta.seen.clear();
         const k = metaKey(readState()); if (k) meta.seen.add(k);
+        try { Cltizinha.mission('started', { done: meta.done, goal: cfg.metaGoal, path: location.pathname }); } catch (e) { }
         metaPaint();
         if (!running) mainLoop();
     }
@@ -2982,7 +2983,9 @@
         const k = metaKey(readState());
         if (!k || meta.seen.has(k)) return;
         meta.seen.add(k); meta.done++;
-        if (meta.done >= cfg.metaGoal) { meta.on = false; finish(`✓ Meta cumprida: ${meta.done} págs`); }
+        const completed = meta.done >= cfg.metaGoal;
+        try { Cltizinha.mission(completed ? 'completed' : 'progress', { done: meta.done, goal: cfg.metaGoal, path: location.pathname }); } catch (e) { }
+        if (completed) { meta.on = false; finish(`✓ Meta cumprida: ${meta.done} págs`); }
         metaPaint();
     }
     setInterval(metaTick, 500);
@@ -4148,7 +4151,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             w1: Array.from({ length: HIDDEN }, () => Array.from({ length: INPUTS }, rand)),
             b1: Array.from({ length: HIDDEN }, rand), w2: Array.from({ length: HIDDEN }, rand), b2: 0
         });
-        const fresh = () => ({ v: 2, n: 0, net: freshNet(), mem: [], evals: [], log: [], props: [], day: { k: '', n: 0 } });
+        const fresh = () => ({ v: 2, n: 0, net: freshNet(), mem: [], evals: [], log: [], props: [], missions: [], day: { k: '', n: 0 } });
 
         /* ---------- carregamento com validação (dados corrompidos são descartados) ---------- */
         const okArr = (a, len, f) => Array.isArray(a) && a.length === len && a.every(f);
@@ -4166,6 +4169,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
                 B.evals = (Array.isArray(z.evals) ? z.evals : []).filter(e => e && Number.isFinite(e.p) && (e.y === 0 || e.y === 1)).slice(-EVAL_MAX);
                 B.log = (Array.isArray(z.log) ? z.log : []).filter(l => l && typeof l.s === 'string').slice(-LOG_MAX);
                 B.props = (Array.isArray(z.props) ? z.props : []).filter(p => p && typeof p.id === 'string' && p.change && typeof p.change === 'object').slice(-30);
+                B.missions = (Array.isArray(z.missions) ? z.missions : []).filter(m => m && ['started','progress','completed','stopped'].includes(m.event) && Number.isFinite(m.t) && Number.isFinite(m.done) && Number.isFinite(m.goal)).slice(-120);
                 if (z.day && typeof z.day.k === 'string') B.day = { k: z.day.k, n: clamp(num(z.day.n), 0, 999) };
             }
         } catch (e) { }
@@ -4178,6 +4182,18 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
         let _sv;
         const save = () => { clearTimeout(_sv); _sv = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(B)); } catch (e) { } }, 400); };
         const log = (s, k) => { B.log.push({ t: Date.now(), s: String(s).slice(0, 220), k: k || '' }); if (B.log.length > LOG_MAX) B.log.splice(0, B.log.length - LOG_MAX); save(); };
+        // Coleta local do Painel de Missão: somente meta, progresso e resultado; nunca conteúdo do livro.
+        const mission = (event, data = {}) => {
+            if (!['started', 'progress', 'completed', 'stopped'].includes(event)) return;
+            const item = { t: Date.now(), event, done: clamp(num(data.done), 0, 300), goal: clamp(num(data.goal, cfg.metaGoal || 10), 1, 300), path: String(data.path || '').slice(0, 120) };
+            const last = B.missions[B.missions.length - 1];
+            if (event === 'progress' && last && last.event === 'progress' && last.done === item.done && last.goal === item.goal) return;
+            B.missions.push(item);
+            if (B.missions.length > 120) B.missions.splice(0, B.missions.length - 120);
+            const labels = { started: 'iniciada', progress: 'progresso', completed: 'concluída', stopped: 'interrompida' };
+            log(`Missão ${labels[event]}: ${item.done}/${item.goal} página(s).`, 'mission');
+            save();
+        };
 
         /* ---------- entradas da rede (0–1) ---------- */
         const features = () => {
@@ -4568,6 +4584,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
                 '', 'Problemas:', ...(problems.length ? problems.map(p => `- ${p.title} (${p.evid}) · ${p.causes.join(' ')}`) : ['- nenhum']),
                 '', 'Propostas:', ...(B.props.length ? B.props.map(p => `- [${p.state}] ${p.title}: ${p.change.label} → ${fmtV(p.change, p.change.to)}${p.test ? ' · teste: ' + p.test.verdict : ''}`) : ['- nenhuma']),
                 '', 'O que aprendi:', ...explain().map(s => '- ' + s),
+                '', 'Missões do painel:', ...(B.missions.length ? B.missions.slice(-15).map(m => `- ${new Date(m.t).toLocaleString()} · ${m.event} · ${m.done}/${m.goal} páginas`) : ['- nenhuma missão registrada']),
                 '', 'Últimas leituras:', ...autoMem().slice(-10).map(m => `- ${ctxKey(m.ctx)} · ${m.pg} pág · ${m.st} trav · ${m.rc} rec · ${m.tc} toques · ${m.sec}s · fim=${m.end} · nota ${Math.round(m.y * 100)}%`)];
             copyText(lines.join('\n')).then(ok => setStatus(ok ? '📋 Relatório da Cltizinha copiado (sem enviar nada para a internet).' : '⚠ Não consegui copiar o relatório'));
         }
@@ -4596,7 +4613,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             if (/^(versao|versao atual)$/.test(q)) return 'Você está usando o Ink ' + VERSION + '.';
             return 'Não reconheci esse comando. Digite "ajuda" para ver os comandos disponíveis.';
         };
-        return { learn, reset, paint, begin, ev, end, command, scan: () => { analyze(false); paint(); setStatus(`🔎 Cltizinha analisou ${autoMem().length} leitura(s): ${problems.length} problema(s) recorrente(s).`); }, report };
+        return { learn, reset, paint, begin, ev, end, mission, command, scan: () => { analyze(false); paint(); setStatus(`🔎 Cltizinha analisou ${autoMem().length} leitura(s): ${problems.length} problema(s) recorrente(s).`); }, report };
     })();
 
     /* Base de conhecimento editorial: regras de leitura e formatos de quadrinhos.
