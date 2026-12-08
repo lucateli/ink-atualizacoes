@@ -4373,8 +4373,11 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
       <div class="ia-mstat">O Ink não lê outras abas automaticamente. Escolha de onde veio o trecho e cole somente as mensagens que deseja compartilhar. Não há conexão automática nem envio de chaves de API.</div>
       <label for="ink-clt-chat-provider" style="display:block;margin:8px 0 4px">Origem do trecho</label>
       <select id="ink-clt-chat-provider" style="box-sizing:border-box;width:100%;padding:9px;border:1px solid var(--ia-border,#8886);border-radius:10px;background:var(--ia-card,transparent);color:inherit"><option value="ChatGPT">ChatGPT</option><option value="DeepSeek">DeepSeek</option><option value="Outra IA">Outra IA</option></select>
+      <label for="ink-clt-chat-target" style="display:block;margin:8px 0 4px">IA que vai responder</label>
+      <select id="ink-clt-chat-target" style="box-sizing:border-box;width:100%;padding:9px;border:1px solid var(--ia-border,#8886);border-radius:10px;background:var(--ia-card,transparent);color:inherit"><option value="workers">Cltizinha (modelo privado)</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek API</option><option value="gemini">Google Gemini</option><option value="anthropic">Claude</option><option value="mistral">Mistral</option><option value="groq">Groq</option></select>
+      <div class="ia-mstat">As IAs externas exigem chave própria configurada como Secret no Cloudflare e podem gerar cobranças no provedor. Cada envio consulta somente a IA escolhida.</div>
       <textarea id="ink-clt-chat-text" rows="6" maxlength="3000" placeholder="Cole aqui somente o trecho que deseja compartilhar com a Cltizinha..." aria-label="Trecho autorizado da conversa" style="box-sizing:border-box;width:100%;min-height:120px;padding:10px;border:1px solid var(--ia-border,#8886);border-radius:10px;background:var(--ia-card,transparent);color:inherit;resize:vertical"></textarea>
-      <label style="display:flex;gap:8px;align-items:flex-start;margin:10px 0"><input id="ink-clt-chat-approve" type="checkbox" style="margin-top:3px"> <span>Autorizo enviar exatamente o texto acima para a Cltizinha no servidor privado, para ela analisar e aprender.</span></label>
+      <label style="display:flex;gap:8px;align-items:flex-start;margin:10px 0"><input id="ink-clt-chat-approve" type="checkbox" style="margin-top:3px"> <span>Autorizo enviar exatamente o trecho acima para a IA selecionada, por esta solicitação.</span></label>
       <div class="ia-row"><button class="ia-chip" id="ink-clt-chat-send" type="button">📨 Enviar trecho autorizado</button></div>
       <div class="ia-statbox" id="ink-clt-chat-status" role="status" aria-live="polite">Aguardando texto e autorização.</div>
       <div class="ia-mstat">A ponte envia apenas o texto colado, não o histórico inteiro, senhas, arquivos ou dados de outras abas. O envio não autoriza alterações nem publicações.</div>
@@ -4955,6 +4958,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
 
         // Ponte manual com provedores de IA: somente envia texto colado após autorização explícita.
         const cltChatProvider = $('ink-clt-chat-provider');
+        const cltChatTarget = $('ink-clt-chat-target');
         const cltChatText = $('ink-clt-chat-text');
         const cltChatApprove = $('ink-clt-chat-approve');
         const cltChatSend = $('ink-clt-chat-send');
@@ -4984,15 +4988,20 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                     approvedText,
                     '--- FIM DO TRECHO AUTORIZADO ---'
                 ].join('\n');
+                const target = String(cltChatTarget.value || 'workers');
+                const payload = target === 'workers'
+                    ? { message, sessionId: CLT_SESSION_ID }
+                    : { action: 'provider_chat', provider: target, authorized: true, source: cltChatProvider.value, message, sessionId: CLT_SESSION_ID };
                 const response = await fetch(CLTIZINHA_API, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ message, sessionId: CLT_SESSION_ID })
+                    body: JSON.stringify(payload)
                 });
                 let data = {};
                 try { data = await response.json(); } catch (e) { }
                 if (!response.ok) throw new Error(data.erro || ('Falha na conexão (' + response.status + ').'));
-                cltChatStatus.textContent = '✅ Trecho enviado. Resposta da Cltizinha: ' + String(data.resposta || data.mensagem || 'recebido').slice(0, 900);
+                const who = target === 'workers' ? 'Cltizinha' : String(data.provider || target) + (data.model ? ' (' + data.model + ')' : '');
+                cltChatStatus.textContent = '✅ Resposta de ' + who + ': ' + String(data.resposta || data.mensagem || 'recebido').slice(0, 900) + (data.salvoNaMemoria === false ? ' · Não foi salva na memória.' : '');
                 cltChatApprove.checked = false;
             } catch (e) {
                 cltChatStatus.textContent = '⚠ Não consegui enviar: ' + String(e.message || e);
