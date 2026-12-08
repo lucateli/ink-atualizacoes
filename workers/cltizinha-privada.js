@@ -446,7 +446,7 @@ async function tratarAcoesCerebro(env, dados, userKey) {
 
 // ---------------- SINCRONIZAÇÃO NEURAL (PESOS, SEM EXECUÇÃO DE CÓDIGO) ----------------
 async function tratarNeuralSync(env, dados, userKey) {
-  const arquitetura = "clt-mlp-6x8x1-v1";
+  const arquitetura = "clt-mlp-6x100x1-v1";
   if (dados.architecture !== arquitetura) {
     return resposta({ erro: "Arquitetura neural não suportada." }, 400);
   }
@@ -457,8 +457,8 @@ async function tratarNeuralSync(env, dados, userKey) {
     value.every(Number.isFinite);
 
   if (!model || !Array.isArray(model.w1) || model.w1.length !== 6 ||
-      !model.w1.every(row => finiteArray(row, 8)) ||
-      !finiteArray(model.b1, 8) || !finiteArray(model.w2, 8) ||
+      !model.w1.every(row => finiteArray(row, 100)) ||
+      !finiteArray(model.b1, 100) || !finiteArray(model.w2, 100) ||
       !Number.isFinite(model.b2)) {
     return resposta({ erro: "Formato ou dimensões dos pesos neurais inválidos." }, 400);
   }
