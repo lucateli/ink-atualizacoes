@@ -503,11 +503,192 @@ async function tratarNeuralSync(env, dados, userKey) {
   });
 }
 
+
+
+// ---------------- GOOGLE DRIVE: OAuth + BACKUP PRIVADO ----------------
+async function garantirGoogle(db) {
+  await db.prepare("CREATE TABLE IF NOT EXISTS cltizinha_google_states (state TEXT PRIMARY KEY, user_key TEXT NOT NULL, expires_at INTEGER NOT NULL)").run();
+  await db.prepare("CREATE TABLE IF NOT EXISTS cltizinha_google_tokens (user_key TEXT PRIMARY KEY, token_cipher TEXT NOT NULL, updated_at INTEGER NOT NULL)").run();
+}
+function base64ToBytes(value) {
+  const raw = atob(value);
+  return Uint8Array.from(raw, c => c.charCodeAt(0));
+}
+function bytesToBase64(value) {
+  let raw = "";
+  for (const byte of value) raw += String.fromCharCode(byte);
+  return btoa(raw);
+}
+async function chaveGoogle(env) {
+  if (!env.GOOGLE_TOKEN_ENCRYPTION_KEY) throw new Error("Configure GOOGLE_TOKEN_ENCRYPTION_KEY (32 bytes em Base64) no Worker.");
+  const raw = base64ToBytes(env.GOOGLE_TOKEN_ENCRYPTION_KEY);
+  if (raw.length !== 32) throw new Error("GOOGLE_TOKEN_ENCRYPTION_KEY precisa representar exatamente 32 bytes.");
+  return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
+}
+async function cifrarTokens(env, tokens) {
+  const key = await chaveGoogle(env);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(JSON.stringify(tokens)));
+  return JSON.stringify({ v: 1, iv: bytesToBase64(iv), data: bytesToBase64(new Uint8Array(encrypted)) });
+}
+async function decifrarTokens(env, value) {
+  const record = JSON.parse(value);
+  if (record.v !== 1 || !record.iv || !record.data) throw new Error("Registro OAuth inválido.");
+  const key = await chaveGoogle(env);
+  const clear = await crypto.subtle.decrypt({ name: "AES-GCM", iv: base64ToBytes(record.iv) }, key, base64ToBytes(record.data));
+  return JSON.parse(new TextDecoder().decode(clear));
+}
+function googleConfig(env) {
+  const clientId = env.GOOGLE_CLIENT_ID;
+  const clientSecret = env.GOOGLE_CLIENT_SECRET;
+  const redirectUri = env.GOOGLE_REDIRECT_URI;
+  if (!clientId || !clientSecret || !redirectUri || !/^https:\/\//i.test(redirectUri)) {
+    throw new Error("Configure GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET e GOOGLE_REDIRECT_URI HTTPS.");
+  }
+  return { clientId, clientSecret, redirectUri };
+}
+async function iniciarGoogle(request, env, userKey) {
+  await garantirGoogle(env.DB);
+  const cfg = googleConfig(env);
+  const stateBytes = crypto.getRandomValues(new Uint8Array(32));
+  const state = bytesToBase64(stateBytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  const expires = Date.now() + 10 * 60 * 1000;
+  await env.DB.prepare("INSERT INTO cltizinha_google_states (state, user_key, expires_at) VALUES (?, ?, ?)").bind(state, userKey, expires).run();
+  const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+  url.searchParams.set("client_id", cfg.clientId);
+  url.searchParams.set("redirect_uri", cfg.redirectUri);
+  url.searchParams.set("response_type", "code");
+  url.searchParams.set("scope", "https://www.googleapis.com/auth/drive.appdata");
+  url.searchParams.set("access_type", "offline");
+  url.searchParams.set("prompt", "consent");
+  url.searchParams.set("include_granted_scopes", "true");
+  url.searchParams.set("state", state);
+  return Response.redirect(url.toString(), 302);
+}
+async function concluirGoogle(request, env) {
+  const url = new URL(request.url);
+  const state = textoSeguro(url.searchParams.get("state"), 120);
+  const code = textoSeguro(url.searchParams.get("code"), 4096);
+  if (!state) return resposta({ erro: "Estado OAuth ausente." }, 400);
+  await garantirGoogle(env.DB);
+  const row = await env.DB.prepare("SELECT user_key, expires_at FROM cltizinha_google_states WHERE state = ?").bind(state).first();
+  await env.DB.prepare("DELETE FROM cltizinha_google_states WHERE state = ?").bind(state).run();
+  if (!row || Number(row.expires_at) < Date.now()) return resposta({ erro: "Autorização expirada ou inválida. Inicie a conexão novamente." }, 400);
+  if (url.searchParams.has("error")) return resposta({ erro: "O Google recusou a autorização: " + textoSeguro(url.searchParams.get("error"), 100) }, 400);
+  if (!code) return resposta({ erro: "Código de autorização ausente." }, 400);
+  const cfg = googleConfig(env);
+  const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ code, client_id: cfg.clientId, client_secret: cfg.clientSecret, redirect_uri: cfg.redirectUri, grant_type: "authorization_code" })
+  });
+  const tokenData = await tokenResponse.json().catch(() => ({}));
+  if (!tokenResponse.ok || !tokenData.refresh_token) {
+    return resposta({ erro: "Não foi possível concluir o OAuth. Revogue o acesso antigo no Google e tente conectar novamente.", detalhe: textoSeguro(tokenData.error_description || tokenData.error || "refresh_token não retornado", 250) }, 400);
+  }
+  const encrypted = await cifrarTokens(env, { refresh_token: tokenData.refresh_token, scope: tokenData.scope || "https://www.googleapis.com/auth/drive.appdata", token_type: "Bearer" });
+  await env.DB.prepare("INSERT INTO cltizinha_google_tokens (user_key, token_cipher, updated_at) VALUES (?, ?, ?) ON CONFLICT(user_key) DO UPDATE SET token_cipher = excluded.token_cipher, updated_at = excluded.updated_at").bind(row.user_key, encrypted, Date.now()).run();
+  return resposta({ sucesso: true, mensagem: "Google Drive conectado à Cltizinha. Você pode fechar esta janela." });
+}
+async function googleAccessToken(env, userKey) {
+  await garantirGoogle(env.DB);
+  const row = await env.DB.prepare("SELECT token_cipher FROM cltizinha_google_tokens WHERE user_key = ?").bind(userKey).first();
+  if (!row) throw new Error("Google Drive ainda não conectado. Abra /google/connect primeiro.");
+  const tokens = await decifrarTokens(env, row.token_cipher);
+  const cfg = googleConfig(env);
+  const response = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: cfg.clientId, client_secret: cfg.clientSecret, refresh_token: tokens.refresh_token, grant_type: "refresh_token" })
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.access_token) throw new Error("Falha ao renovar o acesso do Google: " + textoSeguro(data.error_description || data.error || response.status, 250));
+  return data.access_token;
+}
+async function driveRequest(token, url, options = {}) {
+  const response = await fetch(url, { ...options, headers: { Authorization: "Bearer " + token, ...(options.headers || {}) } });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    throw new Error("Google Drive HTTP " + response.status + ": " + textoSeguro(detail, 300));
+  }
+  return response.status === 204 ? null : response.json();
+}
+async function coletarBackup(env, userKey) {
+  await garantirCaixaPensamentos(env.DB);
+  await garantirCerebro(env.DB);
+  const queries = [
+    ["memories", "SELECT memory_key, content, updated_at FROM memories WHERE user_key = ? ORDER BY updated_at DESC LIMIT 500"],
+    ["messages", "SELECT session_id, role, content, created_at FROM messages WHERE user_key = ? ORDER BY created_at DESC LIMIT 500"],
+    ["thoughts", "SELECT tipo, titulo, pensamento, motivo, proximo_passo, prioridade, status, origem, created_at, updated_at FROM cltizinha_pensamentos WHERE user_key = ? ORDER BY created_at DESC LIMIT 500"],
+    ["lessons", "SELECT categoria, licao, evidencia, confianca, created_at FROM cltizinha_aprendizados WHERE user_key = ? ORDER BY created_at DESC LIMIT 500"],
+    ["plans", "SELECT modo, objetivo, resultado, created_at FROM cltizinha_cerebro_execucoes WHERE user_key = ? ORDER BY created_at DESC LIMIT 200"],
+    ["neural_models", "SELECT architecture, model_json, sample_count, updated_at FROM cltizinha_neural_models WHERE user_key = ? ORDER BY updated_at DESC LIMIT 50"]
+  ];
+  const backup = { format: "cltizinha-drive-backup-v1", created_at: new Date().toISOString(), data: {} };
+  for (const [name, sql] of queries) {
+    const result = await env.DB.prepare(sql).bind(userKey).all();
+    backup.data[name] = result.results || [];
+  }
+  const serialized = JSON.stringify(backup);
+  if (serialized.length > 4 * 1024 * 1024) throw new Error("Backup excede 4 MB; reduza o histórico antes de sincronizar.");
+  return serialized;
+}
+async function salvarNoDrive(env, userKey) {
+  const token = await googleAccessToken(env, userKey);
+  const content = await coletarBackup(env, userKey);
+  const searchUrl = "https://www.googleapis.com/drive/v3/files?q=" + encodeURIComponent("name='cltizinha-brain-backup.json' and 'appDataFolder' in parents and trashed=false") + "&spaces=appDataFolder&fields=files(id,name,modifiedTime)&pageSize=10";
+  const found = await driveRequest(token, searchUrl);
+  const existing = (found.files || []).sort((a, b) => String(b.modifiedTime).localeCompare(String(a.modifiedTime)))[0];
+  const metadata = { name: "cltizinha-brain-backup.json", mimeType: "application/json", ...(existing ? {} : { parents: ["appDataFolder"] }) };
+  const form = new FormData();
+  form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
+  form.append("file", new Blob([content], { type: "application/json" }), "cltizinha-brain-backup.json");
+  const endpoint = existing
+    ? "https://www.googleapis.com/upload/drive/v3/files/" + encodeURIComponent(existing.id) + "?uploadType=multipart&fields=id,name,modifiedTime"
+    : "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime";
+  const saved = await driveRequest(token, endpoint, { method: existing ? "PATCH" : "POST", body: form });
+  return { file_id: saved.id, modified_time: saved.modifiedTime, bytes: content.length };
+}
+async function restaurarDoDrive(env, userKey) {
+  const token = await googleAccessToken(env, userKey);
+  const query = "name='cltizinha-brain-backup.json' and 'appDataFolder' in parents and trashed=false";
+  const found = await driveRequest(token, "https://www.googleapis.com/drive/v3/files?q=" + encodeURIComponent(query) + "&spaces=appDataFolder&fields=files(id,name,modifiedTime)&pageSize=10");
+  const file = (found.files || []).sort((a, b) => String(b.modifiedTime).localeCompare(String(a.modifiedTime)))[0];
+  if (!file) throw new Error("Nenhum backup da Cltizinha foi encontrado no Drive.");
+  const response = await fetch("https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(file.id) + "?alt=media", { headers: { Authorization: "Bearer " + token } });
+  if (!response.ok) throw new Error("Não foi possível baixar o backup do Drive (HTTP " + response.status + ").");
+  const raw = await response.text();
+  if (raw.length > 4 * 1024 * 1024) throw new Error("Backup maior que o limite de restauração.");
+  const backup = JSON.parse(raw);
+  if (backup.format !== "cltizinha-drive-backup-v1" || !backup.data || typeof backup.data !== "object") throw new Error("Formato de backup desconhecido.");
+  const data = backup.data;
+  const arrays = ["memories", "messages", "thoughts", "lessons", "plans", "neural_models"];
+  for (const name of arrays) if (data[name] !== undefined && (!Array.isArray(data[name]) || data[name].length > 500)) throw new Error("Dados inválidos no backup: " + name);
+  await garantirCaixaPensamentos(env.DB);
+  await garantirCerebro(env.DB);
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS cltizinha_neural_models (user_key TEXT NOT NULL, architecture TEXT NOT NULL, model_json TEXT NOT NULL, sample_count INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, PRIMARY KEY(user_key, architecture))").run();
+  const statements = [];
+  for (const x of data.memories || []) if (typeof x.memory_key === "string" && typeof x.content === "string") statements.push(env.DB.prepare("INSERT INTO memories (user_key,memory_key,content,updated_at) VALUES (?,?,?,?) ON CONFLICT(user_key,memory_key) DO UPDATE SET content=excluded.content,updated_at=excluded.updated_at").bind(userKey, x.memory_key.slice(0,120), x.content.slice(0,1000), Number(x.updated_at) || Date.now()));
+  for (const x of data.thoughts || []) if (TIPOS_PENSAMENTO.includes(x.tipo) && typeof x.titulo === "string" && typeof x.pensamento === "string") statements.push(env.DB.prepare("INSERT INTO cltizinha_pensamentos (user_key,tipo,titulo,pensamento,motivo,proximo_passo,prioridade,status,origem,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)").bind(userKey,x.tipo,x.titulo.slice(0,150),x.pensamento.slice(0,3000),textoSeguro(x.motivo,1000),textoSeguro(x.proximo_passo,1000),["baixa","media","alta"].includes(x.prioridade)?x.prioridade:"media",STATUS_PENSAMENTO.includes(x.status)?x.status:"pendente",textoSeguro(x.origem,30)||"backup",Number(x.created_at)||Date.now(),Number(x.updated_at)||Date.now()));
+  for (const x of data.lessons || []) if (typeof x.licao === "string") statements.push(env.DB.prepare("INSERT INTO cltizinha_aprendizados (user_key,categoria,licao,evidencia,confianca,created_at) VALUES (?,?,?,?,?,?)").bind(userKey,textoSeguro(x.categoria,60)||"geral",x.licao.slice(0,1500),textoSeguro(x.evidencia,1000),["baixa","media","alta"].includes(x.confianca)?x.confianca:"media",Number(x.created_at)||Date.now()));
+  for (const x of data.plans || []) if (typeof x.objetivo === "string" && typeof x.resultado === "string") statements.push(env.DB.prepare("INSERT INTO cltizinha_cerebro_execucoes (user_key,modo,objetivo,resultado,created_at) VALUES (?,?,?,?,?)").bind(userKey,textoSeguro(x.modo,40)||"backup",x.objetivo.slice(0,1500),x.resultado.slice(0,9000),Number(x.created_at)||Date.now()));
+  for (const x of data.neural_models || []) if (typeof x.architecture === "string" && typeof x.model_json === "string" && x.model_json.length < 500000 && Number.isSafeInteger(Number(x.sample_count))) statements.push(env.DB.prepare("INSERT INTO cltizinha_neural_models (user_key,architecture,model_json,sample_count,updated_at) VALUES (?,?,?,?,?) ON CONFLICT(user_key,architecture) DO UPDATE SET model_json=excluded.model_json,sample_count=excluded.sample_count,updated_at=excluded.updated_at").bind(userKey,x.architecture,x.model_json,Math.max(0,Number(x.sample_count)),Number(x.updated_at)||Date.now()));
+  for (let i=0;i<statements.length;i+=50) await env.DB.batch(statements.slice(i,i+50));
+  return { arquivo: file.name, atualizado_em: file.modifiedTime, registros_restaurados: statements.length, aviso: "A restauração acrescenta/atualiza memórias e dados; não apaga o conteúdo atual nem restaura conversas antigas." };
+}
+
 // ---------------- API EXISTENTE + NOVAS AÇÕES ----------------
 
 export default {
   async fetch(request, env) {
     const ip = request.headers.get("CF-Connecting-IP");
+    const requestPath = new URL(request.url).pathname;
+
+    // Callback Google: valida state OAuth de uso único no D1, sem depender do IP do navegador.
+    if (request.method === "GET" && requestPath === "/google/callback") {
+      try { return await concluirGoogle(request, env); }
+      catch (error) { return resposta({ erro: "Falha no retorno do Google.", detalhe: textoSeguro(error?.message || error, 400) }, 500); }
+    }
 
     if (!ipAutorizado(env, ip)) {
       return resposta({ erro: "Acesso não autorizado." }, 403);
@@ -515,6 +696,11 @@ export default {
 
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers });
+    }
+
+    if (request.method === "GET" && requestPath === "/google/connect") {
+      try { return await iniciarGoogle(request, env, ip); }
+      catch (error) { return resposta({ erro: "Não foi possível iniciar a conexão com o Google.", detalhe: textoSeguro(error?.message || error, 350) }, 500); }
     }
 
     if (request.method === "GET") {
@@ -540,7 +726,7 @@ export default {
       const action = textoSeguro(dados.action || "chat", 40);
       const userKey = ip;
 
-      if (action === "neural_sync") {
+      if (action === "google_backup") {\n        return resposta({ sucesso: true, backup: await salvarNoDrive(env, userKey) });\n      }\n      if (action === "google_restore") {\n        if (dados.confirmed !== true) return resposta({ erro: "Envie confirmed: true para autorizar a restauração." }, 403);\n        return resposta({ sucesso: true, restauracao: await restaurarDoDrive(env, userKey) });\n      }\n      if (action === "google_status") {\n        await garantirGoogle(env.DB);\n        const linked = await env.DB.prepare("SELECT updated_at FROM cltizinha_google_tokens WHERE user_key = ?").bind(userKey).first();\n        return resposta({ sucesso: true, conectado: Boolean(linked), conectado_em: linked?.updated_at || null });\n      }\n\n      if (action === "neural_sync") {
         return await tratarNeuralSync(env, dados, userKey);
       }
 
@@ -704,7 +890,7 @@ export default {
   async scheduled(controller, env, ctx) {
     ctx.waitUntil((async () => {
       try {
-        const result = await gerarPensamento(env, IP_AUTORIZADO, "automatico");
+        const result = await gerarPensamento(env, IP_AUTORIZADO_LEGADO, "automatico");
         console.log("Cltizinha — Caixa de Pensamentos:", JSON.stringify(result));
       } catch (error) {
         console.error("Cltizinha — erro no pensamento automático:", error?.stack || error);
