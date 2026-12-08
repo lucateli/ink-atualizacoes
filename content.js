@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.51.1
+// @version      4.51.2
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.51.1';
+    window.__inkState.version = '4.51.2';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.51.1';
+    const VERSION = '4.51.2';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -1751,7 +1751,7 @@
             else if (repairing) { repairing = false; BubbleSorter.halt(); }
         }, true);
 
-        return { start, startTMJ, restartFromZero: () => { if (on) return Promise.resolve('busy'); cfg.prep = null; saveCfg(); return start(false, false); }, paint, exportReport, isZoomOn: zoomIsOn, enableZoom: async () => { const prev = allowHiddenWait; allowHiddenWait = true; try { return await setZoom(true); } finally { allowHiddenWait = prev; } }, currentPageKey: () => { const c = counter(); return c ? location.pathname + ':' + c.p + '/' + c.pt : ''; }, repairCurrentPage, get on() { return on || repairing; } };
+        return { start, startTMJ, restartFromZero: () => { if (on) return Promise.resolve('busy'); cfg.prep = null; saveCfg(); return start(false, false); }, paint, exportReport, isZoomOn: zoomIsOn, enableZoom: async () => { const prev = allowHiddenWait; allowHiddenWait = true; try { return await setZoom(true); } finally { allowHiddenWait = prev; } }, currentPageKey: () => { const c = counter(); return c ? location.pathname + ':' + c.p + '/' + c.pt : ''; }, currentPageProgress: () => { const c = counter(); return c ? { p: c.p, pt: c.pt } : null; }, repairCurrentPage, get on() { return on || repairing; } };
     })();
 
     /* ================================================================== *
@@ -4945,7 +4945,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
         const CHANNEL = 'ink-cltizinha-single-tab-v1';
         const tabId = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() :
             'tab-' + Date.now() + '-' + Math.random().toString(36).slice(2);
-        let channel = null, startedAt = Date.now(), busy = false, lastPageKey = '';
+        let channel = null, startedAt = Date.now(), busy = false, lastPageKey = '', activeChapterKey = '', completedChapterKey = '';
         const peers = new Map();
 
         function start() {
@@ -4975,10 +4975,19 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             for (const [id, seen] of peers) if (now - seen > 6500) peers.delete(id);
             channel.postMessage({ type: 'ping', id: tabId });
             const singleTab = now - startedAt > 1800 && peers.size === 0;
-            if (!singleTab || !location.pathname.startsWith('/ler/')) {
+            if (!location.pathname.startsWith('/ler/')) {
+                activeChapterKey = '';
+                completedChapterKey = '';
                 lastPageKey = '';
                 return;
             }
+            const chapterKey = location.pathname;
+            if (chapterKey !== activeChapterKey) {
+                activeChapterKey = chapterKey;
+                completedChapterKey = '';
+                lastPageKey = '';
+            }
+            if (!singleTab || completedChapterKey === chapterKey) return;
             const pageKey = Prep.currentPageKey();
             if (!pageKey || pageKey === lastPageKey) return;
             busy = true;
@@ -4993,9 +5002,16 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
                 await sleep(300);
                 if (peers.size === 0 && location.pathname.startsWith('/ler/')) {
                     const result = await Prep.repairCurrentPage();
-                    if (result === 'ok' || result === 'vazia')
-                        setStatus(result === 'ok' ? '✓ Cltizinha: Bubble Zoom ativo; balões desta página organizados.' :
-                            '✓ Cltizinha: Bubble Zoom ativo; nenhum balão para organizar nesta página.');
+                    if (result === 'ok' || result === 'vazia') {
+                        const progress = Prep.currentPageProgress();
+                        if (progress && progress.p >= progress.pt) {
+                            completedChapterKey = chapterKey;
+                            setStatus('✓ Cltizinha: capítulo concluído. Parei a correção e vou aguardar você pedir novamente.');
+                        } else {
+                            setStatus(result === 'ok' ? '✓ Cltizinha: Bubble Zoom ativo; balões desta página organizados.' :
+                                '✓ Cltizinha: Bubble Zoom ativo; nenhum balão para organizar nesta página.');
+                        }
+                    }
                 }
             } catch (e) { logErr('cltizinha-reparo-automatico', e); }
             finally { busy = false; }
