@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.40.0
+// @version      4.41.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.40.0';
+    window.__inkState.version = '4.41.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.40.0';
+    const VERSION = '4.41.0';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -1920,22 +1920,91 @@
     const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6];
     const prog = s => s.b != null ? s.p * 100000 + s.b : (s.pg != null ? s.pg : (s.pct != null ? s.pct : null));
 
+    // Compara progresso usando a mesma fonte antes/depois; nunca aceita regressão como avanço.
+    function confirmedProgress(before, after) {
+        if (Number.isFinite(before.p) && Number.isFinite(before.b) &&
+            Number.isFinite(after.p) && Number.isFinite(after.b)) {
+            return after.p > before.p || (after.p === before.p && after.b > before.b);
+        }
+        if (Number.isFinite(before.pg) && Number.isFinite(after.pg)) return after.pg > before.pg;
+        if (Number.isFinite(before.pct) && Number.isFinite(after.pct)) return after.pct > before.pct + 0.05;
+        return false;
+    }
+
+    // Identidade do conteúdo visível: ignora transformações/animações CSS e carregamento da mesma URL.
+    function pageVisualSnapshot() {
+        const r = stageRect();
+        const inside = e => {
+            const b = e.getBoundingClientRect();
+            return b.width > 40 && b.height > 40 && b.right > r.left && b.left < r.left + r.width &&
+                b.bottom > r.top && b.top < r.top + r.height;
+        };
+        const media = [];
+        try {
+            for (const img of document.images) {
+                if (!img.isConnected || !inside(img)) continue;
+                const src = img.currentSrc || img.src;
+                if (src) media.push(src);
+                if (media.length >= 12) break;
+            }
+        } catch (e) { }
+        const markers = [];
+        try {
+            const els = document.querySelectorAll('[data-page-number],[data-page],[aria-label]');
+            for (const el of els) {
+                if (!el.isConnected || !inside(el)) continue;
+                const v = el.getAttribute('data-page-number') || el.getAttribute('data-page') || el.getAttribute('aria-label');
+                if (v && /(?:page|p[aá]gina)?\s*\d+/i.test(v)) markers.push(v.trim().slice(0, 40));
+                if (markers.length >= 8) break;
+            }
+        } catch (e) { }
+        const scroll = [];
+        try {
+            const root = document.scrollingElement;
+            if (root) scroll.push('window:' + Math.round(root.scrollTop));
+            let el = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            let n = 0;
+            while (el && el !== document.body && n++ < 8) {
+                if (el.scrollHeight > el.clientHeight + 80) scroll.push(Math.round(el.scrollTop));
+                el = el.parentElement;
+            }
+        } catch (e) { }
+        return { media: media.join('|'), markers: markers.join('|'), scroll: scroll.join('|') };
+    }
+
+    function visualPageChanged(before, after) {
+        const mediaChanged = !!(before.media || before.markers || after.media || after.markers) &&
+            (before.media !== after.media || before.markers !== after.markers);
+        if (mediaChanged) return true;
+        const a = (before.scroll || '').split('|').map(x => Number(x.replace(/^window:/, ''))).filter(Number.isFinite);
+        const b = (after.scroll || '').split('|').map(x => Number(x.replace(/^window:/, ''))).filter(Number.isFinite);
+        return a.length > 0 && a.length === b.length && a.some((v, i) => Math.abs(b[i] - v) >= 120);
+    }
+
     async function waitChange(before, id, maxMs) {
-        const t0 = performance.now(), p0 = prog(before);
+        const t0 = performance.now();
+        const hasNumeric = (Number.isFinite(before.p) && Number.isFinite(before.b)) ||
+            Number.isFinite(before.pg) || Number.isFinite(before.pct);
+        const visual0 = pageVisualSnapshot();
+        let candidate = '', stable = 0;
         while (performance.now() - t0 < maxMs) {
-            await sleep(isPerf() ? 70 : 40);
+            await sleep(isPerf() ? 100 : 70);
             if (!alive(id)) return false;
-            const s = readState(), pn = prog(s);
-            if (p0 != null && pn != null) {
-                if (pn > p0) { _frozen = 0; return true; }
-                if (s.cam !== before.cam && performance.now() - t0 > 450) {
-                    if (++_frozen >= 2) {
-                        [_cache.ctr, _cache.pg, _cache.pct].forEach(e => { if (e) _bad.add(e); });
-                        _cache.ctr = _cache.pg = _cache.pct = null; _cache.t = 0; _frozen = 0;
-                    }
-                    return true;
-                }
-            } else if (s.sig !== before.sig) return true;
+            const current = readState();
+            if (hasNumeric) {
+                // Se havia contador, só o avanço explícito desse contador confirma a página/balão.
+                if (confirmedProgress(before, current)) { _frozen = 0; return true; }
+                continue;
+            }
+            const visual = pageVisualSnapshot();
+            if (visualPageChanged(visual0, visual)) {
+                const key = visual.media + '#' + visual.markers + '#' + visual.scroll;
+                if (key === candidate) stable++; else { candidate = key; stable = 1; }
+                // Exige conteúdo/rolagem alterados e estáveis por várias leituras após a animação.
+                if (stable >= 3 && performance.now() - t0 >= 500) { _frozen = 0; return true; }
+            } else {
+                candidate = ''; stable = 0;
+            }
         }
         return false;
     }
@@ -3464,6 +3533,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.41.0", "d": "2026-12-08", "t": ["Detecção de avanço mais rigorosa: só confirma quando o contador de página/balão realmente aumenta", "Sem contador, exige mudança de conteúdo visível ou rolagem relevante estável por várias leituras", "Ignora animações CSS isoladas e não registra avanço quando não consegue confirmar"] },
         { "v": "4.40.0", "d": "2026-12-08", "t": ["Diagnóstico do leitor: conta imagens carregadas, quebradas e ainda carregando na região visível", "Aponta possíveis URLs duplicadas e lacunas somente quando há numeração explícita confiável", "Tenta recuperar imagens quebradas, mantém Bubble Zoom na página atual e não reordena nem remove páginas"] },
         { "v": "4.39.0", "d": "2026-12-08", "t": ["Reparo manual integrado ao Bubble Zoom: organiza e salva os balões da página atual", "Preserva a página atual e restaura o estado original do Zoom ao terminar", "Mantém a recuperação de imagens quebradas; não percorre o capítulo inteiro nem altera outras páginas"] },
         { "v": "4.38.0", "d": "2026-12-08", "t": ["Botão manual Reparar mangá / HQ na tela principal", "Verifica imagens quebradas do capítulo aberto e tenta recuperá-las sem alterar a ordem das páginas ou as configurações", "Mostra o resultado; não publica nem altera código do site"] },
