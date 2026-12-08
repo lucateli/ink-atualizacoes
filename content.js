@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.30.13
+// @version      4.30.14
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.30.13';
+    window.__inkState.version = '4.30.14';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.30.13';
+    const VERSION = '4.30.14';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -4342,16 +4342,57 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
   </div>
 
   <div class="ia-pane hide" data-pane="ai">
-    <div class="ia-sec">🧠 Cltizinha · aprendizado local</div>
+    <style id="ink-clt-modern-style">
+      #ink-body [data-pane="ai"]{color:#e8eaf5;padding:12px 10px 22px}
+      #ink-body [data-pane="ai"] .clt-hero{position:relative;overflow:hidden;border:1px solid #635bff55;border-radius:20px;padding:19px 17px;margin:0 0 14px;background:radial-gradient(ellipse at 88% 0%,#815bff55 0,transparent 42%),linear-gradient(135deg,#11152b,#171b36 55%,#202047);box-shadow:0 14px 34px #080b1e55}
+      #ink-body [data-pane="ai"] .clt-hero:after{content:"";position:absolute;width:150px;height:150px;border:1px solid #a69aff33;border-radius:50%;right:-52px;bottom:-92px;box-shadow:0 0 0 18px #a69aff0b,0 0 0 38px #a69aff08;pointer-events:none}
+      #ink-body [data-pane="ai"] .clt-kicker{font-size:10px;letter-spacing:2px;text-transform:uppercase;color:#b8b2ff;font-weight:800}
+      #ink-body [data-pane="ai"] .clt-title{font-size:25px;line-height:1.15;font-weight:850;letter-spacing:-.7px;margin:7px 0 5px;color:#fff}
+      #ink-body [data-pane="ai"] .clt-subtitle{font-size:12px;line-height:1.55;color:#c5c9e5;max-width:340px}
+      #ink-body [data-pane="ai"] .clt-live{display:inline-flex;align-items:center;gap:7px;margin-top:13px;padding:6px 10px;border-radius:99px;background:#39d9a51a;border:1px solid #39d9a555;color:#8af0c8;font-size:11px;font-weight:700}
+      #ink-body [data-pane="ai"] .clt-live:before{content:"";width:7px;height:7px;border-radius:50%;background:#52e0ae;box-shadow:0 0 10px #52e0ae}
+      #ink-body [data-pane="ai"] .clt-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:0 0 16px}
+      #ink-body [data-pane="ai"] .clt-metric{min-width:0;border:1px solid #8b91b522;border-radius:14px;padding:11px 12px;background:linear-gradient(145deg,#22263b,#171b2d)}
+      #ink-body [data-pane="ai"] .clt-metric-label{font-size:10px;text-transform:uppercase;letter-spacing:1px;color:#aeb5d0;margin-bottom:5px}
+      #ink-body [data-pane="ai"] #ink-clt-count,#ink-body [data-pane="ai"] #ink-clt-acc{font-size:13px;font-weight:750;color:#f0efff;min-height:16px}
+      #ink-body [data-pane="ai"] .ia-sec{font-size:12px;font-weight:800;letter-spacing:.35px;color:#c9c5ff;margin:17px 0 9px;padding:0;border:0}
+      #ink-body [data-pane="ai"] .ia-statbox{border:1px solid #858bb52b;border-radius:13px;background:#171b2b;color:#e4e7f6;padding:12px;line-height:1.5;white-space:pre-wrap}
+      #ink-body [data-pane="ai"] .clt-chat-card{border:1px solid #8177ff66;border-radius:17px;padding:12px;background:linear-gradient(150deg,#242440,#171b2c);box-shadow:0 8px 24px #080b1e30}
+      #ink-body [data-pane="ai"] #ink-clt-command{box-sizing:border-box;min-width:0;flex:1;padding:12px 13px!important;border:1px solid #7773c9!important;border-radius:12px!important;background:#101426!important;color:#fff!important;outline:none}
+      #ink-body [data-pane="ai"] #ink-clt-command:focus{border-color:#a49aff!important;box-shadow:0 0 0 3px #8d7cff22}
+      #ink-body [data-pane="ai"] #ink-clt-send{border:0;border-radius:12px;background:linear-gradient(135deg,#8b73ff,#5b6cff);color:white;font-weight:800;padding:0 17px;box-shadow:0 5px 16px #655cff44}
+      #ink-body [data-pane="ai"] .ia-chip{border:1px solid #7773c955;border-radius:11px;background:#292744;color:#e9e7ff;padding:9px 12px;font-weight:650}
+      #ink-body [data-pane="ai"] .ia-chip:disabled{opacity:.42}
+      #ink-body [data-pane="ai"] .ia-fold{border:1px solid #858bb52b;border-radius:13px;background:#171b2b;margin:10px 0;overflow:hidden}
+      #ink-body [data-pane="ai"] .ia-fold>summary{padding:13px;color:#e9e8ff;font-weight:750;cursor:pointer;list-style-position:inside}
+      #ink-body [data-pane="ai"] .ia-fold>*:not(summary){margin-left:12px;margin-right:12px}
+      #ink-body [data-pane="ai"] input:not([type=checkbox]),#ink-body [data-pane="ai"] textarea,#ink-body [data-pane="ai"] select{box-sizing:border-box;max-width:100%;border:1px solid #858bb555!important;border-radius:11px!important;background:#101426!important;color:#edf0ff!important}
+      #ink-body [data-pane="ai"] textarea{padding:11px!important}
+      #ink-body [data-pane="ai"] .ia-mstat{color:#aeb6d0;font-size:11px;line-height:1.55}
+      #ink-body [data-pane="ai"] iframe{max-width:100%}
+      #ink-body [data-pane="ai"] .ia-row{gap:8px;flex-wrap:wrap}
+      @media(max-width:360px){#ink-body [data-pane="ai"] .clt-title{font-size:22px}#ink-body [data-pane="ai"] .ia-row>*{max-width:100%}}
+    </style>
+    <section class="clt-hero" aria-label="Cltizinha assistente">
+      <div class="clt-kicker">INK LEITOR · INTELIGÊNCIA ARTIFICIAL</div>
+      <div class="clt-title">Cltizinha<span style="color:#a99cff">.</span></div>
+      <div class="clt-subtitle">Sua assistente do Ink. Converse, investigue o código e acompanhe melhorias — sempre com você no controle.</div>
+      <div class="clt-live">Assistente conectada · autorização manual</div>
+    </section>
+    <div class="clt-metrics">
+      <div class="clt-metric"><div class="clt-metric-label">Aprendizado local</div><div id="ink-clt-count"></div></div>
+      <div class="clt-metric"><div class="clt-metric-label">Precisão registrada</div><div id="ink-clt-acc"></div></div>
+    </div>
+
     <div class="ia-statbox" id="ink-clt-status" aria-live="polite">Observando.</div>
-    <div class="ia-mstat" id="ink-clt-count"></div>
-    <div class="ia-mstat" id="ink-clt-acc"></div>
-    <div class="ia-sec">💬 Comandos para a Cltizinha</div>
+    <div class="ia-sec">💬 Conversar com a Cltizinha</div>
+    <div class="clt-chat-card">
     <div class="ia-row" style="align-items:stretch">
       <input id="ink-clt-command" type="text" autocomplete="off" maxlength="180" placeholder="Digite: ajuda, status, analisar..." aria-label="Comando para a Cltizinha" style="min-width:0;flex:1;padding:10px;border:1px solid var(--ia-border,#8886);border-radius:10px;background:var(--ia-card,transparent);color:inherit">
       <button class="ia-chip" id="ink-clt-send" type="button">Enviar</button>
     </div>
-    <div class="ia-statbox" id="ink-clt-command-result" role="status" aria-live="polite">Digite "ajuda" para conhecer os comandos.</div>
+    <div class="ia-statbox" id="ink-clt-command-result" role="status" aria-live="polite">Olá! Sou a Cltizinha. Pergunte sobre o Ink ou peça uma análise do código.</div>
+    </div>
     <details class="ia-fold" id="ink-clt-interface-fold">
       <summary>🎨 Laboratório de Interface · criar um novo visual</summary>
       <div class="ia-mstat">Descreva como quer o Ink Leitor. A Cltizinha vai criar um protótipo visual e mostrar aqui. A prévia é isolada: não altera o leitor, não executa scripts e não publica nada.</div>
