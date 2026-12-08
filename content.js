@@ -4647,7 +4647,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
         const numbered = imgs.map(img => {
             const raw = img.getAttribute('data-page-number') || img.getAttribute('data-page') ||
                 img.getAttribute('aria-label') || img.getAttribute('alt') || '';
-            const match = String(raw).match(/^(?:p(?:á|a)gina\\s*)?(\\d{1,4})$/i);
+            const match = String(raw).match(/^(?:p(?:á|a)gina\s*)?(\d{1,4})$/i);
             return { img, number: match ? Number(match[1]) : null };
         });
         if (numbered.some(x => !Number.isInteger(x.number) || x.number < 1) ||
@@ -4659,8 +4659,8 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             return { status: 'already', text: 'Ordem: as páginas já estão em sequência.' };
         }
         const preview = sorted.map(x => x.number).join(' → ');
-        if (!window.confirm('A Cltizinha encontrou uma sequência numérica explícita.\\n\\nPrévia: ' + preview +
-            '\\n\\nReorganizar somente estas imagens nesta página?')) {
+        if (!window.confirm('A Cltizinha encontrou uma sequência numérica explícita.\n\nPrévia: ' + preview +
+            '\n\nReorganizar somente estas imagens nesta página?')) {
             return { status: 'cancelled', text: 'Ordem: reorganização cancelada por você.' };
         }
         const fragment = document.createDocumentFragment();
