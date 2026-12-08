@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.51.2
+// @version      4.51.3
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.51.2';
+    const VERSION = '4.51.3';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -4807,8 +4807,10 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
         const load = () => {
             try {
                 const v = JSON.parse(localStorage.getItem(KEY) || '{}');
-                return v && typeof v === 'object' && Array.isArray(v.runs) ? v : { runs: [] };
-            } catch (e) { return { runs: [] }; }
+                const data = v && typeof v === 'object' && Array.isArray(v.runs) ? v : { runs: [] };
+                if (!data.patterns || typeof data.patterns !== 'object' || Array.isArray(data.patterns)) data.patterns = {};
+                return data;
+            } catch (e) { return { runs: [], patterns: {} }; }
         };
         const save = data => { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) { } };
         const INPUTS = 6, HIDDEN = 8, ARCH = 'clt-mlp-6x8x1-v1';
@@ -4856,6 +4858,28 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
                 clamp(snap.loaded/total,0,1), clamp(snap.images/100,0,1),
                 clamp(snap.broken/20,0,1), clamp(successRate,0,1)];
         }
+        // Memória persistente por tipo de falha. Ela recomenda; nunca muda regras nem configurações sozinha.
+        function patternKey(snap) {
+            const total = Math.max(1, snap.images);
+            const broken = snap.broken / total, pending = snap.pending / total;
+            const b = broken === 0 ? 'b0' : broken < 0.10 ? 'b1' : broken < 0.35 ? 'b2' : 'b3';
+            const p = pending === 0 ? 'p0' : pending < 0.20 ? 'p1' : 'p2';
+            const size = snap.images < 5 ? 'small' : snap.images < 20 ? 'medium' : 'large';
+            return size + ':' + b + ':' + p;
+        }
+        function rememberPattern(data, record) {
+            const key = record.pattern;
+            const item = data.patterns[key] || { count: 0, improved: 0, verified: 0, lastAt: 0, lastOutcome: 'ainda não testado' };
+            item.count++;
+            if (record.improved) item.improved++;
+            if (record.verified) item.verified++;
+            item.lastAt = record.at;
+            item.lastOutcome = record.outcome;
+            data.patterns[key] = item;
+            const keys = Object.keys(data.patterns).sort((a,b) => (data.patterns[a].lastAt || 0) - (data.patterns[b].lastAt || 0));
+            while (keys.length > 40) delete data.patterns[keys.shift()];
+            return item;
+        }
         const snapshot = () => {
             try {
                 const x = inspectComicPages();
@@ -4887,6 +4911,8 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
                 features, target: improved ? 1 : 0,
                 improved, verified, outcome: improved ? 'melhorou' : verified ? 'estável' : 'não confirmado'
             };
+            record.pattern = patternKey(before);
+            const patternMemory = rememberPattern(data, record);
             data.runs.unshift(record);
             data.runs = data.runs.slice(0, 30);
             data.stats = {
@@ -4908,8 +4934,11 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
                 before.pending + ' carregando. Depois: ' + after.broken + ' quebrada(s), ' +
                 after.pending + ' carregando. Aprendizado local: ' + data.stats.total +
                 ' reparo(s), ' + data.stats.improved + ' com melhora observada.' +
-                (priorWins ? ' Histórico usado para comparar resultados anteriores.' : ' Ainda reunindo histórico.') + neuralText);
-            window.__inkCltRepairLearning = { latest: record, stats: data.stats, history: data.runs };
+                (priorWins ? ' Histórico usado para comparar resultados anteriores.' : ' Ainda reunindo histórico.') +
+                ' Memória do padrão ' + record.pattern + ': ' + patternMemory.count + ' ocorrência(s), ' +
+                Math.round((patternMemory.improved / Math.max(1, patternMemory.count)) * 100) + '% com melhora observada.' +
+                ' O aprendizado apenas recomenda; não altera configurações ou regras sem autorização.' + neuralText);
+            window.__inkCltRepairLearning = { latest: record, stats: data.stats, history: data.runs, patterns: data.patterns };
             window.__inkCltNeural = { arch: ARCH, trainedSamples: model.trainedSamples, prediction: model.trainedSamples >= 8 ? prediction : null, model };
         };
         const initial = load();
