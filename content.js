@@ -5784,7 +5784,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                 const summary = $('ink-clt-watch-summary');
                 if (summary) {
                     const last = watchState.alerts[0];
-                    summary.textContent = (last ? '⚠ Último alerta: ' + last.message + '\n' : '🟢 Sem alertas registrados.\\n')
+                    summary.textContent = (last ? '⚠ Último alerta: ' + last.message + '\n' : '🟢 Sem alertas registrados.\n')
                         + 'Cliques observados: ' + watchState.buttonClicks
                         + ' · Erros recentes do script: ' + ERRS.length
                         + ' · Histórico salvo neste navegador.';
@@ -6099,7 +6099,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                     'O HTML será exibido em iframe sandbox sem scripts. Não afirme que alterou o aplicativo.',
                     'Pedido do usuário: ' + idea.slice(0, 1200),
                     'Contexto: Ink Leitor é um leitor de HQ/mangá com leitura automática, voz, progresso, música e painel de ajustes.'
-                ].join('\n');
+                ].join('\\n');
                 const response = await fetch(CLTIZINHA_API, {
                     method: 'POST', headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ message: message.slice(0, 3800), sessionId: CLT_SESSION_ID })
