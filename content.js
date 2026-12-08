@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.39.0
+// @version      4.40.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.39.0';
+    window.__inkState.version = '4.40.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.39.0';
+    const VERSION = '4.40.0';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3464,6 +3464,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.40.0", "d": "2026-12-08", "t": ["Diagnóstico do leitor: conta imagens carregadas, quebradas e ainda carregando na região visível", "Aponta possíveis URLs duplicadas e lacunas somente quando há numeração explícita confiável", "Tenta recuperar imagens quebradas, mantém Bubble Zoom na página atual e não reordena nem remove páginas"] },
         { "v": "4.39.0", "d": "2026-12-08", "t": ["Reparo manual integrado ao Bubble Zoom: organiza e salva os balões da página atual", "Preserva a página atual e restaura o estado original do Zoom ao terminar", "Mantém a recuperação de imagens quebradas; não percorre o capítulo inteiro nem altera outras páginas"] },
         { "v": "4.38.0", "d": "2026-12-08", "t": ["Botão manual Reparar mangá / HQ na tela principal", "Verifica imagens quebradas do capítulo aberto e tenta recuperá-las sem alterar a ordem das páginas ou as configurações", "Mostra o resultado; não publica nem altera código do site"] },
         { "v": "4.37.0", "d": "2026-12-08", "t": ["Reparo automático em três etapas: histórico de gestos, reaprendizado e revalidação local do leitor", "A terceira etapa limpa somente caches transitórios e tenta um avanço confirmado, sem recarregar o site", "Limite de tentativas e mensagens claras; não altera configurações, capítulos ou código do site"] },
@@ -4484,44 +4485,109 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
         return { learn, reset, paint, begin, ev, end, command, scan: () => { analyze(false); paint(); setStatus(`🔎 Cltizinha analisou ${autoMem().length} leitura(s): ${problems.length} problema(s) recorrente(s).`); }, report };
     })();
 
-    /* ---- Reparo manual integrado: Bubble Zoom na página atual + imagens quebradas ---- */
+    /* ---- Diagnóstico e reparo manual de mangás/HQs ---- */
+    function inspectComicPages() {
+        const stage = stageRect();
+        const images = [...document.images].filter(img => {
+            if (!img.isConnected || !(img.currentSrc || img.src)) return false;
+            const r = img.getBoundingClientRect();
+            const largeEnough = r.width >= 120 && r.height >= 120;
+            const overlapsReader = r.right > stage.left && r.left < stage.left + stage.width &&
+                r.bottom > stage.top && r.top < stage.top + stage.height;
+            return largeEnough && overlapsReader;
+        });
+        const broken = images.filter(img => img.complete && img.naturalWidth === 0);
+        const pending = images.filter(img => !img.complete);
+        const loaded = images.filter(img => img.complete && img.naturalWidth > 0);
+        const byUrl = new Map();
+        for (const img of images) {
+            const url = img.currentSrc || img.src;
+            if (!byUrl.has(url)) byUrl.set(url, []);
+            byUrl.get(url).push(img);
+        }
+        const duplicates = [...byUrl.entries()].filter(([, list]) => list.length > 1);
+        const explicitPages = images.map(img => {
+            const raw = img.getAttribute('data-page-number') || img.getAttribute('data-page') ||
+                img.getAttribute('aria-label') || img.getAttribute('alt') || '';
+            const m = String(raw).match(/^(?:p(?:á|a)gina\s*)?(\d{1,4})$/i);
+            return m ? Number(m[1]) : null;
+        }).filter(n => Number.isInteger(n) && n > 0);
+        const pageNumbers = [...new Set(explicitPages)].sort((a, b) => a - b);
+        const gaps = [];
+        if (pageNumbers.length >= 3) {
+            for (let i = 1; i < pageNumbers.length; i++) {
+                const gap = pageNumbers[i] - pageNumbers[i - 1];
+                if (gap > 1 && gap <= 10) {
+                    for (let n = pageNumbers[i - 1] + 1; n < pageNumbers[i]; n++) gaps.push(n);
+                }
+            }
+        }
+        return { images, broken, pending, loaded, duplicates, pageNumbers, gaps };
+    }
+
     async function repairComicImages() {
         if (!location.pathname.startsWith('/ler/')) { setStatus('📚 Abra um capítulo de mangá ou HQ para usar o reparo.'); return; }
         const button = $('ink-comics-repair');
         if (button && button.dataset.busy === '1') return;
-        if (button) { button.dataset.busy = '1'; button.disabled = true; button.textContent = '⏳ Reparando…'; }
+        if (button) { button.dataset.busy = '1'; button.disabled = true; button.textContent = '🔎 Analisando mangá/HQ…'; }
         try {
             let zoomResult = null;
-            if (Prep.isZoomOn()) {
-                zoomResult = await Prep.repairCurrentPage();
+            if (Prep.isZoomOn()) zoomResult = await Prep.repairCurrentPage();
+
+            let scan = inspectComicPages();
+            if (scan.pending.length) {
+                setStatus('⏳ Aguardando imagens terminarem de carregar para concluir o diagnóstico…');
+                await Promise.race([Promise.all(scan.pending.map(img => new Promise(resolve => {
+                    if (img.complete) return resolve();
+                    const done = () => { img.removeEventListener('load', done); img.removeEventListener('error', done); resolve(); };
+                    img.addEventListener('load', done, { once: true });
+                    img.addEventListener('error', done, { once: true });
+                }))), sleep(5000)]);
+                scan = inspectComicPages();
             }
-            const images = [...document.images].filter(img => img.isConnected && (img.currentSrc || img.src));
-            const broken = images.filter(img => img.complete && img.naturalWidth === 0);
+
             let recovered = 0, failed = 0;
-            if (broken.length) {
-                await Promise.all(broken.map(async img => {
+            if (scan.broken.length) {
+                await Promise.all(scan.broken.map(async img => {
                     const src = img.currentSrc || img.src;
                     try {
                         const probe = new Image();
                         if (img.crossOrigin) probe.crossOrigin = img.crossOrigin;
                         if (img.referrerPolicy) probe.referrerPolicy = img.referrerPolicy;
                         probe.src = src;
-                        await Promise.race([probe.decode(), sleep(10000).then(() => { throw new Error('tempo esgotado'); })]);
+                        await Promise.race([probe.decode(), sleep(8000).then(() => { throw new Error('tempo esgotado'); })]);
                         img.src = src;
                         recovered++;
                     } catch (e) { failed++; }
                 }));
+                await sleep(250);
+                scan = inspectComicPages();
             }
-            const zoomText = zoomResult === 'ok' ? 'Zoom: balões da página atual reorganizados e salvos.' :
-                zoomResult === 'vazia' ? 'Zoom: página atual verificada, sem balões.' :
-                zoomResult === 'failed' ? 'Zoom: não foi possível confirmar uma organização segura.' :
-                zoomResult === 'busy' ? 'Zoom: outro preparo já está em andamento.' : '';
-            const imageText = !broken.length
-                ? (images.length ? 'Nenhuma imagem quebrada detectada.' : 'Não encontrei imagens no capítulo.')
-                : recovered + ' de ' + broken.length + ' imagem(ns) recuperada(s); ' + failed + ' ainda falharam.';
-            setStatus([zoomText, imageText].filter(Boolean).join(' '));
-        } catch (e) { logErr("reparo-manga-hq", e); setStatus("⚠ Não consegui concluir o reparo: " + (e.message || e)); }
-        finally { if (button) { button.dataset.busy = '0'; button.disabled = false; button.textContent = '🛠 Reparar mangá / HQ'; } }
+
+            const zoomText = zoomResult === 'ok' ? 'Bubble Zoom: balões da página atual organizados e salvos.' :
+                zoomResult === 'vazia' ? 'Bubble Zoom: nenhum balão encontrado na página atual.' :
+                zoomResult === 'failed' ? 'Bubble Zoom: não foi possível confirmar uma organização segura.' :
+                zoomResult === 'busy' ? 'Bubble Zoom: outro preparo já está em andamento.' : '';
+            const lines = [
+                '🩺 Diagnóstico do capítulo (região visível do leitor)',
+                'Imagens de página: ' + scan.images.length + ' · carregadas: ' + scan.loaded.length +
+                    ' · quebradas: ' + scan.broken.length + ' · carregando: ' + scan.pending.length,
+                'Tentativas de recuperação: ' + recovered + ' recuperada(s) · ' + failed + ' sem recuperação confirmada.',
+                'Possíveis duplicatas: ' + scan.duplicates.length + ' grupo(s) com URL idêntica.',
+                scan.gaps.length ? 'Possíveis lacunas indicadas pelos metadados: página(s) ' + scan.gaps.join(', ') + '.' :
+                    (scan.pageNumbers.length >= 3 ? 'Metadados de página: nenhuma lacuna identificada.' : 'Numeração de páginas insuficiente para verificar lacunas.'),
+                zoomText,
+                'A ordem das páginas não foi alterada. Duplicatas e lacunas são apenas alertas; não foram removidas nem preenchidas.'
+            ].filter(Boolean);
+            const report = lines.join('\n');
+            window.__inkComicRepairReport = report;
+            setStatus(report);
+        } catch (e) {
+            logErr("reparo-manga-hq", e);
+            setStatus("⚠ Não consegui concluir o diagnóstico: " + (e.message || e));
+        } finally {
+            if (button) { button.dataset.busy = '0'; button.disabled = false; button.textContent = '🛠 Reparar mangá / HQ'; }
+        }
     }
     /* ================================================================== *
      * 14. PAINEL
