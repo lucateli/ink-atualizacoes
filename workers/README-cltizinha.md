@@ -69,3 +69,6 @@ O backup inclui memórias, conversas, pensamentos, lições, planejamentos e mod
 - Os tokens nunca são retornados ao cliente e ficam cifrados no D1.
 - A integração não publica código nem altera o `content.js`.
 - O deploy do Worker continua sendo uma ação manual separada, autorizada no workflow.
+
+
+A restauração do backup também recupera o histórico de mensagens quando os registros passam pela validação de sessão e papel (`user`/`assistant`).
