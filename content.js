@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.51.3
+// @version      4.51.4
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.51.2';
+    window.__inkState.version = '4.51.4';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.51.3';
+    const VERSION = '4.51.4';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3904,6 +3904,10 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
 #ink-panel.boy{--ib-bg:#121216;--ib-card:#222228;--ib-line:#393942;--ib-txt:#f4f2ef;--ib-dim:#b0adba;--ib-ac:#e8573f}
 #ink-panel.lite{box-shadow:none}
 #ink-panel *{box-sizing:border-box}
+/* Recuperação de interação: mantém o painel acima das camadas do site e recebe toque/clique. */
+#ink-panel{z-index:2147483647!important;pointer-events:auto!important;isolation:isolate}
+#ink-panel button,#ink-panel input,#ink-panel select,#ink-panel textarea,#ink-panel summary,#ink-panel a{pointer-events:auto!important;touch-action:manipulation}
+
 #ink-panel button{all:unset;box-sizing:border-box;cursor:pointer;user-select:none;touch-action:manipulation;-webkit-tap-highlight-color:transparent;display:inline-flex;align-items:center;justify-content:center;gap:5px}
 #ink-panel button:active{filter:brightness(1.3)}
 #ink-panel button:focus-visible{outline:2px solid var(--ib-txt);outline-offset:-2px}
