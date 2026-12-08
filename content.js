@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.30.10
+// @version      4.30.11
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.30.10';
+    window.__inkState.version = '4.30.11';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.30.10';
+    const VERSION = '4.30.11';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -4368,6 +4368,19 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
       <button class="ia-chip" id="ink-clt-good">👍 Funcionou</button>
       <button class="ia-chip" id="ink-clt-bad">👎 Não funcionou</button>
     </div>
+    <details class="ia-fold" id="ink-clt-selfcode">
+      <summary>🛠️ Cltizinha · revisar e corrigir o próprio código</summary>
+      <div class="ia-mstat">Informe o nome exato de uma função declarada no content.js. A Cltizinha consulta o código publicado e prepara uma sugestão. A proposta não é aplicada nem publicada automaticamente.</div>
+      <input id="ink-clt-code-target" type="text" maxlength="80" placeholder="Ex.: mainLoop" aria-label="Nome da função para revisar" style="box-sizing:border-box;width:100%;padding:10px;border:1px solid var(--ia-border,#8886);border-radius:10px;background:var(--ia-card,transparent);color:inherit">
+      <div class="ia-row">
+        <button class="ia-chip" id="ink-clt-code-review" type="button">🔎 Analisar e propor correção</button>
+        <button class="ia-chip" id="ink-clt-code-copy" type="button" disabled>📋 Copiar proposta</button>
+      </div>
+      <div class="ia-statbox" id="ink-clt-code-status" role="status" aria-live="polite">Aguardando uma função.</div>
+      <textarea id="ink-clt-code-proposal" rows="10" readonly spellcheck="false" placeholder="A proposta de código aparecerá aqui." aria-label="Proposta de código da Cltizinha" style="box-sizing:border-box;width:100%;min-height:180px;padding:10px;border:1px solid var(--ia-border,#8886);border-radius:10px;background:var(--ia-card,transparent);color:inherit;resize:vertical"></textarea>
+      <div class="ia-row"><button class="ia-chip" id="ink-clt-code-test" type="button" disabled>🧪 Testar sintaxe</button></div>
+      <div class="ia-mstat">O teste verifica apenas a sintaxe da função proposta; não garante que ela funcione no site. Para aplicar, a alteração precisa ser revisada e você deve autorizar a publicação separadamente.</div>
+    </details>
     <div class="ia-sec">🔬 Laboratório de melhorias</div>
     <div id="ink-clt-lab"></div>
     <div class="ia-row">
@@ -4856,6 +4869,78 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         });
         $('ink-clt-send').onclick = sendCltCommand;
         cltCommandInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); sendCltCommand(); } });
+
+        // Revisão assistida do próprio código: somente proposta, sem escrita no GitHub.
+        const cltCodeTarget = $('ink-clt-code-target');
+        const cltCodeReview = $('ink-clt-code-review');
+        const cltCodeCopy = $('ink-clt-code-copy');
+        const cltCodeTest = $('ink-clt-code-test');
+        const cltCodeStatus = $('ink-clt-code-status');
+        const cltCodeProposal = $('ink-clt-code-proposal');
+        const cltCodeNameRx = /^[A-Za-z_$][\\w$]*$/;
+        cltCodeReview.onclick = guard('cltizinha.code-review', async () => {
+            const name = String(cltCodeTarget.value || '').trim();
+            if (!cltCodeNameRx.test(name)) {
+                cltCodeStatus.textContent = 'Informe um nome válido de função, por exemplo: mainLoop.';
+                return;
+            }
+            cltCodeReview.disabled = true;
+            cltCodeCopy.disabled = true;
+            cltCodeTest.disabled = true;
+            cltCodeProposal.value = '';
+            cltCodeStatus.textContent = '🧠 Buscando a função publicada e analisando possíveis falhas...';
+            try {
+                const context = await cltizinhaBuildContext('analise codigo corrigir ' + name);
+                const instruction = [
+                    'Você é a Cltizinha, revisora do código do Ink Leitor.',
+                    'Analise somente a declaração completa fornecida abaixo para a função ' + name + '.',
+                    'Aponte primeiro os problemas comprováveis. Se houver correção justificada, forneça uma única versão COMPLETA da mesma função em um bloco de código JavaScript.',
+                    'Preserve assinatura, contratos, nomes externos e comportamento não relacionado. Não invente variáveis ou APIs.',
+                    'Se o trecho estiver incompleto ou não houver evidência suficiente, não invente uma correção: explique o que falta.',
+                    'Não afirme que executou testes, não publique e não alegue que alterou o arquivo.',
+                    context
+                ].join('\\n');
+                const response = await fetch(CLTIZINHA_API, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ message: instruction.slice(0, 3800), sessionId: CLT_SESSION_ID })
+                });
+                let data = {};
+                try { data = await response.json(); } catch (e) { }
+                if (!response.ok) throw new Error(data.erro || ('Falha na conexão (' + response.status + ').'));
+                const answer = String(data.resposta || data.mensagem || '');
+                if (!answer) throw new Error('A Cltizinha não retornou uma proposta.');
+                cltCodeProposal.value = answer;
+                cltCodeCopy.disabled = false;
+                cltCodeTest.disabled = false;
+                cltCodeStatus.textContent = '✅ Análise recebida. Revise a proposta; nada foi aplicado ou publicado.';
+            } catch (e) {
+                cltCodeStatus.textContent = '⚠ Não consegui revisar o código: ' + String(e.message || e);
+                logErr('cltizinha.code-review', e);
+            } finally {
+                cltCodeReview.disabled = false;
+            }
+        });
+        cltCodeCopy.onclick = async () => {
+            if (!cltCodeProposal.value) return;
+            const ok = await copyText(cltCodeProposal.value);
+            cltCodeStatus.textContent = ok ? '📋 Proposta copiada. Ela ainda não foi aplicada.' : '⚠ Não consegui copiar a proposta.';
+        };
+        cltCodeTest.onclick = () => {
+            const raw = String(cltCodeProposal.value || '');
+            const fence = String.fromCharCode(96).repeat(3);
+            const match = raw.match(new RegExp(fence + '(?:javascript|js)?\\s*([\\s\\S]*?)' + fence, 'i'));
+            if (!match) {
+                cltCodeStatus.textContent = '⚠ Não encontrei um bloco JavaScript completo para testar.';
+                return;
+            }
+            try {
+                new Function(match[1]);
+                cltCodeStatus.textContent = '✅ Sintaxe JavaScript válida. Isso não testa o comportamento no Ink.';
+            } catch (e) {
+                cltCodeStatus.textContent = '❌ Erro de sintaxe na proposta: ' + String(e.message || e);
+            }
+        };
 
         // Laboratório de Interface: a IA gera HTML para uma prévia isolada, sem aplicar ao site.
         const cltUiPrompt = $('ink-clt-interface-prompt');
