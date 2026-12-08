@@ -5779,12 +5779,12 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
             const renderWatchHistory = () => {
                 const history = $('ink-clt-watch-history');
                 if (history) history.textContent = watchState.alerts.length
-                    ? watchState.alerts.slice(0, 20).map(x => '[' + (x.time || '') + '] ' + x.message).join('\\n')
+                    ? watchState.alerts.slice(0, 20).map(x => '[' + (x.time || '') + '] ' + x.message).join('\n')
                     : 'Nenhum alerta registrado.';
                 const summary = $('ink-clt-watch-summary');
                 if (summary) {
                     const last = watchState.alerts[0];
-                    summary.textContent = (last ? '⚠ Último alerta: ' + last.message + '\\n' : '🟢 Sem alertas registrados.\\n')
+                    summary.textContent = (last ? '⚠ Último alerta: ' + last.message + '\n' : '🟢 Sem alertas registrados.\\n')
                         + 'Cliques observados: ' + watchState.buttonClicks
                         + ' · Erros recentes do script: ' + ERRS.length
                         + ' · Histórico salvo neste navegador.';
@@ -5811,7 +5811,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                     ? event.target.closest('button,[role="button"],input[type="button"],input[type="submit"]') : null;
                 if (!target || target.closest('#ink-panel')) return;
                 const label = String(target.getAttribute('aria-label') || target.title || target.innerText || target.value || target.id || 'botão sem rótulo')
-                    .replace(/\\s+/g, ' ').trim().slice(0, 70);
+                    .replace(/\s+/g, ' ').trim().slice(0, 70);
                 watchState.buttonClicks++;
                 watchState.recentButtons.unshift({ t: Date.now(), label });
                 watchState.recentButtons = watchState.recentButtons.slice(0, 8);
@@ -5954,7 +5954,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                     'Se o trecho estiver incompleto ou não houver evidência suficiente, não invente uma correção: explique o que falta.',
                     'Não afirme que executou testes, não publique e não alegue que alterou o arquivo.',
                     context
-                ].join('\\n');
+                ].join('\n');
                 const response = await fetch(CLTIZINHA_API, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
