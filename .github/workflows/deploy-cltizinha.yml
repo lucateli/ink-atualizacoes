@@ -35,16 +35,16 @@ jobs:
 
       - name: Verificar segredos
         env:
-          CF_TOKEN: \${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CF_ACCOUNT: \${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           test -n "$CF_TOKEN" || (echo "Secret CLOUDFLARE_API_TOKEN ausente"; exit 1)
           test -n "$CF_ACCOUNT" || (echo "Secret CLOUDFLARE_ACCOUNT_ID ausente"; exit 1)
 
       - name: Publicar código sem substituir bindings existentes
         env:
-          CF_TOKEN: \${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CF_ACCOUNT: \${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
           curl --fail-with-body --silent --show-error \
@@ -58,8 +58,8 @@ jobs:
 
       - name: Ativar pensamento agendado a cada seis horas
         env:
-          CF_TOKEN: \${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CF_ACCOUNT: \${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
           API="https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/workers/scripts/cltizinha-privada/schedules"
