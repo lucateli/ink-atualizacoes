@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.41.0
+// @version      4.42.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.41.0';
+    window.__inkState.version = '4.42.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.41.0';
+    const VERSION = '4.42.0';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3533,6 +3533,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.42.0", "d": "2026-12-08", "t": ["Reorganização manual de páginas do capítulo quando há numeração explícita, única e uma lista isolada de imagens", "Mostra prévia e pede confirmação antes de mudar a ordem", "Não tenta adivinhar a sequência, não remove nem cria páginas; se a estrutura não for segura, apenas informa"] },
         { "v": "4.41.0", "d": "2026-12-08", "t": ["Detecção de avanço mais rigorosa: só confirma quando o contador de página/balão realmente aumenta", "Sem contador, exige mudança de conteúdo visível ou rolagem relevante estável por várias leituras", "Ignora animações CSS isoladas e não registra avanço quando não consegue confirmar"] },
         { "v": "4.40.0", "d": "2026-12-08", "t": ["Diagnóstico do leitor: conta imagens carregadas, quebradas e ainda carregando na região visível", "Aponta possíveis URLs duplicadas e lacunas somente quando há numeração explícita confiável", "Tenta recuperar imagens quebradas, mantém Bubble Zoom na página atual e não reordena nem remove páginas"] },
         { "v": "4.39.0", "d": "2026-12-08", "t": ["Reparo manual integrado ao Bubble Zoom: organiza e salva os balões da página atual", "Preserva a página atual e restaura o estado original do Zoom ao terminar", "Mantém a recuperação de imagens quebradas; não percorre o capítulo inteiro nem altera outras páginas"] },
@@ -4595,6 +4596,40 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
         return { images, broken, pending, loaded, duplicates, pageNumbers, gaps };
     }
 
+    // Só reorganiza quando a própria página fornece numeração explícita e a lista é inequívoca.
+    function reorderExplicitComicPages(scan) {
+        const imgs = scan.images;
+        if (imgs.length < 3) return { status: 'insufficient', text: 'Ordem: não reorganizada (menos de 3 páginas identificáveis).' };
+        const parent = imgs[0].parentElement;
+        if (!parent || imgs.some(img => img.parentElement !== parent) ||
+            parent.children.length !== imgs.length || [...parent.children].some(el => el.tagName !== 'IMG' || !imgs.includes(el))) {
+            return { status: 'unsafe', text: 'Ordem: não reorganizada (o leitor não expôs uma lista isolada de páginas).' };
+        }
+        const numbered = imgs.map(img => {
+            const raw = img.getAttribute('data-page-number') || img.getAttribute('data-page') ||
+                img.getAttribute('aria-label') || img.getAttribute('alt') || '';
+            const match = String(raw).match(/^(?:p(?:á|a)gina\\s*)?(\\d{1,4})$/i);
+            return { img, number: match ? Number(match[1]) : null };
+        });
+        if (numbered.some(x => !Number.isInteger(x.number) || x.number < 1) ||
+            new Set(numbered.map(x => x.number)).size !== numbered.length) {
+            return { status: 'unidentified', text: 'Ordem: não reorganizada (numeração ausente ou repetida).' };
+        }
+        const sorted = numbered.slice().sort((a, b) => a.number - b.number);
+        if (sorted.every((x, i) => x.img === numbered[i].img)) {
+            return { status: 'already', text: 'Ordem: as páginas já estão em sequência.' };
+        }
+        const preview = sorted.map(x => x.number).join(' → ');
+        if (!window.confirm('A Cltizinha encontrou uma sequência numérica explícita.\\n\\nPrévia: ' + preview +
+            '\\n\\nReorganizar somente estas imagens nesta página?')) {
+            return { status: 'cancelled', text: 'Ordem: reorganização cancelada por você.' };
+        }
+        const fragment = document.createDocumentFragment();
+        sorted.forEach(x => fragment.appendChild(x.img));
+        parent.appendChild(fragment);
+        return { status: 'done', text: 'Ordem: páginas reorganizadas pela numeração explícita (' + preview + ').' };
+    }
+
     async function repairComicImages() {
         if (!location.pathname.startsWith('/ler/')) { setStatus('📚 Abra um capítulo de mangá ou HQ para usar o reparo.'); return; }
         const button = $('ink-comics-repair');
@@ -4605,6 +4640,8 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             if (Prep.isZoomOn()) zoomResult = await Prep.repairCurrentPage();
 
             let scan = inspectComicPages();
+            let orderResult = reorderExplicitComicPages(scan);
+            if (orderResult.status === 'done') scan = inspectComicPages();
             if (scan.pending.length) {
                 setStatus('⏳ Aguardando imagens terminarem de carregar para concluir o diagnóstico…');
                 await Promise.race([Promise.all(scan.pending.map(img => new Promise(resolve => {
@@ -4647,7 +4684,8 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
                 scan.gaps.length ? 'Possíveis lacunas indicadas pelos metadados: página(s) ' + scan.gaps.join(', ') + '.' :
                     (scan.pageNumbers.length >= 3 ? 'Metadados de página: nenhuma lacuna identificada.' : 'Numeração de páginas insuficiente para verificar lacunas.'),
                 zoomText,
-                'A ordem das páginas não foi alterada. Duplicatas e lacunas são apenas alertas; não foram removidas nem preenchidas.'
+                orderResult.text,
+                'Duplicatas e lacunas são alertas; nenhuma página foi apagada ou criada.'
             ].filter(Boolean);
             const report = lines.join('\n');
             window.__inkComicRepairReport = report;
