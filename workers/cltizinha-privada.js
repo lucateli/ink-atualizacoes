@@ -1,6 +1,12 @@
 // Cltizinha — Worker do Ink Leitor
 // Caixa de Pensamentos + geração agendada. Não publica nem altera content.js.
-const IP_AUTORIZADO = "200.229.85.168";
+// Configure CLTIZINHA_ALLOWED_IPS nas variáveis do Worker (IPs separados por vírgula).
+// Mantém o IP antigo como fallback até a variável ser configurada.
+const IP_AUTORIZADO_LEGADO = "200.229.85.168";
+function ipAutorizado(env, ip) {
+  const lista = String(env.CLTIZINHA_ALLOWED_IPS || "").split(",").map(x => x.trim()).filter(Boolean);
+  return lista.length ? lista.includes(ip) : ip === IP_AUTORIZADO_LEGADO;
+}
 const MODELO = "@cf/meta/llama-3.1-8b-instruct-fast";
 const MAX_MESSAGE = 4000;
 const MAX_SESSION_HISTORY = 12;
@@ -444,7 +450,7 @@ export default {
   async fetch(request, env) {
     const ip = request.headers.get("CF-Connecting-IP");
 
-    if (ip !== IP_AUTORIZADO) {
+    if (!ipAutorizado(env, ip)) {
       return resposta({ erro: "Acesso não autorizado." }, 403);
     }
 
