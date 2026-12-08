@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.34.0
+// @version      4.35.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.34.0';
+    window.__inkState.version = '4.35.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.34.0';
+    const VERSION = '4.35.0';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -4487,6 +4487,15 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
     </div>
     <div class="ia-statbox" id="ink-clt-command-result" role="status" aria-live="polite">Olá! Sou a Cltizinha. Pergunte sobre o Ink ou peça uma análise do código.</div>
     </div>
+    <div class="clt-chat-card" style="margin-top:12px">
+      <div class="ia-sec" style="margin-top:0">🩺 Análise do site aberto</div>
+      <div class="ia-mstat">Verifica a página atual, o leitor e erros registrados. A análise acontece neste navegador; nada é enviado automaticamente.</div>
+      <div class="ia-row" style="margin-top:10px">
+        <button class="ia-chip" id="ink-clt-site-scan" type="button">🔎 Analisar meu site</button>
+        <button class="ia-chip" id="ink-clt-site-copy" type="button" disabled>📋 Copiar relatório</button>
+      </div>
+      <div class="ia-statbox" id="ink-clt-site-result" role="status" aria-live="polite">Aguardando você tocar em analisar.</div>
+    </div>
     <details class="ia-fold" id="ink-clt-interface-fold">
       <summary>🎨 Laboratório de Interface · criar um novo visual</summary>
       <div class="ia-mstat">Descreva como quer o Ink Leitor. A Cltizinha vai criar um protótipo visual e mostrar aqui. A prévia é isolada: não altera o leitor, não executa scripts e não publica nada.</div>
@@ -5292,6 +5301,69 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         });
         $('ink-clt-send').onclick = sendCltCommand;
         cltCommandInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); sendCltCommand(); } });
+        // Diagnóstico local: não lê textos de capítulos, campos, cookies ou armazenamento.
+        let cltSiteReport = '';
+        const cltSiteScan = $('ink-clt-site-scan');
+        const cltSiteCopy = $('ink-clt-site-copy');
+        const cltSiteResult = $('ink-clt-site-result');
+        function analyzeOpenSite() {
+            const visible = el => {
+                try { const r = el.getBoundingClientRect(), c = getComputedStyle(el); return r.width > 0 && r.height > 0 && c.display !== 'none' && c.visibility !== 'hidden'; }
+                catch (e) { return false; }
+            };
+            const count = selector => {
+                try { return $(selector).filter(visible).length; } catch (e) { return 0; }
+            };
+            const isReader = location.pathname.startsWith('/ler/');
+            const imageCount = count('img');
+            const canvasCount = count('canvas');
+            const videoCount = count('video');
+            const readerControls = count('button,[role="button"]');
+            const errors = Array.isArray(ERRS) ? ERRS.slice(-10).map(e => ({
+                area: String(e.onde || 'desconhecida').slice(0, 80),
+                message: String(e.msg || '').slice(0, 220),
+                time: e.t ? new Date(e.t).toLocaleTimeString() : ''
+            })) : [];
+            const findings = [];
+            if (!navigator.onLine) findings.push('Sem conexão de rede detectada pelo navegador.');
+            if (isReader && imageCount + canvasCount === 0) findings.push('Página de leitura sem imagens ou canvas visíveis; o conteúdo pode ainda estar carregando ou ter falhado.');
+            if (isReader && readerControls === 0) findings.push('Nenhum controle de botão visível foi encontrado na página de leitura.');
+            if (errors.length) findings.push('Há erros recentes registrados pelo Ink; confira a lista abaixo.');
+            if (!isReader) findings.push('Você não está em uma rota /ler/; abra um capítulo para verificar os elementos do leitor.');
+            const report = {
+                ferramenta: 'Cltizinha — diagnóstico local',
+                versaoInk: VERSION,
+                endereco: location.origin + location.pathname,
+                tituloDaAba: document.title,
+                estadoDocumento: document.readyState,
+                conexao: navigator.onLine ? 'online' : 'offline',
+                rotaDeLeitura: isReader,
+                elementosVisiveis: { imagens: imageCount, canvas: canvasCount, videos: videoCount, botoes: readerControls },
+                painelInkEncontrado: !!$('ink-panel'),
+                leituraAutomaticaAtiva: !!running,
+                errosRecentesDoInk: errors,
+                observacoes: findings.length ? findings : ['Nenhum sinal óbvio de falha foi detectado nesta verificação.']
+            };
+            return report;
+        }
+        if (cltSiteScan) cltSiteScan.onclick = guard('cltizinha.site-scan', () => {
+            cltSiteScan.disabled = true;
+            cltSiteResult.textContent = '🔎 Verificando a página atual…';
+            try {
+                cltSiteReport = JSON.stringify(analyzeOpenSite(), null, 2);
+                cltSiteResult.textContent = cltSiteReport;
+                cltSiteCopy.disabled = false;
+                setStatus('🩺 Análise local concluída. Revise o relatório antes de compartilhá-lo.');
+            } catch (e) {
+                cltSiteResult.textContent = 'Não consegui concluir a análise: ' + String(e.message || e);
+                logErr('cltizinha.site-scan', e);
+            } finally { cltSiteScan.disabled = false; }
+        });
+        if (cltSiteCopy) cltSiteCopy.onclick = guard('cltizinha.site-copy', async () => {
+            if (!cltSiteReport) return;
+            const ok = await copyText(cltSiteReport);
+            setStatus(ok ? '📋 Relatório copiado. Você escolhe com quem compartilhar.' : '⚠ Não consegui copiar o relatório.');
+        });
 
         // Revisão assistida do próprio código: somente proposta, sem escrita no GitHub.
         const cltCodeTarget = $('ink-clt-code-target');
