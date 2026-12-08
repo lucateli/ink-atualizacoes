@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.32.0
+// @version      4.33.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.32.0';
+    window.__inkState.version = '4.33.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.32.0';
+    const VERSION = '4.33.0';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -1286,13 +1286,23 @@
         const mine = e => e.closest('#ink-panel,#ink-news,#ink-auto-row');
 
         // contador do site, lido na hora: "4/24" ou "1/6 · 4/24"
-        let ctrEl = null;
+        let ctrEl = null, lastCounterScan = 0;
         function counter() {
             const read = e => { const m = e && e.isConnected && RX.exec(txt(e)); return m && +m[3] >= 1 && +m[3] <= +m[4] ? { b: m[1] ? +m[1] : null, bt: m[2] ? +m[2] : null, p: +m[3], pt: +m[4] } : null; };
             const c = read(ctrEl);
             if (c && visible(ctrEl)) return c;
-            ctrEl = $$('body *').find(e => e.childElementCount <= 3 && !mine(e) && read(e) && visible(e)) || null;
-            return read(ctrEl);
+            // Evita varrer todo o DOM a cada tentativa (waitFor consulta o contador a cada 120 ms).
+            if (Date.now() - lastCounterScan < 750) return null;
+            lastCounterScan = Date.now();
+            ctrEl = null;
+            const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
+            let e;
+            while ((e = walker.nextNode())) {
+                if (e.childElementCount > 3 || mine(e) || !visible(e)) continue;
+                const found = read(e);
+                if (found) { ctrEl = e; return found; }
+            }
+            return null;
         }
         async function waitFor(fn, ms) {
             const t0 = Date.now();
@@ -4376,7 +4386,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
 </div>
 <div id="ink-body">
   <div id="ink-upd" hidden></div>
-  <div class="ia-status" id="ink-status" role="status"></div>
+  <div class="ia-status" id="ink-status" role="status" aria-live="polite" aria-atomic="true"></div>
   <div class="ia-tabs">
     <button class="ia-tab" data-tab="read">📖 Ler</button>
     <button class="ia-tab" data-tab="music">🎵 Música</button>
@@ -4580,7 +4590,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
 
   <div class="ia-pane" data-pane="read">
     <button class="ia-cont" id="ink-cont" hidden><span></span></button>
-    <div class="ia-progress" id="ink-progress-wrap" hidden aria-label="Progresso do capítulo">
+    <div class="ia-progress" id="ink-progress-wrap" hidden role="progressbar" aria-label="Progresso do capítulo" aria-valuemin="0" aria-valuemax="100">
       <div class="ia-progress-label" id="ink-progress-label"></div>
       <div class="ia-progress-track"><div class="ia-progress-fill" id="ink-progress-fill"></div></div>
     </div>
@@ -6001,9 +6011,12 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         wrap.hidden = pct == null;
         if (pct == null) return;
         const label = $('ink-progress-label'), fill = $('ink-progress-fill');
-        const text = total > 0 ? `Capítulo: ${current}/${total} · ${Math.round(pct)}%` : `Capítulo: ${Math.round(pct)}%`;
+        const rounded = Math.round(pct);
+        const text = total > 0 ? `Capítulo: ${current}/${total} · ${rounded}%` : `Capítulo: ${rounded}%`;
         if (label && label.textContent !== text) label.textContent = text;
-        if (fill) fill.style.width = pct.toFixed(1) + '%';
+        if (wrap.getAttribute('aria-valuenow') !== String(rounded)) wrap.setAttribute('aria-valuenow', String(rounded));
+        const width = pct.toFixed(1) + '%';
+        if (fill && fill.style.width !== width) fill.style.width = width;
     }
     function refreshPanel() {
         const u = $('ink-panel'); if (!u) return;
@@ -6017,6 +6030,15 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
             g.dataset.run = String(running);
             g.innerHTML = running ? ICO.pause + '<span>Pausar</span>' : ICO.play + '<span>Ler sozinho</span>';
             if (mg) mg.innerHTML = running ? ICO.pause : ICO.play;
+        }
+        if (g) {
+            g.setAttribute('aria-pressed', String(running));
+            g.setAttribute('aria-label', running ? 'Pausar leitura automática' : 'Iniciar leitura automática');
+            g.title = running ? 'Pausar leitura automática' : 'Iniciar leitura automática';
+        }
+        if (mg) {
+            mg.setAttribute('aria-pressed', String(running));
+            mg.setAttribute('aria-label', running ? 'Pausar leitura automática' : 'Iniciar leitura automática');
         }
         const sp = $('ink-spd'); if (sp) sp.textContent = String(+(cfg.speed).toFixed(2)) + '×';
         const ma = $('ink-manga');
@@ -6156,7 +6178,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                     finally { autoPrepBusy = false; }
                 }, 2200);
             } catch (e) { autoPrepBusy = false; logErr('prep-auto-start', e); }
-        }, 500);
+        }, 1000);
         // Auto-iniciar leitura ao entrar em um capítulo
         let autoPath = '';
         setInterval(() => {
