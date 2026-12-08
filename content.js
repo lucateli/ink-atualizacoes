@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.51.2
+// @version      4.51.3
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.51.2';
+    const VERSION = '4.51.3';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -5175,6 +5175,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
       <div class="clt-metric"><div class="clt-metric-label">Aprendizado local</div><div id="ink-clt-count"></div></div>
       <div class="clt-metric"><div class="clt-metric-label">Precisão registrada</div><div id="ink-clt-acc"></div></div>
     </div>
+    <button class="ia-chip" id="ink-clt-open-thoughts" type="button" style="width:100%;margin:0 0 12px;padding:12px;font-size:13px">💭 Ver pensamentos da Cltizinha</button>
 
     <div class="ia-statbox" id="ink-clt-status" aria-live="polite">Observando.</div>
     <div class="ia-sec">💬 Conversar com a Cltizinha</div>
@@ -6375,7 +6376,13 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         };
         $('ink-news-btn').onclick = () => openNews();
         $('ink-min').onclick = () => { cfg.min = !cfg.min; saveCfg(); applyMin(); };
-        $$('[data-tab]', u).forEach(b => b.onclick = () => { cfg.tab = b.dataset.tab; saveCfg(); applyTab(); });
+        $('[data-tab]', u).forEach(b => b.onclick = () => { cfg.tab = b.dataset.tab; saveCfg(); applyTab(); });
+        const openThoughtsButton = $('ink-clt-open-thoughts');
+        if (openThoughtsButton) openThoughtsButton.onclick = () => {
+            cfg.tab = 'thoughts';
+            saveCfg();
+            applyTab();
+        };
         $('ink-cont').onclick = goContinue;
         $('ink-spd-').onclick = () => setSpeed(-1);
         $('ink-spd+').onclick = () => setSpeed(1);
