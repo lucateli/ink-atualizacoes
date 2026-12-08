@@ -47,13 +47,14 @@ jobs:
           CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
-          curl --fail-with-body --silent --show-error \
+          HTTP_STATUS=$(curl --silent --show-error --output /tmp/cloudflare-upload.json --write-out "%{http_code}" \
             -X PUT "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/workers/scripts/cltizinha-privada/content" \
             -H "Authorization: Bearer $CF_TOKEN" \
-            -F metadata='{"main_module":"worker.js"}' \
-            -F "worker.js=@workers/cltizinha-privada.js;type=application/javascript+module" \
-            -o /tmp/cloudflare-upload.json
+            -F 'metadata={"main_module":"worker.js"};type=application/json' \
+            -F "worker.js=@workers/cltizinha-privada.js;filename=worker.js;type=application/javascript+module")
+          echo "Cloudflare upload HTTP status: $HTTP_STATUS"
           cat /tmp/cloudflare-upload.json
+          test "$HTTP_STATUS" = "200"
           node -e "const x=require('/tmp/cloudflare-upload.json'); if(!x.success) { console.error(x.errors); process.exit(1) }"
 
       - name: Ativar pensamento agendado a cada seis horas
