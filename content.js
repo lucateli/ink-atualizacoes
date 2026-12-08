@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.43.0
+// @version      4.44.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.43.0';
+    window.__inkState.version = '4.44.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.43.0';
+    const VERSION = '4.44.0';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -1741,7 +1741,7 @@
         // Esc também para o preparo
         document.addEventListener('keydown', e => { if (on && e.key === 'Escape') { on = false; BubbleSorter.halt(); } }, true);
 
-        return { start, startTMJ, paint, exportReport, isZoomOn: zoomIsOn, repairCurrentPage, get on() { return on; } };
+        return { start, startTMJ, paint, exportReport, isZoomOn: zoomIsOn, enableZoom: () => setZoom(true), currentPageKey: () => { const c = counter(); return c ? location.pathname + ':' + c.p + '/' + c.pt : ''; }, repairCurrentPage, get on() { return on; } };
     })();
 
     /* ================================================================== *
@@ -3533,6 +3533,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.44.0", "d": "2026-12-08", "t": ["Bubble Zoom é ativado automaticamente ao abrir um capítulo", "Reparo automático dos balões na página atual e a cada mudança de página, sem varrer o capítulo inteiro", "Coordenação entre guias: só executa quando há uma única guia do Ink aberta; pausa se outra guia aparecer e retoma quando restar uma", "A rotina continua elegível em segundo plano, respeitando a limitação de suspensão de abas do navegador"] },
         { "v": "4.43.0", "d": "2026-12-08", "t": ["Base de conhecimento sobre mangá, manhwa, manhua, webtoon, Turma da Mônica Jovem e HQ ocidental", "Orienta direção de leitura, quadros, balões, páginas duplas, rolagem vertical e onomatopeias sem tratar convenções como regras absolutas", "Inclui o conhecimento no diagnóstico manual e evita inferir páginas ausentes sem evidência"] },
         { "v": "4.42.0", "d": "2026-12-08", "t": ["Reorganização manual de páginas do capítulo quando há numeração explícita, única e uma lista isolada de imagens", "Mostra prévia e pede confirmação antes de mudar a ordem", "Não tenta adivinhar a sequência, não remove nem cria páginas; se a estrutura não for segura, apenas informa"] },
         { "v": "4.41.0", "d": "2026-12-08", "t": ["Detecção de avanço mais rigorosa: só confirma quando o contador de página/balão realmente aumenta", "Sem contador, exige mudança de conteúdo visível ou rolagem relevante estável por várias leituras", "Ignora animações CSS isoladas e não registra avanço quando não consegue confirmar"] },
@@ -4738,6 +4739,73 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             if (button) { button.dataset.busy = '0'; button.disabled = false; button.textContent = '🛠 Reparar mangá / HQ'; }
         }
     }
+    /* ================================================================== *
+     * 13b. CLTIZINHA AUTOMÁTICA — Bubble Zoom em uma única guia do Ink
+     * ================================================================== */
+    const ComicAutoRepair = (() => {
+        const CHANNEL = 'ink-cltizinha-single-tab-v1';
+        const tabId = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() :
+            'tab-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+        let channel = null, startedAt = Date.now(), busy = false, lastPageKey = '';
+        const peers = new Map();
+
+        function start() {
+            if (!('BroadcastChannel' in window)) return;
+            try {
+                channel = new BroadcastChannel(CHANNEL);
+                channel.addEventListener('message', e => {
+                    const msg = e.data || {};
+                    if (!msg.id || msg.id === tabId) return;
+                    if (msg.type === 'bye') { peers.delete(msg.id); return; }
+                    if (msg.type !== 'ping') return;
+                    const firstSeen = !peers.has(msg.id);
+                    peers.set(msg.id, Date.now());
+                    if (firstSeen) channel.postMessage({ type: 'ping', id: tabId });
+                });
+                channel.postMessage({ type: 'ping', id: tabId });
+                window.addEventListener('pagehide', () => {
+                    try { channel && channel.postMessage({ type: 'bye', id: tabId }); } catch (e) { }
+                }, { once: true });
+                setInterval(tick, 1500);
+            } catch (e) { logErr('cltizinha-guia-unica', e); channel = null; }
+        }
+
+        async function tick() {
+            if (!channel || busy) return;
+            const now = Date.now();
+            for (const [id, seen] of peers) if (now - seen > 6500) peers.delete(id);
+            channel.postMessage({ type: 'ping', id: tabId });
+            const singleTab = now - startedAt > 1800 && peers.size === 0;
+            if (!singleTab || !location.pathname.startsWith('/ler/')) {
+                lastPageKey = '';
+                return;
+            }
+            const pageKey = Prep.currentPageKey();
+            if (!pageKey || pageKey === lastPageKey) return;
+            busy = true;
+            try {
+                setStatus('🤖 Cltizinha: ativando Bubble Zoom e verificando esta página…');
+                const enabled = await Prep.enableZoom();
+                if (!enabled || !Prep.isZoomOn()) {
+                    setStatus('⚠ Cltizinha: não consegui confirmar a ativação do Bubble Zoom nesta página.');
+                    return;
+                }
+                lastPageKey = pageKey;
+                await sleep(300);
+                if (peers.size === 0 && location.pathname.startsWith('/ler/')) {
+                    const result = await Prep.repairCurrentPage();
+                    if (result === 'ok' || result === 'vazia')
+                        setStatus(result === 'ok' ? '✓ Cltizinha: Bubble Zoom ativo; balões desta página organizados.' :
+                            '✓ Cltizinha: Bubble Zoom ativo; nenhum balão para organizar nesta página.');
+                }
+            } catch (e) { logErr('cltizinha-reparo-automatico', e); }
+            finally { busy = false; }
+        }
+
+        start();
+        return { get available() { return !!channel; } };
+    })();
+
     /* ================================================================== *
      * 14. PAINEL
      * ================================================================== */
