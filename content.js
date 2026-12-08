@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.32.0
+// @version      4.33.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -38,9 +38,16 @@
         } catch (x) { }
     };
     window.__inkErrs = ERRS;
+    // Captura também erros assíncronos que não passam pelos timers/observers protegidos.
+    window.addEventListener('error', e => {
+        logErr('window-error', e.error || e.message || 'Erro global');
+    });
+    window.addEventListener('unhandledrejection', e => {
+        logErr('unhandled-rejection', e.reason || 'Promise rejeitada sem tratamento');
+    });
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.32.0';
+    window.__inkState.version = '4.33.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +88,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.32.0';
+    const VERSION = '4.33.0';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -133,8 +140,20 @@
         pauseMs: 1800,                    // ms sem toque para retomar após pausa do usuário
         retryStuck: true,                 // ao travar, esquece o método e tenta de novo
     };
+    const CFG_BACKUP_KEY = 'ink_cfg_v4_backup';
     const cfg = { ...DEFAULTS };
-    try { Object.assign(cfg, JSON.parse(localStorage.getItem(CFG_KEY) || '{}')); } catch (e) { }
+    // Recupera a última configuração válida se o armazenamento principal estiver corrompido.
+    try {
+        const raw = localStorage.getItem(CFG_KEY);
+        const parsed = raw ? JSON.parse(raw) : {};
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) Object.assign(cfg, parsed);
+    } catch (e) {
+        try {
+            const backup = JSON.parse(localStorage.getItem(CFG_BACKUP_KEY) || '{}');
+            if (backup && typeof backup === 'object' && !Array.isArray(backup)) Object.assign(cfg, backup);
+            console.warn('[Ink] configuração principal inválida; usei a cópia de segurança.');
+        } catch (backupError) { console.warn('[Ink] não foi possível recuperar as configurações.', backupError); }
+    }
     if (!cfg.works || typeof cfg.works !== 'object' || Array.isArray(cfg.works)) cfg.works = {};
     if (!cfg.tmjModes || typeof cfg.tmjModes !== 'object' || Array.isArray(cfg.tmjModes)) cfg.tmjModes = {};
     if (!cfg.tmjLearned || typeof cfg.tmjLearned !== 'object' || Array.isArray(cfg.tmjLearned)) cfg.tmjLearned = {};
@@ -149,7 +168,23 @@
     if (!cfg.stats || typeof cfg.stats !== 'object' || !cfg.stats.days) cfg.stats = { days: {} };
 
     let _saveT;
-    const saveCfg = () => { clearTimeout(_saveT); _saveT = setTimeout(() => { try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch (e) { } }, 150); };
+    const saveCfg = () => {
+        clearTimeout(_saveT);
+        _saveT = setTimeout(() => {
+            try {
+                const atual = localStorage.getItem(CFG_KEY);
+                if (atual) {
+                    try {
+                        const validado = JSON.parse(atual);
+                        if (validado && typeof validado === 'object' && !Array.isArray(validado)) {
+                            localStorage.setItem(CFG_BACKUP_KEY, atual);
+                        }
+                    } catch (e) { /* não substitui uma cópia boa por dados corrompidos */ }
+                }
+                localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
+            } catch (e) { logErr('salvar-configuracoes', e); }
+        }, 150);
+    };
     if (cfg.seenVer === '4.24.0') saveCfg();
     const isPerf = () => cfg.perf == null ? IS_MOBILE : !!cfg.perf;
 
