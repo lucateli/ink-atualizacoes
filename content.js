@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.45.0
+// @version      4.46.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.45.0';
+    window.__inkState.version = '4.46.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.45.0';
+    const VERSION = '4.46.0';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3537,6 +3537,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.46.0", "d": "2026-12-08", "t": ["Deixa um único botão de reparo da Cltizinha no painel", "Remove os botões Preparar capítulo e Recuperar leitura da interface", "Mantém o preparo automático, o reparo automático e o Bubble Zoom"] },
         { "v": "4.45.0", "d": "2026-12-08", "t": ["Remove o botão manual antigo de reparo de mangás/HQs: o Bubble Zoom e o reparo automático já são executados pela Cltizinha"] },
         { "v": "4.44.0", "d": "2026-12-08", "t": ["Bubble Zoom é ativado automaticamente ao abrir um capítulo", "Reparo automático dos balões na página atual e a cada mudança de página, sem varrer o capítulo inteiro", "Coordenação entre guias: só executa quando há uma única guia do Ink aberta; pausa se outra guia aparecer e retoma quando restar uma", "A rotina continua elegível em segundo plano, respeitando a limitação de suspensão de abas do navegador"] },
         { "v": "4.43.0", "d": "2026-12-08", "t": ["Base de conhecimento sobre mangá, manhwa, manhua, webtoon, Turma da Mônica Jovem e HQ ocidental", "Orienta direção de leitura, quadros, balões, páginas duplas, rolagem vertical e onomatopeias sem tratar convenções como regras absolutas", "Inclui o conhecimento no diagnóstico manual e evita inferir páginas ausentes sem evidência"] },
@@ -4677,9 +4678,9 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
 
     async function repairComicImages() {
         if (!location.pathname.startsWith('/ler/')) { setStatus('📚 Abra um capítulo de mangá ou HQ para usar o reparo.'); return; }
-        const button = $('ink-comics-repair');
+        const button = $('ink-clt-repair');
         if (button && button.dataset.busy === '1') return;
-        if (button) { button.dataset.busy = '1'; button.disabled = true; button.textContent = '🔎 Analisando mangá/HQ…'; }
+        if (button) { button.dataset.busy = '1'; button.disabled = true; button.textContent = '🧠 Cltizinha reparando…'; }
         try {
             let zoomResult = null;
             if (Prep.isZoomOn()) zoomResult = await Prep.repairCurrentPage();
@@ -4741,7 +4742,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             logErr("reparo-manga-hq", e);
             setStatus("⚠ Não consegui concluir o diagnóstico: " + (e.message || e));
         } finally {
-            if (button) { button.dataset.busy = '0'; button.disabled = false; button.textContent = '🛠 Reparar mangá / HQ'; }
+            if (button) { button.dataset.busy = '0'; button.disabled = false; button.textContent = '🧠 Reparar com a Cltizinha'; }
         }
     }
     /* ================================================================== *
@@ -5048,10 +5049,9 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
       <div class="ia-progress-track"><div class="ia-progress-fill" id="ink-progress-fill"></div></div>
     </div>
     <button class="ia-go" id="ink-go">${ICO.play}<span>Ler sozinho</span></button>
-    <div class="ia-row"><button class="ia-chip" id="ink-prep" title="Arruma e salva as bolhas de todas as páginas">🧰 Preparar capítulo</button></div>
+    <div class="ia-row"><button class="ia-chip" id="ink-clt-repair" type="button" style="width:100%;min-height:44px;border:1px solid #8b7cff;color:#e8e5ff;font-weight:800">🧠 Reparar com a Cltizinha</button></div>
     <div class="ia-row" id="ink-tmj-row" hidden><button class="ia-chip" id="ink-tmj-sort" title="Organiza e salva automaticamente todas as páginas do capítulo com a ordem Turma da Mônica Jovem" style="background:#168c73;color:#fff;font-weight:800">⚡ TMJ automático · capítulo inteiro</button></div>
     <div id="ink-tmj-status" style="font-size:.85em;line-height:1.35;color:#8fd9c1"></div>
-    <div class="ia-row" hidden><button class="ia-chip" id="ink-prep-go">▶ Continuar</button></div>
     <div id="ink-prep-st" style="font-size:.85em;line-height:1.35"></div>
     <div id="ink-prep-progress" class="ia-statbox" hidden></div>
     <div class="ia-row ia-step">
@@ -5241,7 +5241,6 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
       <div class="ia-statbox" id="ink-diag" aria-live="polite">Carregando diagnóstico…</div>
       <div class="ia-row">
         <button class="ia-chip" id="ink-diag-copy">📋 Copiar diagnóstico</button>
-        <button class="ia-chip" id="ink-diag-reset">♻ Recuperar leitura</button>
       </div>
     </details>
     <details class="ia-fold">
@@ -5259,8 +5258,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         // ---- Handlers ----
         $('ink-go').onclick = () => { if (Prep.on) setStatus('⚠ Espere o preparo terminar ou pare-o'); else if (running) stop('Parado.'); else mainLoop(); };
         $('ink-mini-go').onclick = $('ink-go').onclick;
-        $('ink-prep').onclick = () => Prep.start();
-        $('ink-prep-go').onclick = () => Prep.start(true);
+        $('ink-clt-repair').onclick = guard('cltizinha.comic-repair', repairComicImages);
         $('ink-tmj-sort').onclick = () => {
             const b = $('ink-tmj-sort');
             if (!b || b.disabled) return;
@@ -6117,15 +6115,6 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         $('ink-pause+').onclick = () => stepPause(1);
         $('ink-forget').onclick = () => { forgetMethod(); setStatus('♻ Método de página resetado — vai reaprender'); diagPaint(); };
         $('ink-diag-copy').onclick = copyDiagnostics;
-        $('ink-diag-reset').onclick = () => {
-            if (Prep.on) { setStatus('⚠ Pare o preparo antes de recuperar a leitura'); return; }
-            if (running) stop('⏸ Leitura pausada para recuperação.');
-            forgetMethod(); _frozen = 0;
-            try { _cache.ctr = _cache.pg = _cache.pct = null; _cache.t = 0; } catch (e) { }
-            window.__inkState.lastRecovery = Date.now();
-            setStatus('♻ Recuperação aplicada. Toque em Ler sozinho para continuar.');
-            diagPaint();
-        };
         $('ink-media').onclick = () => { cfg.media = cfg.media === false; saveCfg(); if (cfg.media === false) kaStop(); else if (running) kaStart(); refreshPanel(); };
         const sel = $('ink-ocrl');
         OCR_LANGS.forEach(l => { const o = document.createElement('option'); o.value = l.id; o.textContent = l.nome; sel.appendChild(o); });
