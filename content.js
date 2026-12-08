@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.36.0
+// @version      4.37.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.36.0';
+    window.__inkState.version = '4.37.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.36.0';
+    const VERSION = '4.37.0';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -2185,6 +2185,37 @@
         return 'cont';
     }
 
+    // Reparo conservador: revalida o leitor e limpa apenas caches transitórios, sem recarregar a página.
+    async function repairReaderState(id) {
+        if (!alive(id) || !location.pathname.startsWith('/ler/')) return false;
+        window.__inkState.lastRecovery = Date.now();
+        window.__inkState.lastAction = 'reparo local (revalidar leitor)';
+        setStatus('🛠️ Verificando o leitor e recuperando o estado…');
+        try {
+            const stage = stageEl();
+            if (!stage || !stage.isConnected || stage.getBoundingClientRect().width < 20 || stage.getBoundingClientRect().height < 20) await sleep(700);
+            if (!alive(id)) return false;
+            try { _cache.ctr = _cache.pg = _cache.pct = null; _cache.t = 0; } catch (e) { }
+            await sleep(500);
+            if (!alive(id)) return false;
+            const fresh = readState();
+            if (fresh.b == null && fresh.pg == null && fresh.pct == null) {
+                setStatus('⚠️ O leitor ainda não forneceu um estado válido; não alterei a página.');
+                return false;
+            }
+            const ok = await advancePage(fresh, nearEnd(fresh), id);
+            if (ok && alive(id)) {
+                window.__inkState.lastRecovery = Date.now();
+                window.__inkState.lastAction = 'reparo local concluído';
+                try { Cltizinha.ev('rec'); Cltizinha.ev('page'); } catch (e) { }
+                setStatus('✓ Leitor recuperado; avanço confirmado.');
+                return true;
+            }
+        } catch (e) { logErr('repair-reader-state', e); }
+        setStatus('⚠️ Reparo local não confirmou a recuperação; parei sem recarregar o site.');
+        return false;
+    }
+
     async function mainLoop() {
         const id = ++runId;
         running = true;
@@ -2271,6 +2302,9 @@
                         try { _cache.ctr = _cache.pg = _cache.pct = null; _cache.t = 0; } catch (e) { }
                         await sleep(450);
                         if (alive(id) && await advancePage(readState(), false, id)) { try { Cltizinha.ev('rec'); Cltizinha.ev('page'); } catch (e) { } stuck = 0; continue; }
+                    } else if (stuck === 4) {
+                        // 3ª recuperação: revalida DOM/contador e tenta uma vez, sem recarregar.
+                        if (await repairReaderState(id)) { stuck = 0; continue; }
                     }
                 }
                 if (stuck >= 5) { finish('Não consegui avançar. Toque em Ler de novo ou mude HQ/Mangá/Vertical.'); return; }
@@ -3389,6 +3423,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.37.0", "d": "2026-12-08", "t": ["Reparo automático em três etapas: histórico de gestos, reaprendizado e revalidação local do leitor", "A terceira etapa limpa somente caches transitórios e tenta um avanço confirmado, sem recarregar o site", "Limite de tentativas e mensagens claras; não altera configurações, capítulos ou código do site"] },
         { "v": "4.34.0", "d": "2026-12-08", "t": ["Nova camada visual do painel com navegação mais clara, cartões refinados e ajustes para telas pequenas", "Melhorias de foco por teclado, contraste e rolagem interna", "Alterações restritas ao CSS; lógica da leitura automática, OCR, voz e música preservada"] },
         { "v": "4.32.0", "d": "2026-12-08", "t": ["Nova aba visual Caixa de Pensamentos integrada ao painel da Cltizinha", "Sincronizar, guardar, gerar, classificar, concluir e excluir pensamentos pelo D1", "Leitura automática preservada; a caixa não altera nem publica código"] },
         { "v": "4.31.0", "d": "2026-12-07", "t": ["Reformulação visual geral do Ink Leitor: painel, navegação, controles, cartões e formulários", "Novo tema escuro elegante, hierarquia visual mais clara e melhor adaptação a PC e celular", "Leitor e automações preservados: nenhuma lógica da leitura automática foi alterada"] },
