@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.33.0
+// @version      4.34.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.33.0';
+    window.__inkState.version = '4.34.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.33.0';
+    const VERSION = '4.34.0';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3389,6 +3389,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.34.0", "d": "2026-12-08", "t": ["Nova camada visual do painel com navegação mais clara, cartões refinados e ajustes para telas pequenas", "Melhorias de foco por teclado, contraste e rolagem interna", "Alterações restritas ao CSS; lógica da leitura automática, OCR, voz e música preservada"] },
         { "v": "4.32.0", "d": "2026-12-08", "t": ["Nova aba visual Caixa de Pensamentos integrada ao painel da Cltizinha", "Sincronizar, guardar, gerar, classificar, concluir e excluir pensamentos pelo D1", "Leitura automática preservada; a caixa não altera nem publica código"] },
         { "v": "4.31.0", "d": "2026-12-07", "t": ["Reformulação visual geral do Ink Leitor: painel, navegação, controles, cartões e formulários", "Novo tema escuro elegante, hierarquia visual mais clara e melhor adaptação a PC e celular", "Leitor e automações preservados: nenhuma lógica da leitura automática foi alterada"] },
         { "v": "4.30.9", "d": "2026-12-07", "t": [
@@ -3873,6 +3874,44 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
 #ink-order .io-seg{grid-column:1/-1;margin:0;width:100%}
 #ink-order .io-seg button{flex:1;min-height:44px;font-size:14px}
 }
+
+/* 4.34.0 — nova camada visual: hierarquia, acessibilidade e responsividade */
+#ink-panel{
+  --ib-ac:#8978ff;--ib-ac2:#a78bfa;--ib-bg:#101426;--ib-card:#1a2037;
+  --ib-line:#ffffff18;--ib-txt:#f3f2ff;
+  width:min(430px,calc(100vw - 24px));max-height:min(88dvh,calc(100dvh - 24px));
+  overflow:hidden;border:1px solid #a99aff35;border-radius:24px;
+  background:radial-gradient(ellipse at 100% 0%,#7565df20,transparent 42%),linear-gradient(155deg,#151b31f7,#0d1223f5);
+  color:var(--ib-txt);box-shadow:0 24px 80px #02040dbb,0 0 0 1px #ffffff08 inset;
+}
+#ink-panel #ink-head{padding:14px 14px 12px;gap:9px;border-bottom:1px solid var(--ib-line);background:#ffffff05}
+#ink-panel .ia-title{font-size:15px;font-weight:850;letter-spacing:-.25px;color:#e4ddff}
+#ink-panel .ia-ib{width:38px;height:38px;border-radius:13px;background:#ffffff0b;border:1px solid #ffffff16;color:#f4f1ff}
+#ink-panel #ink-body{max-height:calc(88dvh - 68px);overflow:auto;overscroll-behavior:contain;padding:0 13px 14px;scrollbar-width:thin;scrollbar-color:#7568b8 transparent}
+#ink-panel .ia-tabs{position:sticky;top:0;z-index:4;display:flex;gap:5px;margin:0 -13px 13px;padding:10px 13px;background:#11172aee;backdrop-filter:blur(16px);border-bottom:1px solid var(--ib-line);border-radius:0}
+#ink-panel .ia-tab{flex:1 0 auto;min-height:42px;padding:8px 11px;border-radius:12px;font-size:12px;font-weight:750;color:#b9bfd7;background:#ffffff06}
+#ink-panel .ia-tab.on{color:#fff;background:linear-gradient(135deg,#7164e8,#9476ed);box-shadow:0 5px 18px #7565df40}
+#ink-panel .ia-status{margin:10px 0 13px;padding:10px 12px;border-radius:13px;background:#ffffff08;border:1px solid var(--ib-line);line-height:1.45;color:#d9def1}
+#ink-panel .ia-pane{padding:0 1px 8px}
+#ink-panel .ia-go{min-height:54px;border-radius:16px;font-weight:850;letter-spacing:.1px;background:linear-gradient(115deg,#6f62e8,#9b72ed);box-shadow:0 9px 24px #7465e844}
+#ink-panel .ia-chip,#ink-panel .ia-cont,#ink-panel .ia-statbox{border:1px solid var(--ib-line);border-radius:14px;background:linear-gradient(145deg,#202943,#171f35);color:#edf0ff}
+#ink-panel .ia-chip{min-height:44px;padding:9px 11px}
+#ink-panel .ia-chip.on{border-color:#a99aff99;background:linear-gradient(135deg,#6559d9,#8065dc);color:#fff}
+#ink-panel .ia-sec{margin:17px 2px 9px;font-size:11px;font-weight:850;letter-spacing:1.1px;color:#bdb4ff}
+#ink-panel .ia-inp,#ink-panel input,#ink-panel select,#ink-panel textarea{border-radius:12px}
+#ink-panel :is(button,input,select,textarea,[tabindex]):focus-visible{outline:2px solid #b8a9ff!important;outline-offset:3px!important}
+#ink-panel .ia-progress-track{height:8px;border-radius:99px;overflow:hidden;background:#303956}
+#ink-panel .ia-progress-fill{border-radius:99px;background:linear-gradient(90deg,#7568ed,#b18cff)}
+#ink-panel.mob{width:calc(100vw - 16px);max-height:calc(100dvh - 16px);right:8px;bottom:max(8px,env(safe-area-inset-bottom));border-radius:22px}
+#ink-panel.mob #ink-body{max-height:calc(100dvh - 92px);padding-left:11px;padding-right:11px}
+#ink-panel.mob .ia-tabs{margin-left:-11px;margin-right:-11px;padding-left:11px;padding-right:11px}
+#ink-panel.mob .ia-tab{min-height:44px}
+#ink-panel.min{width:auto;max-width:calc(100vw - 16px)}
+@media(max-width:420px){
+  #ink-panel .ia-tab{font-size:11px;padding:8px}
+  #ink-panel .ia-grid.four{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+
 `;
 
     function injectCSS() {
