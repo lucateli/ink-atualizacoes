@@ -2192,8 +2192,8 @@
         window.__inkState.lastAction = 'reparo local (revalidar leitor)';
         setStatus('🛠️ Verificando o leitor e recuperando o estado…');
         try {
-            const stage = stageEl();
-            if (!stage || !stage.isConnected || stage.getBoundingClientRect().width < 20 || stage.getBoundingClientRect().height < 20) await sleep(700);
+            const stage = stageRect();
+            if (!stage || stage.width < 20 || stage.height < 20) await sleep(700);
             if (!alive(id)) return false;
             try { _cache.ctr = _cache.pg = _cache.pct = null; _cache.t = 0; } catch (e) { }
             await sleep(500);
