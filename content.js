@@ -4626,10 +4626,10 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             const portrait = dimensions.filter(x => x.ratio > 0.55 && x.ratio < 0.85).length;
             let layout = 'formato ainda indeterminado pelas imagens visíveis';
             if (dimensions.length) {
-                if (vertical >= 2 && vertical / dimensions.length >= 0.6) layout = 'predomínio de tiras/imagens verticais, compatível com leitura por rolagem';
+                if (vertical && wide) layout = 'formato misto: imagens verticais e largas; pode haver páginas especiais ou composição variada';
+                else if (vertical >= 2 && vertical / dimensions.length >= 0.6) layout = 'predomínio de tiras/imagens verticais, compatível com leitura por rolagem';
                 else if (wide >= 1 && wide / dimensions.length >= 0.35) layout = 'há imagens largas, possivelmente páginas duplas ou quadros panorâmicos';
                 else if (portrait / dimensions.length >= 0.6) layout = 'predomínio de páginas em retrato';
-                else if (vertical && wide) layout = 'formato misto: imagens verticais e largas; pode haver páginas especiais ou composição variada';
                 else layout = 'proporções variadas, sem um padrão dominante seguro';
             }
             const item = rules[chosen] || rules.comic;
