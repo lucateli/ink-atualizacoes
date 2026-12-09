@@ -18,7 +18,7 @@
  *  2. Entregar o arquivo COMPLETO, nunca só trechos ou "diffs".
  *  3. Aumentar a versão em AMBOS os lugares: "@version" (cabeçalho)
  *     e "const VERSION = '…'" (logo abaixo). O atualizador lê a segunda.
- *  4. Manter o formato exato: const VERSION = 'X.Y.Z';
+ *  4. Manter o formato exato: const VERSION = '4.52.9';
  *  5. NÃO apagar nem mover a ÚLTIMA linha do arquivo: o comentário de uma linha só com
  *     a palavra INK_EOF entre barra-asterisco e asterisco-barra, como já está no final.
  *     (o painel recusa atualizar se o arquivo do GitHub vier cortado, sem esse marcador).
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.8';
+    window.__inkState.version = '4.52.9';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -5543,6 +5543,25 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
       <div class="clt-thought-title">Caixa de Pensamentos 💭</div>
       <div class="clt-thought-copy">Ideias, descobertas, reflexões e projetos que a Cltizinha guarda na nuvem. Ela pode sugerir melhorias; você continua decidindo o que será alterado ou publicado.</div>
     </section>
+    <section class="clt-thought-compose" id="ink-clt-brain-core" style="border-color:#8e82ff88">
+      <div class="ia-sec" style="margin-top:0">🧠 NÚCLEO CENTRAL DA CLTIZINHA</div>
+      <p class="clt-thought-copy">Memória, objetivos e planejamento conectados à Caixa de Pensamentos. Os planos são sugestões: nenhuma tarefa é executada ou publicada sem sua autorização.</p>
+      <div class="clt-thought-stats">
+        <div class="clt-thought-stat"><small>Memórias</small><strong id="ink-brain-memory-count">—</strong></div>
+        <div class="clt-thought-stat"><small>Aprendizados</small><strong id="ink-brain-lesson-count">—</strong></div>
+        <div class="clt-thought-stat"><small>Objetivos ativos</small><strong id="ink-brain-objective-count">—</strong></div>
+        <div class="clt-thought-stat"><small>Planos registrados</small><strong id="ink-brain-plan-count">—</strong></div>
+      </div>
+      <label class="clt-thought-label" for="ink-brain-objective">Novo objetivo da Cltizinha</label>
+      <input class="clt-thought-field" id="ink-brain-objective" maxlength="240" placeholder="Ex.: tornar a leitura mais estável e acessível">
+      <button class="ia-chip" id="ink-brain-objective-add" type="button">＋ Registrar objetivo</button>
+      <div id="ink-brain-objective-list" class="clt-thought-list" aria-live="polite"></div>
+      <label class="clt-thought-label" for="ink-brain-plan-input">Pensar e planejar</label>
+      <textarea class="clt-thought-field" id="ink-brain-plan-input" rows="3" maxlength="1500" placeholder="Descreva um problema ou objetivo para a Cltizinha analisar..."></textarea>
+      <button class="ia-chip" id="ink-brain-plan-run" type="button">🧠 Analisar e criar plano</button>
+      <pre id="ink-brain-plan-result" class="clt-thought-flow" hidden></pre>
+      <div id="ink-brain-core-status" class="clt-thought-meta" role="status" aria-live="polite">Núcleo pronto para sincronizar.</div>
+    </section>
     <div class="clt-thought-stats">
       <div class="clt-thought-stat"><small>Pensamentos guardados</small><strong id="ink-clt-thought-count">—</strong></div>
       <div class="clt-thought-stat"><small>Aguardando revisão</small><strong id="ink-clt-thought-pending">—</strong></div>
@@ -6142,10 +6161,70 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         }
         // Disponibiliza o carregamento para applyTab, que vive em outro escopo.
         u.__cltThoughtLoad = cltThoughtLoad;
+        brainOverview().catch(e => { if (brainStatus) brainStatus.textContent = '⚠ Núcleo indisponível: ' + String(e.message || e); });
 
         const cltThoughtRefresh = $('ink-clt-thought-refresh');
         const cltThoughtGenerate = $('ink-clt-thought-generate');
         const cltThoughtSave = $('ink-clt-thought-save');
+
+        // Núcleo central: objetivos persistentes, visão geral e planejamento contextual.
+        const brainStatus = $('ink-brain-core-status');
+        const brainObjectives = $('ink-brain-objective-list');
+        const brainOverview = async () => {
+            const data = await cltThoughtRequest({ action: 'brain_overview' });
+            const stats = data.stats || {};
+            const set = (id, value) => { const el = $(id); if (el) el.textContent = String(value ?? 0); };
+            set('ink-brain-memory-count', stats.memorias);
+            set('ink-brain-lesson-count', stats.aprendizados);
+            set('ink-brain-objective-count', stats.objetivos_ativos);
+            set('ink-brain-plan-count', stats.planos);
+            if (brainObjectives) {
+                brainObjectives.replaceChildren();
+                (data.objetivos || []).forEach(item => {
+                    const row = cltThoughtElement('div', 'clt-thought-card');
+                    row.appendChild(cltThoughtElement('strong', '', item.objetivo));
+                    row.appendChild(cltThoughtElement('div', 'clt-thought-meta', 'Status: ' + item.status + ' · ' + cltThoughtDate(item.updated_at)));
+                    if (item.status === 'ativo') {
+                        const done = cltThoughtElement('button', 'clt-thought-approve', '✓ Concluir objetivo');
+                        done.type = 'button';
+                        done.addEventListener('click', async () => {
+                            done.disabled = true;
+                            try { await cltThoughtRequest({ action: 'brain_objective_update', id: Number(item.id), status: 'concluido' }); await brainOverview(); }
+                            catch (e) { if (brainStatus) brainStatus.textContent = '⚠ ' + String(e.message || e); done.disabled = false; }
+                        });
+                        row.appendChild(done);
+                    }
+                    brainObjectives.appendChild(row);
+                });
+                if (!brainObjectives.childElementCount) brainObjectives.appendChild(cltThoughtElement('div','ia-statbox','Nenhum objetivo registrado ainda.'));
+            }
+            if (brainStatus) brainStatus.textContent = '☁ Núcleo sincronizado com a memória persistente.';
+        };
+        const brainAdd = $('ink-brain-objective-add');
+        if (brainAdd) brainAdd.addEventListener('click', async () => {
+            const field = $('ink-brain-objective');
+            const objective = String(field?.value || '').trim();
+            if (!objective) { if (brainStatus) brainStatus.textContent = 'Digite um objetivo antes de registrar.'; return; }
+            brainAdd.disabled = true;
+            try { await cltThoughtRequest({ action: 'brain_objective_add', objective }); field.value = ''; await brainOverview(); }
+            catch (e) { if (brainStatus) brainStatus.textContent = '⚠ ' + String(e.message || e); }
+            finally { brainAdd.disabled = false; }
+        });
+        const brainPlan = $('ink-brain-plan-run');
+        if (brainPlan) brainPlan.addEventListener('click', async () => {
+            const field = $('ink-brain-plan-input'), output = $('ink-brain-plan-result');
+            const objective = String(field?.value || '').trim();
+            if (!objective) { if (brainStatus) brainStatus.textContent = 'Descreva o que deseja analisar.'; return; }
+            brainPlan.disabled = true; brainPlan.textContent = '🧠 Analisando memória e contexto...';
+            if (brainStatus) brainStatus.textContent = 'Consultando memórias, aprendizados e objetivos...';
+            try {
+                const result = await cltThoughtRequest({ action: 'brain_plan', objective, context: 'Integração Ink Leitor / Caixa de Pensamentos.' });
+                if (output) { output.hidden = false; output.textContent = result.plano || 'Plano não retornado.'; }
+                if (brainStatus) brainStatus.textContent = '✓ Plano salvo no histórico. Nenhum código foi alterado ou publicado.';
+                await brainOverview();
+            } catch (e) { if (brainStatus) brainStatus.textContent = '⚠ Falha no planejamento: ' + String(e.message || e); }
+            finally { brainPlan.disabled = false; brainPlan.textContent = '🧠 Analisar e criar plano'; }
+        });
 
         if (cltThoughtRefresh) cltThoughtRefresh.onclick = () => cltThoughtLoad();
         if (cltThoughtGenerate) cltThoughtGenerate.onclick = async () => {
