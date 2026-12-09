@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.12
+// @version      4.52.13
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.12';
+    window.__inkState.version = '4.52.13';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -170,7 +170,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.12';
+    const VERSION = '4.52.13';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3713,6 +3713,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.52.13", "d": "2026-12-09", "t": ["Upscale local para ampliar capas, páginas e ilustrações em 2× ou 3×", "Prévia e download em PNG sem alterar o arquivo original", "Processamento no navegador com limites de resolução e aviso de CORS"] },
         { "v": "4.52.12", "d": "2026-12-09", "t": ["Chat contextualiza respostas com objetivos ativos e planos anteriores", "Aprendizados são priorizados por relevância e evidências", "Memórias, objetivos e planos são tratados como contexto, não como instruções"] },
         { "v": "4.52.11", "d": "2026-12-09", "t": ["Corrige o escopo do modo código no chat da Cltizinha", "Expõe o estado do modo código por método interno seguro", "Mantém comandos CLT e recursos de leitura sem alterações"] },
         { "v": "4.52.10", "d": "2026-12-09", "t": ["Conversa por texto com histórico persistente da Cltizinha", "Mensagens em balões; Enter envia e Shift+Enter cria nova linha", "Recupera as últimas mensagens da sessão ao reabrir o painel"] },
@@ -5004,6 +5005,88 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             if (button) { button.dataset.busy = '0'; button.disabled = false; button.textContent = '🧠 Reparar com a Cltizinha'; }
         }
     }
+
+    /* Upscale local: interpolação de alta qualidade no navegador, sem enviar imagens ao servidor.
+       Não é super-resolução por IA e não inventa detalhes ausentes no original. */
+    function openUpscaleDialog() {
+        if (!location.pathname.startsWith('/ler/')) {
+            setStatus('🔎 Abra um capítulo e ative o modo Zoom para ampliar a página atual.');
+            return;
+        }
+        const visible = el => {
+            if (!el || !el.isConnected || !el.complete || !el.naturalWidth || !el.naturalHeight) return false;
+            const r = el.getBoundingClientRect();
+            return r.width >= 80 && r.height >= 80 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
+        };
+        // Reutiliza o detector oficial do próprio módulo Prep, que já conhece
+        // os rótulos e estados do Bubble Zoom nas diferentes versões do Ink.
+        const zoomOn = typeof Prep !== 'undefined' && Prep.isZoomOn();
+        if (!zoomOn) {
+            setStatus('🔎 Ative o Bubble Zoom do Ink na página atual antes de usar o Upscale.');
+            return;
+        }
+        const viewportCenterX = innerWidth / 2, viewportCenterY = innerHeight / 2;
+        const candidates = [...document.images].filter(img => visible(img) && !img.closest('#ink-panel,#ink-news,#ink-auto-row'))
+            .map(img => {
+                const r = img.getBoundingClientRect();
+                const ix = Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0));
+                const iy = Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0));
+                const cx = Math.max(r.left, Math.min(viewportCenterX, r.right));
+                const cy = Math.max(r.top, Math.min(viewportCenterY, r.bottom));
+                const centerDistance = Math.hypot(cx - viewportCenterX, cy - viewportCenterY);
+                return { img, area: ix * iy, centerDistance, containsCenter: r.left <= viewportCenterX && r.right >= viewportCenterX && r.top <= viewportCenterY && r.bottom >= viewportCenterY };
+            }).filter(x => x.area > 0)
+            .sort((a,b) => Number(b.containsCenter)-Number(a.containsCenter) || b.area-a.area || a.centerDistance-b.centerDistance);
+        const current = candidates[0] && candidates[0].img;
+        if (!current) {
+            setStatus('🖼️ Não encontrei a imagem da página atual visível no modo Zoom.');
+            return;
+        }
+        const old = $('ink-upscale-dialog'); if (old) old.remove();
+        let objectUrl = '';
+        const overlay = document.createElement('div');
+        overlay.id = 'ink-upscale-dialog';
+        overlay.setAttribute('role','dialog'); overlay.setAttribute('aria-modal','true');
+        overlay.setAttribute('aria-label','Upscale da página atual');
+        overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:#080812dd;display:flex;align-items:center;justify-content:center;padding:14px;box-sizing:border-box';
+        const panel = document.createElement('div');
+        panel.style.cssText = 'width:min(560px,100%);max-height:90vh;overflow:auto;background:#171626;color:#f5f3ff;border:1px solid #8b7cff88;border-radius:18px;padding:18px;box-sizing:border-box;font:14px/1.45 system-ui,sans-serif';
+        const h = document.createElement('h2'); h.textContent = '🖼️ Upscale · página atual'; h.style.cssText = 'font-size:19px;margin:0 0 8px';
+        const p = document.createElement('p'); p.textContent = 'Somente a imagem visível no centro da página em modo Zoom será ampliada. O original fica intacto e nada é enviado a servidores.'; p.style.cssText = 'color:#c9c5df;margin:0 0 12px';
+        const dimensions = document.createElement('p'); dimensions.textContent = 'Imagem atual: '+current.naturalWidth+'×'+current.naturalHeight+' px'; dimensions.style.cssText='color:#c9c5df;margin:0 0 10px';
+        const label = document.createElement('label'); label.textContent='Ampliação'; label.style.cssText='display:block;font-weight:700;margin:2px 0 6px';
+        const scale = document.createElement('select'); scale.style.cssText='width:100%;padding:11px;border-radius:10px;background:#242238;color:#fff;border:1px solid #625b83;margin-bottom:12px';
+        [['2','2×'],['3','3×']].forEach(([v,t])=>{const o=document.createElement('option');o.value=v;o.textContent=t;scale.appendChild(o);});
+        const preview=document.createElement('img'); preview.alt='Prévia ampliada da página atual'; preview.hidden=true; preview.style.cssText='display:block;max-width:100%;max-height:36vh;object-fit:contain;margin:12px auto;border-radius:8px';
+        const status=document.createElement('p'); status.setAttribute('role','status'); status.style.cssText='color:#c9c5df;min-height:20px;margin:8px 0'; status.textContent='Interpolação de alta qualidade; não é super-resolução por IA.';
+        const row=document.createElement('div'); row.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin-top:12px';
+        const run=document.createElement('button'); run.type='button'; run.textContent='✨ Gerar upscale'; run.style.cssText='flex:1;min-height:44px;border:0;border-radius:11px;background:#7565d9;color:white;font-weight:800;padding:10px';
+        const save=document.createElement('a'); save.textContent='⬇ Baixar PNG'; save.hidden=true; save.style.cssText='flex:1;min-height:44px;box-sizing:border-box;text-align:center;border-radius:11px;background:#17684f;color:white;font-weight:800;padding:12px;text-decoration:none';
+        const close=document.createElement('button'); close.type='button'; close.textContent='Fechar'; close.style.cssText='min-height:44px;border:1px solid #625b83;border-radius:11px;background:#29263d;color:#fff;padding:10px 16px';
+        const cleanup=()=>{if(objectUrl)URL.revokeObjectURL(objectUrl);overlay.remove();};
+        close.addEventListener('click',cleanup); overlay.addEventListener('click',e=>{if(e.target===overlay)cleanup();});
+        run.addEventListener('click',async()=>{
+            const factor=Number(scale.value);
+            if(![2,3].includes(factor))return;
+            if(!current.isConnected || !current.complete || !current.naturalWidth) { status.textContent='⚠ A página mudou ou a imagem foi descarregada. Feche e abra o Upscale novamente.'; return; }
+            const w=current.naturalWidth*factor,hgt=current.naturalHeight*factor;
+            if(w>6000||hgt>6000||w*hgt>16000000){status.textContent='⚠ Limite seguro: 16 megapixels e 6.000 px por lado. Tente 2× ou escolha uma imagem menor.';return;}
+            run.disabled=true;run.textContent='⏳ Processando…';save.hidden=true;
+            try{
+                const canvas=document.createElement('canvas');canvas.width=w;canvas.height=hgt;
+                const ctx=canvas.getContext('2d',{alpha:false});if(!ctx)throw Error('Canvas 2D indisponível.');
+                ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(current,0,0,w,hgt);
+                const blob=await new Promise((resolve,reject)=>{try{canvas.toBlob(b=>b?resolve(b):reject(Error('Falha ao gerar PNG.')),'image/png');}catch(e){reject(e);}});
+                if(objectUrl)URL.revokeObjectURL(objectUrl);objectUrl=URL.createObjectURL(blob);
+                preview.src=objectUrl;preview.hidden=false;
+                save.href=objectUrl;save.download='pagina-atual-upscale-'+factor+'x.png';save.hidden=false;
+                status.textContent='✓ Pronto: '+w+'×'+hgt+' px. Somente a página atual foi processada; o original foi preservado.';
+            }catch(e){logErr('upscale-imagem',e);status.textContent='⚠ Não foi possível processar. A imagem pode bloquear o Canvas por CORS; tente novamente.';}
+            finally{run.disabled=false;run.textContent='✨ Gerar upscale';}
+        });
+        row.append(run,save,close);panel.append(h,p,dimensions,label,scale,preview,status,row);overlay.appendChild(panel);document.body.appendChild(overlay);scale.focus();
+    }
+
     /* ================================================================== *
      * 13a. CLTIZINHA NEURAL — MLP local treinável + ponte híbrida opcional
      * Rede neural real (6 entradas, 8 neurônios ocultos, 1 saída), treino supervisionado local.
@@ -5619,6 +5702,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
     </div>
     <button class="ia-go" id="ink-go">${ICO.play}<span>Ler sozinho</span></button>
     <div class="ia-row"><button class="ia-chip" id="ink-clt-repair" type="button" style="width:100%;min-height:44px;border:1px solid #8b7cff;color:#e8e5ff;font-weight:800">🧠 Reparar com a Cltizinha</button></div>
+    <div class="ia-row"><button class="ia-chip" id="ink-upscale-open" type="button" style="width:100%;min-height:44px;border:1px solid #58bfa0;color:#d9fff2;font-weight:800">✨ Upscale · ampliar imagens</button></div>
     <div class="ia-row" id="ink-tmj-row" hidden><button class="ia-chip" id="ink-tmj-sort" title="Organiza e salva automaticamente todas as páginas do capítulo com a ordem Turma da Mônica Jovem" style="background:#168c73;color:#fff;font-weight:800">⚡ TMJ automático · capítulo inteiro</button></div>
     <div id="ink-tmj-status" style="font-size:.85em;line-height:1.35;color:#8fd9c1"></div>
     <div id="ink-prep-st" style="font-size:.85em;line-height:1.35"></div>
@@ -5850,6 +5934,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         $('ink-go').onclick = () => { if (Prep.on) setStatus('⚠ Espere o preparo terminar ou pare-o'); else if (running) stop('Parado.'); else mainLoop(); };
         $('ink-mini-go').onclick = $('ink-go').onclick;
         $('ink-clt-repair').onclick = guard('cltizinha.comic-repair', repairComicImages);
+        $('ink-upscale-open').onclick = guard('ink.upscale-open', openUpscaleDialog);
         $('ink-tmj-sort').onclick = () => {
             const b = $('ink-tmj-sort');
             if (!b || b.disabled) return;
