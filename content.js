@@ -2532,36 +2532,24 @@
         if (cfg.autoMin && !cfg.min) {
             cfg.min = true; saveCfg(); applyMin();
         }
-        let stuck = 0, endFails = 0;
+        let stuck = 0;
         visited.clear();
         try { Cltizinha.begin(); } catch (e) { }
         try {
             while (alive(id)) {
-                if (cfg.auto) {
-                    const eb = findEndBtn();
-                    if (eb) {
-                        setStatus('✓ Fim do capítulo. Próximo…');
-                        if (await nextChapter(id, eb)) { stuck = 0; endFails = 0; continue; }
-                        if (!alive(id)) break;
-                        if (++endFails >= 3) { finish('✓ Fim, mas "Próxima" não respondeu.'); return; }
-                        await sleep(1000); continue;
-                    }
+                if (findEndBtn()) {
+                    finish('✓ Fim do capítulo. Leitura pausada; aguardando você.');
+                    return;
                 }
                 if (!cfg.voice && !smoothOff) {
                     const r = await smoothRun(id);
                     if (!alive(id)) break;
                     if (r === 'cont') continue;
                     if (r === 'end') {
-                        for (let i = 0; i < 15 && alive(id) && !(cfg.auto && findEndBtn()); i++) await sleep(200);
+                        for (let i = 0; i < 15 && alive(id) && !findEndBtn(); i++) await sleep(200);
                         if (!alive(id)) break;
-                        if (cfg.auto && findEndBtn()) continue;
-                        if (cfg.auto) {
-                            setStatus('✓ Fim. Próximo…');
-                            if (await nextChapter(id)) { stuck = 0; continue; }
-                            if (!alive(id)) break;
-                            finish('✓ Fim, mas próximo cap. não encontrado.'); return;
-                        }
-                        finish('✓ Chegou ao fim.'); return;
+                        finish('✓ Fim do capítulo. Leitura pausada; aguardando você.');
+                        return;
                     }
                 }
                 const st = readState();
@@ -2570,7 +2558,10 @@
                 if (cfg.voice) await narrate(st, id);
                 else await humanWait(dwellFor(st), st, id);
                 if (!alive(id)) break;
-                if (cfg.auto && findEndBtn()) continue;
+                if (findEndBtn()) {
+                    finish('✓ Fim do capítulo. Leitura pausada; aguardando você.');
+                    return;
+                }
                 await settle(id);
                 if (!alive(id)) break;
                 await sleep(rnd(30, 140));
@@ -2583,13 +2574,8 @@
                     await sleep(900);
                     if (alive(id) && await advancePage(readState(), true, id)) { try { Cltizinha.ev('page'); } catch (e) { } stuck = 0; continue; }
                     if (!alive(id)) break;
-                    if (cfg.auto) {
-                        setStatus('✓ Fim. Próximo…');
-                        if (await nextChapter(id)) { stuck = 0; continue; }
-                        if (!alive(id)) break;
-                        finish('✓ Fim, mas próximo cap. não encontrado.'); return;
-                    }
-                    finish('✓ Chegou ao fim.'); return;
+                    finish('✓ Fim do capítulo. Leitura pausada; aguardando você.');
+                    return;
                 }
                 // Recuperação gradual ao travar
                 stuck++;
