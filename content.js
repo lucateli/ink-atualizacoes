@@ -6161,7 +6161,6 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         }
         // Disponibiliza o carregamento para applyTab, que vive em outro escopo.
         u.__cltThoughtLoad = cltThoughtLoad;
-        brainOverview().catch(e => { if (brainStatus) brainStatus.textContent = '⚠ Núcleo indisponível: ' + String(e.message || e); });
 
         const cltThoughtRefresh = $('ink-clt-thought-refresh');
         const cltThoughtGenerate = $('ink-clt-thought-generate');
@@ -6226,6 +6225,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
             finally { brainPlan.disabled = false; brainPlan.textContent = '🧠 Analisar e criar plano'; }
         });
 
+        brainOverview().catch(e => { if (brainStatus) brainStatus.textContent = '⚠ Núcleo indisponível: ' + String(e.message || e); });
         if (cltThoughtRefresh) cltThoughtRefresh.onclick = () => cltThoughtLoad();
         if (cltThoughtGenerate) cltThoughtGenerate.onclick = async () => {
             cltThoughtGenerate.disabled = true;
