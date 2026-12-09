@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.13
+// @version      4.52.14
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.13';
+    window.__inkState.version = '4.52.14';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -170,7 +170,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.13';
+    const VERSION = '4.52.14';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3713,7 +3713,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
-        { "v": "4.52.13", "d": "2026-12-09", "t": ["Upscale local para ampliar capas, páginas e ilustrações em 2× ou 3×", "Prévia e download em PNG sem alterar o arquivo original", "Processamento no navegador com limites de resolução e aviso de CORS"] },
+        { "v": "4.52.14", "d": "2026-12-09", "t": ["Upscale aplica a imagem ampliada diretamente no leitor, no Bubble Zoom", "Remove o download de PNG e permite restaurar a imagem original", "Processamento local no navegador, com limites de resolução e aviso de CORS"] },
         { "v": "4.52.12", "d": "2026-12-09", "t": ["Chat contextualiza respostas com objetivos ativos e planos anteriores", "Aprendizados são priorizados por relevância e evidências", "Memórias, objetivos e planos são tratados como contexto, não como instruções"] },
         { "v": "4.52.11", "d": "2026-12-09", "t": ["Corrige o escopo do modo código no chat da Cltizinha", "Expõe o estado do modo código por método interno seguro", "Mantém comandos CLT e recursos de leitura sem alterações"] },
         { "v": "4.52.10", "d": "2026-12-09", "t": ["Conversa por texto com histórico persistente da Cltizinha", "Mensagens em balões; Enter envia e Shift+Enter cria nova linha", "Recupera as últimas mensagens da sessão ao reabrir o painel"] },
@@ -5006,8 +5006,8 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
         }
     }
 
-    /* Upscale local: interpolação de alta qualidade no navegador, sem enviar imagens ao servidor.
-       Não é super-resolução por IA e não inventa detalhes ausentes no original. */
+    /* Upscale local: amplia a imagem do Bubble Zoom e aplica o resultado no próprio leitor.
+       Processamento no navegador; não envia imagens a servidores nem oferece download. */
     function openUpscaleDialog() {
         if (!location.pathname.startsWith('/ler/')) {
             setStatus('🔎 Abra um capítulo e ative o modo Zoom para ampliar a página atual.');
@@ -5018,8 +5018,6 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             const r = el.getBoundingClientRect();
             return r.width >= 80 && r.height >= 80 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
         };
-        // Reutiliza o detector oficial do próprio módulo Prep, que já conhece
-        // os rótulos e estados do Bubble Zoom nas diferentes versões do Ink.
         const zoomOn = typeof Prep !== 'undefined' && Prep.isZoomOn();
         if (!zoomOn) {
             setStatus('🔎 Ative o Bubble Zoom do Ink na página atual antes de usar o Upscale.');
@@ -5043,7 +5041,9 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             return;
         }
         const old = $('ink-upscale-dialog'); if (old) old.remove();
-        let objectUrl = '';
+        const active = window.__inkUpscaleActive;
+        const alreadyApplied = !!(active && active.img === current);
+        let pendingUrl = '';
         const overlay = document.createElement('div');
         overlay.id = 'ink-upscale-dialog';
         overlay.setAttribute('role','dialog'); overlay.setAttribute('aria-modal','true');
@@ -5052,39 +5052,61 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
         const panel = document.createElement('div');
         panel.style.cssText = 'width:min(560px,100%);max-height:90vh;overflow:auto;background:#171626;color:#f5f3ff;border:1px solid #8b7cff88;border-radius:18px;padding:18px;box-sizing:border-box;font:14px/1.45 system-ui,sans-serif';
         const h = document.createElement('h2'); h.textContent = '🖼️ Upscale · página atual'; h.style.cssText = 'font-size:19px;margin:0 0 8px';
-        const p = document.createElement('p'); p.textContent = 'Somente a imagem visível no centro da página em modo Zoom será ampliada. O original fica intacto e nada é enviado a servidores.'; p.style.cssText = 'color:#c9c5df;margin:0 0 12px';
+        const p = document.createElement('p'); p.textContent = 'A imagem ampliada será aplicada diretamente no leitor, substituindo a imagem atual apenas nesta página. Nada é baixado ou enviado a servidores.'; p.style.cssText = 'color:#c9c5df;margin:0 0 12px';
         const dimensions = document.createElement('p'); dimensions.textContent = 'Imagem atual: '+current.naturalWidth+'×'+current.naturalHeight+' px'; dimensions.style.cssText='color:#c9c5df;margin:0 0 10px';
         const label = document.createElement('label'); label.textContent='Ampliação'; label.style.cssText='display:block;font-weight:700;margin:2px 0 6px';
         const scale = document.createElement('select'); scale.style.cssText='width:100%;padding:11px;border-radius:10px;background:#242238;color:#fff;border:1px solid #625b83;margin-bottom:12px';
         [['2','2×'],['3','3×']].forEach(([v,t])=>{const o=document.createElement('option');o.value=v;o.textContent=t;scale.appendChild(o);});
-        const preview=document.createElement('img'); preview.alt='Prévia ampliada da página atual'; preview.hidden=true; preview.style.cssText='display:block;max-width:100%;max-height:36vh;object-fit:contain;margin:12px auto;border-radius:8px';
-        const status=document.createElement('p'); status.setAttribute('role','status'); status.style.cssText='color:#c9c5df;min-height:20px;margin:8px 0'; status.textContent='Interpolação de alta qualidade; não é super-resolução por IA.';
+        const status=document.createElement('p'); status.setAttribute('role','status'); status.style.cssText='color:#c9c5df;min-height:20px;margin:8px 0'; status.textContent=alreadyApplied?'Esta imagem já está ampliada. Você pode restaurar o original.':'Interpolação de alta qualidade; não é super-resolução por IA.';
         const row=document.createElement('div'); row.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin-top:12px';
-        const run=document.createElement('button'); run.type='button'; run.textContent='✨ Gerar upscale'; run.style.cssText='flex:1;min-height:44px;border:0;border-radius:11px;background:#7565d9;color:white;font-weight:800;padding:10px';
-        const save=document.createElement('a'); save.textContent='⬇ Baixar PNG'; save.hidden=true; save.style.cssText='flex:1;min-height:44px;box-sizing:border-box;text-align:center;border-radius:11px;background:#17684f;color:white;font-weight:800;padding:12px;text-decoration:none';
+        const run=document.createElement('button'); run.type='button'; run.textContent=alreadyApplied?'Já ampliada':'✨ Ampliar e aplicar no leitor'; run.disabled=alreadyApplied; run.style.cssText='flex:2;min-height:44px;border:0;border-radius:11px;background:#7565d9;color:white;font-weight:800;padding:10px';
+        const restore=document.createElement('button'); restore.type='button'; restore.textContent='↩ Restaurar original'; restore.hidden=!(active && active.img===current); restore.style.cssText='flex:1;min-height:44px;border:1px solid #625b83;border-radius:11px;background:#29263d;color:#fff;padding:10px';
         const close=document.createElement('button'); close.type='button'; close.textContent='Fechar'; close.style.cssText='min-height:44px;border:1px solid #625b83;border-radius:11px;background:#29263d;color:#fff;padding:10px 16px';
-        const cleanup=()=>{if(objectUrl)URL.revokeObjectURL(objectUrl);overlay.remove();};
+        const cleanup=()=>{if(pendingUrl)URL.revokeObjectURL(pendingUrl);overlay.remove();};
         close.addEventListener('click',cleanup); overlay.addEventListener('click',e=>{if(e.target===overlay)cleanup();});
+        restore.addEventListener('click',()=>{
+            const state=window.__inkUpscaleActive;
+            if(!state || state.img!==current)return;
+            if(state.src===null)current.removeAttribute('src');else current.setAttribute('src',state.src);
+            if(state.srcset===null)current.removeAttribute('srcset');else current.setAttribute('srcset',state.srcset);
+            if(state.sizes===null)current.removeAttribute('sizes');else current.setAttribute('sizes',state.sizes);
+            state.sources.forEach(x=>{if(x.srcset===null)x.el.removeAttribute('srcset');else x.el.setAttribute('srcset',x.srcset);});
+            URL.revokeObjectURL(state.url);
+            window.__inkUpscaleActive=null;
+            status.textContent='✓ Imagem original restaurada no leitor.';
+            restore.hidden=true;run.disabled=false;run.textContent='✨ Ampliar e aplicar no leitor';
+            dimensions.textContent='Imagem original: '+current.naturalWidth+'×'+current.naturalHeight+' px';
+        });
         run.addEventListener('click',async()=>{
             const factor=Number(scale.value);
             if(![2,3].includes(factor))return;
             if(!current.isConnected || !current.complete || !current.naturalWidth) { status.textContent='⚠ A página mudou ou a imagem foi descarregada. Feche e abra o Upscale novamente.'; return; }
             const w=current.naturalWidth*factor,hgt=current.naturalHeight*factor;
             if(w>6000||hgt>6000||w*hgt>16000000){status.textContent='⚠ Limite seguro: 16 megapixels e 6.000 px por lado. Tente 2× ou escolha uma imagem menor.';return;}
-            run.disabled=true;run.textContent='⏳ Processando…';save.hidden=true;
+            run.disabled=true;run.textContent='⏳ Ampliando…';
             try{
                 const canvas=document.createElement('canvas');canvas.width=w;canvas.height=hgt;
                 const ctx=canvas.getContext('2d',{alpha:false});if(!ctx)throw Error('Canvas 2D indisponível.');
                 ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(current,0,0,w,hgt);
-                const blob=await new Promise((resolve,reject)=>{try{canvas.toBlob(b=>b?resolve(b):reject(Error('Falha ao gerar PNG.')),'image/png');}catch(e){reject(e);}});
-                if(objectUrl)URL.revokeObjectURL(objectUrl);objectUrl=URL.createObjectURL(blob);
-                preview.src=objectUrl;preview.hidden=false;
-                save.href=objectUrl;save.download='pagina-atual-upscale-'+factor+'x.png';save.hidden=false;
-                status.textContent='✓ Pronto: '+w+'×'+hgt+' px. Somente a página atual foi processada; o original foi preservado.';
-            }catch(e){logErr('upscale-imagem',e);status.textContent='⚠ Não foi possível processar. A imagem pode bloquear o Canvas por CORS; tente novamente.';}
-            finally{run.disabled=false;run.textContent='✨ Gerar upscale';}
+                const blob=await new Promise((resolve,reject)=>{try{canvas.toBlob(b=>b?resolve(b):reject(Error('Falha ao gerar imagem.')),'image/png');}catch(e){reject(e);}});
+                pendingUrl=URL.createObjectURL(blob);
+                const previous=window.__inkUpscaleActive;
+                if(previous){URL.revokeObjectURL(previous.url);}
+                const picture=current.closest('picture');
+                const sources=picture?[...picture.querySelectorAll('source')].map(el=>({el,srcset:el.getAttribute('srcset')})):[];
+                const state={img:current,src:current.getAttribute('src'),srcset:current.getAttribute('srcset'),sizes:current.getAttribute('sizes'),sources,url:pendingUrl};
+                window.__inkUpscaleActive=state;
+                if(picture)sources.forEach(x=>x.el.removeAttribute('srcset'));
+                current.removeAttribute('srcset');current.removeAttribute('sizes');
+                current.src=pendingUrl;
+                pendingUrl='';
+                restore.hidden=false;
+                dimensions.textContent='Imagem ampliada: '+w+'×'+hgt+' px';
+                status.textContent='✓ Upscale aplicado diretamente no leitor. A imagem original pode ser restaurada por este painel.';
+                run.textContent='✓ Aplicado no leitor';run.disabled=true;
+            }catch(e){logErr('upscale-imagem',e);status.textContent='⚠ Não foi possível ampliar. A imagem pode bloquear o Canvas por CORS; tente novamente.';run.disabled=false;run.textContent='✨ Ampliar e aplicar no leitor';}
         });
-        row.append(run,save,close);panel.append(h,p,dimensions,label,scale,preview,status,row);overlay.appendChild(panel);document.body.appendChild(overlay);scale.focus();
+        row.append(run,restore,close);panel.append(h,p,dimensions,label,scale,status,row);overlay.appendChild(panel);document.body.appendChild(overlay);scale.focus();
     }
 
     /* ================================================================== *
