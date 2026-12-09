@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.51.6
+// @version      4.51.7
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.51.6';
+    const VERSION = '4.51.7';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3573,6 +3573,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.51.7", "d": "2026-12-08", "t": ["Corrige a troca para a aba Pensamentos usando referência local da função de carregamento", "Atualização de versão para que o atualizador reconheça e ofereça a correção publicada no GitHub"] },
         { "v": "4.48.0", "d": "2026-12-08", "t": ["Análise contextual do formato da obra e da provável direção de leitura", "Avalia proporções das imagens, páginas duplas, tiras verticais e formatos mistos", "Relatório explica evidências e níveis de confiança sem tratar suspeitas como defeitos"] },
         { "v": "4.47.0", "d": "2026-12-08", "t": ["Botão da Cltizinha percorre o capítulo página por página", "Reinicia do começo e retorna à primeira página ao terminar", "Mantém diagnóstico de imagens e reparo automático"] },
         { "v": "4.46.0", "d": "2026-12-08", "t": ["Deixa um único botão de reparo da Cltizinha no painel", "Remove os botões Preparar capítulo e Recuperar leitura da interface", "Mantém o preparo automático, o reparo automático e o Bubble Zoom"] },
