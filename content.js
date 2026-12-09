@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.16
+// @version      4.52.17
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.16';
+    window.__inkState.version = '4.52.17';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -170,7 +170,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.16';
+    const VERSION = '4.52.17';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -1014,7 +1014,7 @@
         // TMJ: leitura ocidental (esquerda→direita, cima→baixo).
         // Aceita alturas diferentes na mesma faixa, mas mantém balões empilhados
         // na mesma coluna em ordem vertical.
-        function orderTMJBoxes(pts, tuning = 1) {
+        function orderTMJBoxes(pts, tuning = 1, direction = 1) {
             if (pts.length <= 1) return pts.map(p => p.el);
             const EPS = 1e-6;
             const heights = pts.map(p => Math.max(EPS, p.bx.b - p.bx.t)).sort((a, b) => a - b);
@@ -1061,7 +1061,7 @@
 
             rows.sort((a, b) => a.t - b.t || a.cy - b.cy);
             return rows.flatMap(row => row.items.slice().sort((a, b) =>
-                a.bx.l - b.bx.l || a.bx.t - b.bx.t
+                direction * (((a.bx.l + a.bx.r) / 2) - ((b.bx.l + b.bx.r) / 2)) || a.bx.t - b.bx.t
             )).map(p => p.el);
         }
 
@@ -1111,10 +1111,15 @@
             }
         }
 
-        // HQ genérica e mangá tradicional mantêm seus algoritmos/direções atuais.
-        // TMJ usa uma ordenação própria, sempre da esquerda para a direita.
+        // TMJ e mangá usam agrupamento por faixas com teste de estabilidade.
+        // Mangá tradicional inverte o eixo horizontal (direita→esquerda).
+        function orderMangaBoxes(pts, tuning = 1) {
+            return orderTMJBoxes(pts, tuning, -1);
+        }
+
         function orderBoxes(pts, mode) {
             if (mode === 'tmj') return orderTMJBoxes(pts);
+            if (mode === 'manga') return orderMangaBoxes(pts);
             if (pts.length <= 1) return pts.map(p => p.el);
 
             // HQ ocidental: agrupa por faixas usando os próprios balões como
@@ -1294,6 +1299,17 @@
                     }
                 }
                 if (!preview && cfg.tmjOcrAssist && !lastAnalysis.learned) lastAnalysis.ocr = await ocrHints(pts);
+            } else if (mode === 'manga') {
+                const valid = pts.every(p => p.bx && [p.bx.l, p.bx.t, p.bx.r, p.bx.b].every(Number.isFinite) && p.bx.r > p.bx.l && p.bx.b > p.bx.t);
+                const tight = orderMangaBoxes(pts, 0.90), loose = orderMangaBoxes(pts, 1.10);
+                const match = other => other.reduce((n, el, i) => n + (sorted[i] === el ? 1 : 0), 0) / Math.max(1, sorted.length);
+                const stability = (match(tight) + match(loose)) / 2;
+                lastAnalysis = { mode, confidence: valid ? stability : 0, stability, count: tiles.length, learned: false, ocr: null,
+                    reason: !valid ? 'caixas geométricas inválidas' : stability < 0.82 ? 'ordem geométrica ambígua' : 'ordem geométrica estável' };
+                if ((!valid || stability < 0.82) && !preview && cfg.mangaReviewAmbiguous !== false) {
+                    say('⚠ A página de mangá permite mais de uma ordem geométrica. Não movi os balões; confira a prévia ou ajuste manualmente antes de salvar.');
+                    return false;
+                }
             } else {
                 lastAnalysis = { mode, confidence: 1, stability: 1, count: tiles.length, learned: false, ocr: null, reason: 'ordenação padrão' };
             }
@@ -3745,7 +3761,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
-        { "v": "4.52.16", "d": "2026-12-09", "t": ["Corrige a ordem de leitura no modo Mangá: direita para esquerda", "Mantém balões empilhados em ordem vertical", "HQ ocidental continua da esquerda para a direita"] },
+        { "v": "4.52.17", "d": "2026-12-09", "t": ["Melhora a ordenação de balões no modo Mangá com agrupamento por faixas", "Compara variações geométricas e bloqueia movimentação quando a ordem é ambígua", "Mantém a leitura japonesa da direita para a esquerda e a HQ ocidental da esquerda para a direita"] },
         { "v": "4.52.15", "d": "2026-12-09", "t": ["Verificação de atualização consulta primeiro um manifesto JSON pequeno", "Só baixa o content.js completo quando há uma versão nova", "Fallback para o método antigo se o manifesto estiver indisponível; instalação continua manual"] },
         { "v": "4.52.14", "d": "2026-12-09", "t": ["Upscale aplica a imagem ampliada diretamente no leitor, no Bubble Zoom", "Remove o download de PNG e permite restaurar a imagem original", "Processamento local no navegador, com limites de resolução e aviso de CORS"] },
         { "v": "4.52.12", "d": "2026-12-09", "t": ["Chat contextualiza respostas com objetivos ativos e planos anteriores", "Aprendizados são priorizados por relevância e evidências", "Memórias, objetivos e planos são tratados como contexto, não como instruções"] },
