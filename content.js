@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.2
+// @version      4.52.3
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.2';
+    window.__inkState.version = '4.52.3';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.52.2';
+    const VERSION = '4.52.3';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -4598,11 +4598,14 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
         }
         const reset = () => { B = fresh(); problems = []; S = null; log('Aprendizado reiniciado por você.'); save(); paint(); };
         try { analyze(true); } catch (e) { logErr('cltizinha.analyze', e); }
+        let cltCodeMode = false;
         const command = raw => {
             const q = String(raw || '').trim().toLocaleLowerCase('pt-BR').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
             if (!q) return 'Digite um comando. Escreva "ajuda" para ver os comandos.';
+            if (/^clt$/.test(q)) { cltCodeMode = true; return '💻 Modo código da Cltizinha ativado. Envie sua tarefa ou trecho de código. Vou priorizar análise e correções, sem publicar alterações.'; }
+            if (/^clt\s+(sair|off|desativar)$/.test(q)) { cltCodeMode = false; return 'Modo código desativado. Voltei ao modo normal.'; }
             if (/^(ajuda|help|comandos|\?)$/.test(q))
-                return 'Comandos locais: ajuda · status · analisar · relatorio · versao. Perguntas livres são enviadas à IA da Cltizinha.';
+                return 'Comandos locais: ajuda · status · analisar · relatorio · versao · CLT (ativar modo código) · CLT sair. No modo código, perguntas seguintes priorizam análise, correção e explicação do código; não publicam alterações.';
             if (/^(status|como esta|situacao)$/.test(q)) {
                 const st = window.__inkState || {};
                 return 'Ink ' + VERSION + ' · leitura automática: ' + (st.running ? 'em execução' : 'parada') +
@@ -6132,7 +6135,8 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                 } else {
                     cltCommandResult.textContent = '🧠 Cltizinha está reunindo o diagnóstico e os trechos do código...';
                     const context = await cltizinhaBuildContext(value);
-                    const message = (value.slice(0, 600) + '\n\n' + context).slice(0, 3800);
+                    const codeModeContext = cltCodeMode ? '\n\nMODO CÓDIGO CLT ATIVO: trate esta solicitação como trabalho de programação no Ink Leitor. Analise o código e proponha correções concretas, explique arquivos e riscos, preserve leitura automática, voz, progresso e parada no fim do capítulo. Não afirme que editou, testou, publicou ou implantou nada; não solicite nem exponha segredos. A publicação continua exigindo UPAR e o deploy do Worker exige SS.' : '';
+                    const message = (value.slice(0, 600) + codeModeContext + '\n\n' + context).slice(0, 3800);
                     payload = { message, sessionId: CLT_SESSION_ID };
                 }
                 const response = await fetch(CLTIZINHA_API, {
