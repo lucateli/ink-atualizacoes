@@ -5018,17 +5018,9 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             const r = el.getBoundingClientRect();
             return r.width >= 80 && r.height >= 80 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
         };
-        const zoomControls = [...document.querySelectorAll('button,[role=button],[role=switch]')].filter(b => {
-            if (b.closest('#ink-panel,#ink-news,#ink-auto-row')) return false;
-            const label = [b.textContent,b.getAttribute('aria-label'),b.title,b.getAttribute('data-tooltip'),b.getAttribute('data-tip')].filter(Boolean).join(' ');
-            return /bubble\\s*zoom|zoom\\s*(?:de\\s*)?bal[aã]o/i.test(label);
-        });
-        const zoomOn = zoomControls.some(b => {
-            const label = [b.textContent,b.getAttribute('aria-label'),b.title,b.getAttribute('data-tooltip'),b.getAttribute('data-tip')].filter(Boolean).join(' ');
-            if (/(desligar|desativar|disable|turn off)/i.test(label)) return true;
-            return ['aria-pressed','aria-checked','aria-selected'].some(a => b.getAttribute(a) === 'true') ||
-                /(^|\\s|--|__)(is-)?(active|on|selected|ativo|checked)(\\s|$)/i.test([b.className,b.getAttribute('data-state'),b.getAttribute('data-active')].join(' '));
-        });
+        // Reutiliza o detector oficial do próprio módulo Prep, que já conhece
+        // os rótulos e estados do Bubble Zoom nas diferentes versões do Ink.
+        const zoomOn = typeof Prep !== 'undefined' && Prep.isZoomOn();
         if (!zoomOn) {
             setStatus('🔎 Ative o Bubble Zoom do Ink na página atual antes de usar o Upscale.');
             return;
