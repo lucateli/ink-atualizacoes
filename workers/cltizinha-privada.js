@@ -17,11 +17,13 @@ const GITHUB_BRANCH = "main";
 const GITHUB_FILE = "content.js";
 const MAX_THOUGHTS_PER_24H = 4;
 
+const ORIGEM_WEB_PERMITIDA = "https://www.ink.app.br";
 const headers = {
   "Content-Type": "application/json; charset=utf-8",
-  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Origin": ORIGEM_WEB_PERMITIDA,
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type"
+  "Access-Control-Allow-Headers": "Content-Type",
+  "Vary": "Origin"
 };
 
 function resposta(data, status = 200) {
@@ -38,25 +40,16 @@ function sessionValida(value) {
 
 async function limitarRequisicoes(db, chave, limite = 30) {
   const agora = Date.now();
+  // Uma única escrita atômica evita que requisições simultâneas ultrapassem o limite.
   const row = await db.prepare(
-    "SELECT window_start, request_count FROM rate_limits WHERE user_key = ?"
-  ).bind(chave).first();
+    "INSERT INTO rate_limits (user_key, window_start, request_count) VALUES (?, ?, 1) " +
+    "ON CONFLICT(user_key) DO UPDATE SET " +
+    "window_start = CASE WHEN ? - rate_limits.window_start >= 60000 THEN ? ELSE rate_limits.window_start END, " +
+    "request_count = CASE WHEN ? - rate_limits.window_start >= 60000 THEN 1 ELSE rate_limits.request_count + 1 END " +
+    "RETURNING request_count"
+  ).bind(chave, agora, agora, agora, agora).first();
 
-  if (!row || agora - Number(row.window_start) >= 60000) {
-    await db.prepare(
-      "INSERT INTO rate_limits (user_key, window_start, request_count) VALUES (?, ?, 1) " +
-      "ON CONFLICT(user_key) DO UPDATE SET window_start = excluded.window_start, request_count = 1"
-    ).bind(chave, agora).run();
-    return true;
-  }
-
-  if (Number(row.request_count) >= limite) return false;
-
-  await db.prepare(
-    "UPDATE rate_limits SET request_count = request_count + 1 WHERE user_key = ?"
-  ).bind(chave).run();
-
-  return true;
+  return Number(row?.request_count || 0) <= limite;
 }
 
 const PROVIDERS = {
@@ -761,6 +754,13 @@ export default {
   async fetch(request, env) {
     const ip = request.headers.get("CF-Connecting-IP");
     const requestPath = new URL(request.url).pathname;
+    const origin = request.headers.get("Origin");
+
+    // Navegadores só podem chamar a API a partir do site oficial do Ink.
+    // Clientes sem Origin continuam sujeitos à lista de IPs autorizados.
+    if (origin && origin !== ORIGEM_WEB_PERMITIDA) {
+      return resposta({ erro: "Origem não autorizada." }, 403);
+    }
 
     // Callback OAuth validado por state de uso único no D1, sem depender do IP do navegador.
     if (request.method === "GET" && requestPath === "/google/callback") {
