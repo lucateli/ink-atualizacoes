@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.22
+// @version      4.52.23
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -170,7 +170,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.22';
+    const VERSION = '4.52.23';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3782,7 +3782,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
-        { "v": "4.52.22", "d": "2026-12-09", "t": ["Aumenta o limite do Upscale para 32 megapixels e 8.000 px por lado", "Mantém um teto para reduzir risco de falta de memória no navegador"] },
+        { "v": "4.52.23", "d": "2026-12-09", "t": ["Tenta recarregar imagens com CORS anônimo antes do processamento no Canvas", "Explica quando o servidor da imagem bloqueia o acesso do Canvas"] },
         { "v": "4.52.20", "d": "2026-12-09", "t": ["Corrige o retorno do botão Atualizar: não informa sucesso sem confirmação da extensão", "Se a extensão não responder, apresenta um link de download clicável pelo usuário, sem clique automático bloqueável pelo Edge", "O relatório de diagnóstico inclui status recente e erros JavaScript locais", "Preserva a ordem de leitura de mangás/HQs, o progresso e a parada no fim do capítulo"] },
         { "v": "4.52.19", "d": "2026-12-09", "t": ["Remove exemplo antigo de versão que confundia verificadores desatualizados", "Mantém a comparação ancorada à declaração real no atualizador","Corrige a verificação de versão para ler a declaração real e não o exemplo no comentário inicial","Melhora a ordenação de balões no modo Mangá com agrupamento por faixas", "Compara variações geométricas e bloqueia movimentação quando a ordem é ambígua", "Mantém a leitura japonesa da direita para a esquerda e a HQ ocidental da esquerda para a direita"] },
         { "v": "4.52.15", "d": "2026-12-09", "t": ["Verificação de atualização consulta primeiro um manifesto JSON pequeno", "Só baixa o content.js completo quando há uma versão nova", "Fallback para o método antigo se o manifesto estiver indisponível; instalação continua manual"] },
@@ -5169,7 +5169,27 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             try{
                 const canvas=document.createElement('canvas');canvas.width=w;canvas.height=hgt;
                 const ctx=canvas.getContext('2d',{alpha:false});if(!ctx)throw Error('Canvas 2D indisponível.');
-                ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(current,0,0,w,hgt);
+                ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
+                // Tenta recarregar a mesma imagem com CORS anônimo. Só funciona se o host autorizar.
+                let upscaleSource=current;
+                try {
+                    const corsImage=new Image();
+                    corsImage.crossOrigin='anonymous';
+                    if(current.referrerPolicy)corsImage.referrerPolicy=current.referrerPolicy;
+                    corsImage.src=current.currentSrc||current.src;
+                    await corsImage.decode();
+                    upscaleSource=corsImage;
+                } catch(corsLoadError) {
+                    // Fallback para imagens que não precisam de CORS.
+                }
+                try {
+                    ctx.drawImage(upscaleSource,0,0,w,hgt);
+                } catch(drawError) {
+                    if(drawError && (drawError.name==='SecurityError' || /taint|cross-origin|cross origin/i.test(String(drawError.message||'')))) {
+                        throw Error('O servidor desta página bloqueia o acesso do Canvas (CORS). O Upscale só funciona quando a hospedagem da imagem permite CORS; não é possível contornar isso com segurança pelo userscript.');
+                    }
+                    throw drawError;
+                }
                 const blob=await new Promise((resolve,reject)=>{try{canvas.toBlob(b=>b?resolve(b):reject(Error('Falha ao gerar imagem.')),'image/png');}catch(e){reject(e);}});
                 pendingUrl=URL.createObjectURL(blob);
                 const previous=window.__inkUpscaleActive;
