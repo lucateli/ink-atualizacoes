@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.1
+// @version      4.52.2
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.1';
+    window.__inkState.version = '4.52.2';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.52.1';
+    const VERSION = '4.52.2';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -5313,6 +5313,35 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
       #ink-body [data-pane="thoughts"] .clt-thought-learn{border:1px solid #8b86d888;border-radius:9px;background:#28244d;color:#eeeaff;padding:8px 12px;font-weight:750;cursor:pointer}
       #ink-body [data-pane="thoughts"] .clt-thought-approve:disabled,#ink-body [data-pane="thoughts"] .clt-thought-learn:disabled{opacity:.65;cursor:default}
       @media(max-width:360px){#ink-body [data-pane="thoughts"] .clt-thought-actions>*{flex:1 1 100%}}
+
+      /* Nova interface da Caixa de Pensamentos — 4.52.2 */
+      #ink-body [data-pane="thoughts"]{padding:14px 12px 24px;}
+      #ink-body [data-pane="thoughts"] .clt-thought-hero{position:relative;overflow:hidden;padding:20px 17px;border:1px solid #9287ff55;border-radius:20px;background:radial-gradient(ellipse at 92% 0%,#7464e955,transparent 48%),linear-gradient(135deg,#28264a,#171b2e 72%);box-shadow:0 12px 30px #05071155;margin-bottom:13px}
+      #ink-body [data-pane="thoughts"] .clt-thought-kicker{font-size:10px;letter-spacing:1.5px;font-weight:850;color:#bcb4ff}
+      #ink-body [data-pane="thoughts"] .clt-thought-title{font-size:22px;line-height:1.2;font-weight:900;color:#fff;margin:8px 0}
+      #ink-body [data-pane="thoughts"] .clt-thought-copy{font-size:12px;line-height:1.55;color:#d2d4e8;max-width:620px}
+      #ink-body [data-pane="thoughts"] .clt-thought-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:12px 0}
+      #ink-body [data-pane="thoughts"] .clt-thought-stat{border:1px solid #9188ff44;border-radius:14px;padding:12px;background:linear-gradient(145deg,#252943,#191d30)}
+      #ink-body [data-pane="thoughts"] .clt-thought-stat small{font-size:10px;letter-spacing:.5px}
+      #ink-body [data-pane="thoughts"] .clt-thought-stat strong{font-size:24px}
+      #ink-body [data-pane="thoughts"] .clt-thought-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}
+      #ink-body [data-pane="thoughts"] .clt-thought-actions button,#ink-body [data-pane="thoughts"] .clt-thought-compose button{min-height:42px;border-radius:11px;font-weight:800}
+      #ink-body [data-pane="thoughts"] .clt-thought-compose{border:1px solid #8d82ff66;border-radius:17px;padding:14px;background:linear-gradient(145deg,#222641,#171b2d);box-shadow:0 8px 20px #05071133}
+      #ink-body [data-pane="thoughts"] .clt-thought-list{gap:12px;margin:12px 0}
+      #ink-body [data-pane="thoughts"] .clt-thought-card{padding:15px;border-radius:17px;border:1px solid #858bb355;background:linear-gradient(145deg,#242943,#171b2d);box-shadow:0 7px 18px #05071130}
+      #ink-body [data-pane="thoughts"] .clt-thought-card h3{font-size:16px;margin:10px 0 8px}
+      #ink-body [data-pane="thoughts"] .clt-thought-card p{font-size:13px;line-height:1.6}
+      #ink-body [data-pane="thoughts"] .clt-thought-chip{font-size:10px;padding:5px 9px;background:#8276ff18}
+      #ink-body [data-pane="thoughts"] .clt-thought-meta{font-size:11px;padding-top:8px;border-top:1px solid #ffffff12}
+      #ink-body [data-pane="thoughts"] .clt-thought-controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:13px;align-items:stretch}
+      #ink-body [data-pane="thoughts"] .clt-thought-controls select{grid-column:1/-1;width:100%;min-height:42px;padding:9px 11px;border-radius:11px;font-size:13px}
+      #ink-body [data-pane="thoughts"] .clt-thought-controls button{min-width:0;min-height:42px;padding:9px 10px;border-radius:11px;font-size:12px;line-height:1.3;white-space:normal;overflow-wrap:anywhere}
+      #ink-body [data-pane="thoughts"] .clt-thought-approve{background:linear-gradient(135deg,#17684f,#174b3a);border-color:#63d5a588;color:#e5fff3}
+      #ink-body [data-pane="thoughts"] .clt-thought-learn{background:linear-gradient(135deg,#39316f,#28244d);border-color:#a69cff88}
+      #ink-body [data-pane="thoughts"] .clt-thought-delete{background:#4a202c;border-color:#d77d8a66;color:#ffe5e9}
+      #ink-body [data-pane="thoughts"] .clt-thought-flow{grid-column:1/-1;border-radius:13px}
+      #ink-body [data-pane="thoughts"] .clt-thought-flow pre{max-height:360px;overflow:auto}
+      @media(max-width:420px){#ink-body [data-pane="thoughts"] .clt-thought-actions{grid-template-columns:1fr}#ink-body [data-pane="thoughts"] .clt-thought-controls{grid-template-columns:1fr}#ink-body [data-pane="thoughts"] .clt-thought-controls select{grid-column:auto}}
     </style>
     <section class="clt-thought-hero">
       <div class="clt-thought-kicker">MEMÓRIA CRIATIVA · INK LEITOR</div>
@@ -5730,7 +5759,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                     cltThoughtDate(item.created_at) + ' · ' + (item.origem === 'automatico' ? 'Pensamento automático da Cltizinha' : item.origem === 'manual_ia' ? 'Gerado a pedido' : 'Anotação manual')
                 ));
 
-                const controls = cltThoughtElement('div', 'ia-row');
+                const controls = cltThoughtElement('div', 'clt-thought-controls');
                 const select = document.createElement('select');
                 select.setAttribute('aria-label', 'Status do pensamento ' + (item.titulo || ''));
                 for (const status of ['pendente', 'investigando', 'aprovado', 'concluido', 'descartado']) {
