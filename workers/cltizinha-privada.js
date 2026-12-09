@@ -293,6 +293,7 @@ async function gerarPensamento(env, userKey, origem) {
   }
 
   let idea = null;
+  let respostaBruta = "";
   let falhaIA = "";
   for (let tentativa = 0; tentativa < 2 && !idea; tentativa++) {
     try {
@@ -307,14 +308,34 @@ async function gerarPensamento(env, userKey, origem) {
         temperature: tentativa === 0 ? 0.25 : 0.1
       });
       const candidate = result?.response ?? result?.result?.response ?? result?.output_text ?? "";
-      idea = extrairObjetoJSON(candidate);
+      respostaBruta = typeof candidate === "string" ? candidate : JSON.stringify(candidate ?? "");
+      idea = extrairObjetoJSON(respostaBruta);
       if (!idea) falhaIA = candidate ? "resposta sem JSON válido" : "resposta vazia";
     } catch (error) {
       falhaIA = textoSeguro(error?.message || error, 180);
     }
   }
+  if (!idea && respostaBruta.trim()) {
+    // Fallback determinístico: aceita texto útil quando o modelo não obedece ao JSON.
+    // O título é extraído do próprio texto; nenhum conteúdo é inventado.
+    const pensamentoLivre = textoSeguro(
+      respostaBruta.replace(/^`{3}(?:json)?\s*/i, "").replace(/\s*`{3}$/i, ""),
+      3000
+    );
+    if (pensamentoLivre) {
+      const primeiraFrase = pensamentoLivre.split(/[.!?\n]/).map(x => x.trim()).find(Boolean) || "Nova ideia da Cltizinha";
+      idea = {
+        tipo: "ideia",
+        titulo: primeiraFrase.slice(0, 150),
+        pensamento: pensamentoLivre,
+        motivo: "Resposta aproveitada mesmo sem o formato JSON solicitado.",
+        proximo_passo: "Revisar a ideia e decidir se vale investigar.",
+        prioridade: "media"
+      };
+    }
+  }
   if (!idea) {
-    throw new Error("A IA não gerou JSON válido após 2 tentativas (" + (falhaIA || "formato inesperado") + ").");
+    throw new Error("A IA não gerou conteúdo aproveitável após 2 tentativas (" + (falhaIA || "resposta vazia") + ").");
   }
   const tipo = TIPOS_PENSAMENTO.includes(idea.tipo) ? idea.tipo : "ideia";
   const prioridade = ["baixa", "media", "alta"].includes(idea.prioridade) ? idea.prioridade : "media";
