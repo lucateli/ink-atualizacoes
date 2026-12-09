@@ -592,6 +592,7 @@ async function tratarAcoesPensamentos(env, dados, userKey) {
       }
       if (isContentTarget && !updated.trimEnd().endsWith("/*INK_EOF*/")) return resposta({ sucesso: false, codigo: "MARCADOR_FINAL_ALTERADO" }, 422);
 
+      const summary = textoSeguro(proposal.summary || thought.titulo, 150).replace(/[\\u0000-\\u001f\\u007f]/g, " ").trim();
       // content.js exige atualização sincronizada de versão e changelog.
       let next = "sem-alteracao-de-versao";
       if (isContentTarget) {
