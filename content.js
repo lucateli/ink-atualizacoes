@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.19
+// @version      4.52.20
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.19';
+    window.__inkState.version = '4.52.20';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -170,7 +170,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.19';
+    const VERSION = '4.52.20';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -2532,36 +2532,24 @@
         if (cfg.autoMin && !cfg.min) {
             cfg.min = true; saveCfg(); applyMin();
         }
-        let stuck = 0, endFails = 0;
+        let stuck = 0;
         visited.clear();
         try { Cltizinha.begin(); } catch (e) { }
         try {
             while (alive(id)) {
-                if (cfg.auto) {
-                    const eb = findEndBtn();
-                    if (eb) {
-                        setStatus('✓ Fim do capítulo. Próximo…');
-                        if (await nextChapter(id, eb)) { stuck = 0; endFails = 0; continue; }
-                        if (!alive(id)) break;
-                        if (++endFails >= 3) { finish('✓ Fim, mas "Próxima" não respondeu.'); return; }
-                        await sleep(1000); continue;
-                    }
+                if (findEndBtn()) {
+                    finish('✓ Fim do capítulo. Leitura pausada; aguardando você.');
+                    return;
                 }
                 if (!cfg.voice && !smoothOff) {
                     const r = await smoothRun(id);
                     if (!alive(id)) break;
                     if (r === 'cont') continue;
                     if (r === 'end') {
-                        for (let i = 0; i < 15 && alive(id) && !(cfg.auto && findEndBtn()); i++) await sleep(200);
+                        for (let i = 0; i < 15 && alive(id) && !findEndBtn(); i++) await sleep(200);
                         if (!alive(id)) break;
-                        if (cfg.auto && findEndBtn()) continue;
-                        if (cfg.auto) {
-                            setStatus('✓ Fim. Próximo…');
-                            if (await nextChapter(id)) { stuck = 0; continue; }
-                            if (!alive(id)) break;
-                            finish('✓ Fim, mas próximo cap. não encontrado.'); return;
-                        }
-                        finish('✓ Chegou ao fim.'); return;
+                        finish('✓ Fim do capítulo. Leitura pausada; aguardando você.');
+                        return;
                     }
                 }
                 const st = readState();
@@ -2570,7 +2558,10 @@
                 if (cfg.voice) await narrate(st, id);
                 else await humanWait(dwellFor(st), st, id);
                 if (!alive(id)) break;
-                if (cfg.auto && findEndBtn()) continue;
+                if (findEndBtn()) {
+                    finish('✓ Fim do capítulo. Leitura pausada; aguardando você.');
+                    return;
+                }
                 await settle(id);
                 if (!alive(id)) break;
                 await sleep(rnd(30, 140));
@@ -2583,13 +2574,8 @@
                     await sleep(900);
                     if (alive(id) && await advancePage(readState(), true, id)) { try { Cltizinha.ev('page'); } catch (e) { } stuck = 0; continue; }
                     if (!alive(id)) break;
-                    if (cfg.auto) {
-                        setStatus('✓ Fim. Próximo…');
-                        if (await nextChapter(id)) { stuck = 0; continue; }
-                        if (!alive(id)) break;
-                        finish('✓ Fim, mas próximo cap. não encontrado.'); return;
-                    }
-                    finish('✓ Chegou ao fim.'); return;
+                    finish('✓ Fim do capítulo. Leitura pausada; aguardando você.');
+                    return;
                 }
                 // Recuperação gradual ao travar
                 stuck++;
@@ -3666,21 +3652,55 @@
             window.postMessage({ inkUpd: id }, '*');
         });
     }
+    let updDownloadUrl = '';
     function downloadNew() {
-        const url = URL.createObjectURL(new Blob([UPD.text], { type: 'text/javascript' }));
-        const a = document.createElement('a'); a.href = url; a.download = 'content.js';
-        document.body.appendChild(a); a.click(); a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 5000);
-        setStatus('Baixado como content.js. Troque o arquivo e recarregue.');
+        const old = $('ink-update-download');
+        if (old) old.remove();
+        if (updDownloadUrl) { try { URL.revokeObjectURL(updDownloadUrl); } catch (_) { } }
+        updDownloadUrl = URL.createObjectURL(new Blob([UPD.text], { type: 'text/javascript' }));
+        const a = document.createElement('a');
+        a.id = 'ink-update-download';
+        a.className = 'ia-chip';
+        a.href = updDownloadUrl;
+        a.download = 'content.js';
+        a.textContent = '⬇ Baixar content.js atualizado';
+        a.setAttribute('aria-label', 'Baixar o arquivo atualizado do Ink Leitor');
+        a.style.display = 'inline-flex';
+        a.style.margin = '8px 0';
+        a.style.textDecoration = 'none';
+        a.addEventListener('click', () => {
+            setStatus('⬇ Download solicitado. Depois, atualize o userscript no gerenciador e recarregue o Ink.');
+            setTimeout(() => {
+                if (a.isConnected) a.remove();
+                if (updDownloadUrl) { try { URL.revokeObjectURL(updDownloadUrl); } catch (_) { } updDownloadUrl = ''; }
+            }, 60000);
+        }, { once: true });
+        const status = $('ink-status');
+        if (status && status.parentNode) status.insertAdjacentElement('afterend', a);
+        else (document.body || document.documentElement).appendChild(a);
+        setStatus('⚠ A extensão não confirmou a instalação automática. Use o botão de download abaixo; o navegador exige confirmação manual neste modo.');
+        return { ok: false, downloadReady: true };
     }
     async function applyUpdate() {
-        setStatus('⏳ Atualizando…');
+        setStatus('⏳ Solicitando atualização à extensão…');
+        const old = $('ink-update-download');
+        if (old) old.remove();
         try {
             const r = await extSync();
-            if (r && r.ok) setStatus(r.src === 'app' ? '✓ Atualizado! Recarregando…' : `✓ Atualizado (${r.src}). Aperte F5 para aplicar.`);
-            else setStatus('⚠ Ative "Permitir scripts de usuário" nos Detalhes da extensão e tente de novo.');
+            if (r && r.ok) {
+                const message = r.src === 'app' ? '✓ Atualizado! Recarregando…' : `✓ Atualizado (${r.src}). Aperte F5 para aplicar.`;
+                setStatus(message);
+                return { ok: true, src: r.src || 'extensao' };
+            }
+            if (UPD.text && !window.InkNative) return downloadNew();
+            const message = '⚠ A extensão respondeu, mas não confirmou a instalação. Verifique as permissões de scripts de usuário.';
+            setStatus(message);
+            return { ok: false, error: message };
         } catch (e) {
-            if (UPD.text && !window.InkNative) downloadNew(); else setStatus('⚠ ' + (e.message || e));
+            if (UPD.text && !window.InkNative) return downloadNew();
+            const message = '⚠ Não foi possível falar com a extensão: ' + (e.message || e);
+            setStatus(message);
+            return { ok: false, error: message };
         }
     }
 
@@ -3762,6 +3782,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.52.20", "d": "2026-12-09", "t": ["Corrige o retorno do botão Atualizar: não informa sucesso sem confirmação da extensão", "Se a extensão não responder, apresenta um link de download clicável pelo usuário, sem clique automático bloqueável pelo Edge", "O relatório de diagnóstico inclui status recente e erros JavaScript locais", "Preserva a ordem de leitura de mangás/HQs, o progresso e a parada no fim do capítulo"] },
         { "v": "4.52.19", "d": "2026-12-09", "t": ["Remove exemplo antigo de versão que confundia verificadores desatualizados", "Mantém a comparação ancorada à declaração real no atualizador","Corrige a verificação de versão para ler a declaração real e não o exemplo no comentário inicial","Melhora a ordenação de balões no modo Mangá com agrupamento por faixas", "Compara variações geométricas e bloqueia movimentação quando a ordem é ambígua", "Mantém a leitura japonesa da direita para a esquerda e a HQ ocidental da esquerda para a direita"] },
         { "v": "4.52.15", "d": "2026-12-09", "t": ["Verificação de atualização consulta primeiro um manifesto JSON pequeno", "Só baixa o content.js completo quando há uma versão nova", "Fallback para o método antigo se o manifesto estiver indisponível; instalação continua manual"] },
         { "v": "4.52.14", "d": "2026-12-09", "t": ["Upscale aplica a imagem ampliada diretamente no leitor, no Bubble Zoom", "Remove o download de PNG e permite restaurar a imagem original", "Processamento local no navegador, com limites de resolução e aviso de CORS"] },
@@ -4036,7 +4057,12 @@
         if (hasNewer()) {
             ban.append(el('div', 'nw-ban-t', `⬆ Nova versão ${UPD.ver} disponível`), el('div', 'nw-ban-s', `Você está na ${VERSION}.`));
             const b = el('button', 'nw-btn', 'Atualizar agora');
-            b.onclick = async () => { b.disabled = true; b.textContent = '⏳ Atualizando…'; await applyUpdate(); b.textContent = '✓ Pedido enviado'; };
+            b.onclick = async () => {
+                b.disabled = true; b.textContent = '⏳ Solicitando…';
+                const result = await applyUpdate();
+                b.textContent = result && result.ok ? '✓ Pedido enviado' : (result && result.downloadReady ? '⬇ Baixar abaixo' : '⚠ Tentar novamente');
+                b.disabled = false;
+            };
             ban.append(b);
         } else {
             ban.append(el('div', 'nw-ban-t', `✓ Versão ${VERSION} (mais recente conhecida)`));
@@ -4791,8 +4817,12 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
         }
         function report() {
             const a = accuracy();
+            const recentErrors = (window.__inkErrs || []).slice(-10);
+            const state = window.__inkState || {};
             const lines = [`Ink ${VERSION} · relatório da Cltizinha · ${new Date().toISOString()}`,
+                `Estado: ${state.status || 'sem status'} · última ação: ${state.lastAction || 'não registrada'}`,
                 `Treinos: ${B.n} · memória: ${B.mem.length} · precisão: ${a ? pct(a.acc) + ` em ${a.n} (base ${pct(a.base)})` : 'dados insuficientes'}`,
+                '', 'Falhas recentes:', ...(recentErrors.length ? recentErrors.map(e => `- ${new Date(e.t || Date.now()).toLocaleString()} · ${e.onde || 'Ink'} · ${e.msg || 'erro sem detalhes'}`) : ['- nenhuma falha JavaScript registrada']),
                 '', 'Problemas:', ...(problems.length ? problems.map(p => `- ${p.title} (${p.evid}) · ${p.causes.join(' ')}`) : ['- nenhum']),
                 '', 'Propostas:', ...(B.props.length ? B.props.map(p => `- [${p.state}] ${p.title}: ${p.change.label} → ${fmtV(p.change, p.change.to)}${p.test ? ' · teste: ' + p.test.verdict : ''}`) : ['- nenhuma']),
                 '', 'O que aprendi:', ...explain().map(s => '- ' + s),
