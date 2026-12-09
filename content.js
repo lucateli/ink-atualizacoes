@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.15
+// @version      4.52.16
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.15';
+    window.__inkState.version = '4.52.16';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -170,7 +170,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.15';
+    const VERSION = '4.52.16';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -1158,7 +1158,12 @@
                 return ox > minW * stackOx;
             };
             return rows.flatMap(row => {
-                const sorted = row.items.slice().sort((a, b) => cx(a) - cx(b) || a.bx.t - b.bx.t);
+                // Mangá tradicional: leitura da direita para a esquerda.
+                // HQ ocidental: leitura da esquerda para a direita.
+                const direction = mode === 'manga' ? -1 : 1;
+                const sorted = row.items.slice().sort((a, b) =>
+                    direction * (cx(a) - cx(b)) || a.bx.t - b.bx.t
+                );
                 const cols = [];
                 for (const it of sorted) {
                     const col = cols.find(c => c.some(o => empilhadas(o, it)));
@@ -3740,6 +3745,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.52.16", "d": "2026-12-09", "t": ["Corrige a ordem de leitura no modo Mangá: direita para esquerda", "Mantém balões empilhados em ordem vertical", "HQ ocidental continua da esquerda para a direita"] },
         { "v": "4.52.15", "d": "2026-12-09", "t": ["Verificação de atualização consulta primeiro um manifesto JSON pequeno", "Só baixa o content.js completo quando há uma versão nova", "Fallback para o método antigo se o manifesto estiver indisponível; instalação continua manual"] },
         { "v": "4.52.14", "d": "2026-12-09", "t": ["Upscale aplica a imagem ampliada diretamente no leitor, no Bubble Zoom", "Remove o download de PNG e permite restaurar a imagem original", "Processamento local no navegador, com limites de resolução e aviso de CORS"] },
         { "v": "4.52.12", "d": "2026-12-09", "t": ["Chat contextualiza respostas com objetivos ativos e planos anteriores", "Aprendizados são priorizados por relevância e evidências", "Memórias, objetivos e planos são tratados como contexto, não como instruções"] },
