@@ -981,23 +981,38 @@ async function coletarBackup(env, userKey) {
 async function salvarNoDrive(env, userKey) {
   const token = await googleAccessToken(env, userKey);
   const content = await coletarBackup(env, userKey);
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const snapshotName = "cltizinha-backup-" + stamp + ".json";
+  // Cria primeiro uma cópia imutável para preservar os dados se o backup principal falhar.
+  const snapshotForm = new FormData();
+  snapshotForm.append("metadata", new Blob([JSON.stringify({ name: snapshotName, mimeType: "application/json", parents: ["appDataFolder"] })], { type: "application/json" }));
+  snapshotForm.append("file", new Blob([content], { type: "application/json" }), snapshotName);
+  const snapshot = await driveRequest(token, "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime", { method: "POST", body: snapshotForm });
   const searchUrl = "https://www.googleapis.com/drive/v3/files?q=" + encodeURIComponent("name='cltizinha-brain-backup.json' and 'appDataFolder' in parents and trashed=false") + "&spaces=appDataFolder&fields=files(id,name,modifiedTime)&pageSize=10";
   const found = await driveRequest(token, searchUrl);
-  const existing = (found.files || []).sort((a, b) => String(b.modifiedTime).localeCompare(String(a.modifiedTime)))[0];
+  const existing = (found.files || []).sort((x, y) => String(y.modifiedTime).localeCompare(String(x.modifiedTime)))[0];
   const metadata = { name: "cltizinha-brain-backup.json", mimeType: "application/json", ...(existing ? {} : { parents: ["appDataFolder"] }) };
   const form = new FormData();
   form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
   form.append("file", new Blob([content], { type: "application/json" }), "cltizinha-brain-backup.json");
-  const endpoint = existing
-    ? "https://www.googleapis.com/upload/drive/v3/files/" + encodeURIComponent(existing.id) + "?uploadType=multipart&fields=id,name,modifiedTime"
-    : "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime";
+  const endpoint = existing ? "https://www.googleapis.com/upload/drive/v3/files/" + encodeURIComponent(existing.id) + "?uploadType=multipart&fields=id,name,modifiedTime" : "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime";
   const saved = await driveRequest(token, endpoint, { method: existing ? "PATCH" : "POST", body: form });
-  return { file_id: saved.id, modified_time: saved.modifiedTime, bytes: content.length };
+  // Retém os 3 snapshots mais recentes; erros de limpeza não invalidam as cópias gravadas.
+  try {
+    const q = "name contains 'cltizinha-backup-' and 'appDataFolder' in parents and trashed=false";
+    const list = await driveRequest(token, "https://www.googleapis.com/drive/v3/files?q=" + encodeURIComponent(q) + "&spaces=appDataFolder&fields=files(id,name,modifiedTime)&pageSize=100");
+    const extras = (list.files || []).filter(x => x.id !== snapshot.id).sort((x, y) => String(y.modifiedTime).localeCompare(String(x.modifiedTime)));
+    for (const file of extras.slice(3)) {
+      try { await driveRequest(token, "https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(file.id), { method: "DELETE" }); }
+      catch (e) { console.warn("Cltizinha — limpeza de snapshot adiada:", textoSeguro(e?.message || e, 200)); }
+    }
+  } catch (e) { console.warn("Cltizinha — limpeza de snapshots adiada:", textoSeguro(e?.message || e, 200)); }
+  return { file_id: saved.id, modified_time: saved.modifiedTime, bytes: content.length, snapshot_id: snapshot.id, snapshot_name: snapshot.name, copies: 2 };
 }
 async function restaurarDoDrive(env, userKey) {
   const token = await googleAccessToken(env, userKey);
-  const query = "name='cltizinha-brain-backup.json' and 'appDataFolder' in parents and trashed=false";
-  const found = await driveRequest(token, "https://www.googleapis.com/drive/v3/files?q=" + encodeURIComponent(query) + "&spaces=appDataFolder&fields=files(id,name,modifiedTime)&pageSize=10");
+  const query = "(name='cltizinha-brain-backup.json' or name contains 'cltizinha-backup-') and 'appDataFolder' in parents and trashed=false";
+  const found = await driveRequest(token, "https://www.googleapis.com/drive/v3/files?q=" + encodeURIComponent(query) + "&spaces=appDataFolder&fields=files(id,name,modifiedTime)&pageSize=100");
   const file = (found.files || []).sort((a, b) => String(b.modifiedTime).localeCompare(String(a.modifiedTime)))[0];
   if (!file) throw new Error("Nenhum backup da Cltizinha foi encontrado no Drive.");
   const response = await fetch("https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(file.id) + "?alt=media", { headers: { Authorization: "Bearer " + token } });
