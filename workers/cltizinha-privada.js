@@ -1609,11 +1609,21 @@ export default {
         cron: controller?.cron || null,
         scheduledTime: controller?.scheduledTime || null
       }));
-      try {
-        const result = await gerarPensamento(env, IP_AUTORIZADO_LEGADO, "automatico");
-        console.log("Cltizinha — Caixa de Pensamentos:", JSON.stringify(result));
-      } catch (error) {
-        console.error("Cltizinha — erro no pensamento automático:", textoSeguro(error?.stack || error?.message || error, 700));
+      // Gera pensamentos para cada identidade atualmente autorizada.
+      // Assim, a rotina agendada acompanha CLTIZINHA_ALLOWED_IPS em vez de
+      // continuar gravando apenas sob o IP legado quando a lista é alterada.
+      const identities = [...new Set(
+        String(env.CLTIZINHA_ALLOWED_IPS || "")
+          .split(",").map(value => value.trim()).filter(Boolean)
+      )];
+      if (!identities.length) identities.push(IP_AUTORIZADO_LEGADO);
+      for (const userKey of identities) {
+        try {
+          const result = await gerarPensamento(env, userKey, "automatico");
+          console.log("Cltizinha — Caixa de Pensamentos:", JSON.stringify({ userKey, ...result }));
+        } catch (error) {
+          console.error("Cltizinha — erro no pensamento automático:", textoSeguro(error?.stack || error?.message || error, 700));
+        }
       }
 
       // O Cron executa quatro vezes ao dia; o controle D1 limita o backup
