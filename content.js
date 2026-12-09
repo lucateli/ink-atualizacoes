@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.3
+// @version      4.52.4
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.52.3';
+    const VERSION = '4.52.4';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3573,6 +3573,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.52.4", "d": "2026-12-08", "t": ["Executor supervisionado da Cltizinha prepara alterações em branch e abre Pull Request em rascunho", "Publicação na main exige UPAR; deploy do Worker exige SS"] },
         { "v": "4.52.1", "d": "2026-12-08", "t": ["Aprovar um pensamento inicia o desenvolvimento de um plano", "Permite registrar resultado verificado como aprendizado permanente", "Publicação e implantação continuam exigindo autorização separada"] },
         { "v": "4.51.9", "d": "2026-12-08", "t": ["Aviso visível quando o modo seguro é ativado", "Botão no painel permite desativar o modo seguro manualmente e recarregar para restaurar os recursos"] },
         { "v": "4.51.8", "d": "2026-12-09", "t": ["Mostra o detalhe técnico seguro quando a geração de pensamentos falha", "Mascara padrões comuns de tokens e segredos no diagnóstico"] },
@@ -5872,6 +5873,27 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                         }
                     });
                     controls.appendChild(learn);
+                }
+
+                if (item.status === 'aprovado') {
+                    const execute = cltThoughtElement('button', 'clt-thought-approve', '💻 Executar no GitHub e criar PR');
+                    execute.type = 'button';
+                    execute.addEventListener('click', async () => {
+                        if (!window.confirm('A Cltizinha vai preparar o código em uma branch e abrir um Pull Request em rascunho. A main não será alterada. Continuar?')) return;
+                        execute.disabled = true; execute.textContent = 'Preparando código e PR...';
+                        try {
+                            const result = await cltThoughtRequest({ action: 'code_execute', id: Number(item.id) });
+                            const link = cltThoughtElement('a', 'clt-thought-flow', 'Abrir Pull Request #' + result.pull_request + ' — versão ' + result.versao);
+                            link.href = result.url; link.target = '_blank'; link.rel = 'noopener noreferrer'; card.appendChild(link);
+                            card.appendChild(cltThoughtElement('p', 'clt-thought-meta', result.resumo || 'Alteração preparada para revisão.'));
+                            execute.textContent = '✓ PR criado em rascunho';
+                            if (cltThoughtStatus) cltThoughtStatus.textContent = '✓ Branch criada. A main não foi alterada; revise o PR antes de autorizar UPAR.';
+                        } catch (e) {
+                            execute.disabled = false; execute.textContent = '💻 Tentar executar novamente';
+                            if (cltThoughtStatus) cltThoughtStatus.textContent = '⚠ Executor: ' + String(e.message || e);
+                        }
+                    });
+                    controls.appendChild(execute);
                 }
 
                 const remove = cltThoughtElement('button', 'clt-thought-delete', 'Excluir');
