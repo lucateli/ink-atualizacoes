@@ -5634,8 +5634,8 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                 let detalhe = '';
                 if (data.detalhe) {
                     detalhe = String(data.detalhe).slice(0, 300)
-                        .replace(/(Bearer\\s+)[^\\s]+/gi, '$1[oculto]')
-                        .replace(/(api[_-]?key|token|secret|authorization)([\"'\\s:=]+)[^,\\s\"']+/gi, '$1$2[oculto]');
+                        .replace(/(Bearer\s+)[^\s]+/gi, '$1[oculto]')
+                        .replace(/(api[_-]?key|token|secret|authorization)([\"'\s:=]+)[^,\s\"']+/gi, '$1$2[oculto]');
                 }
                 const mensagem = data.erro || ('Falha na Caixa de Pensamentos (' + response.status + ').');
                 throw new Error(mensagem + (detalhe ? ' Detalhe: ' + detalhe : ''));
@@ -5825,7 +5825,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         // Consulta verificável do código: inventário de funções e envio de trechos numerados sob demanda.
         function cltizinhaFindFunction(source, name) {
             if (!/^[A-Za-z_$][\w$]*$/.test(name)) return null;
-            const rx = new RegExp('(?:async\\s+)?function\\s+' + name + '\\s*\\([^)]*\\)\\s*\\{|(?:const|let)\\s+' + name + '\\s*=\\s*(?:async\\s*)?(?:\\([^)]*\\)|[A-Za-z_$][\\w$]*)\\s*=>');
+            const rx = new RegExp('(?:async\s+)?function\s+' + name + '\s*\\([^)]*\\)\s*\\{|(?:const|let)\s+' + name + '\s*=\s*(?:async\s*)?(?:\\([^)]*\\)|[A-Za-z_$][\\w$]*)\s*=>');
             const match = rx.exec(source);
             if (!match) return null;
             const arrow = match[0].includes('=>');
@@ -6250,7 +6250,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         cltCodeTest.onclick = () => {
             const raw = String(cltCodeProposal.value || '');
             const fence = String.fromCharCode(96).repeat(3);
-            const match = raw.match(new RegExp(fence + '(?:javascript|js)?\\s*([\\s\\S]*?)' + fence, 'i'));
+            const match = raw.match(new RegExp(fence + '(?:javascript|js)?\s*([\s\\S]*?)' + fence, 'i'));
             if (!match) {
                 cltCodeStatus.textContent = '⚠ Não encontrei um bloco JavaScript completo para testar.';
                 return;
@@ -6328,7 +6328,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         function showCltInterfacePreview(raw) {
             let html = String(raw || '');
             const fence = String.fromCharCode(96).repeat(3);
-            const fenced = html.match(new RegExp(fence + '(?:html)?\\s*([\\s\\S]*?)' + fence, 'i'));
+            const fenced = html.match(new RegExp(fence + '(?:html)?\s*([\s\\S]*?)' + fence, 'i'));
             if (fenced) html = fenced[1];
             else {
                 const start = html.search(/<!doctype\s+html|<html[\s>]/i);
@@ -6342,7 +6342,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                 .replace(/\s+(?:href|src)\s*=\s*(["'])\s*javascript:[\s\S]*?\1/gi, '');
             const csp = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; font-src data:; connect-src \'none\'; frame-src \'none\'; form-action \'none\'; base-uri \'none\'">';
             const responsive = '<style id="ink-preview-responsive">*,*::before,*::after{box-sizing:border-box!important;min-width:0!important;max-width:100%!important}html,body{width:100%!important;min-width:0!important;margin:0!important;overflow-x:hidden!important}body{font-family:system-ui,Arial,sans-serif!important;overflow-wrap:anywhere!important;word-break:normal!important}#container,.container,[class*=container],[id*=container],.wrapper,[class*=wrapper],[id*=wrapper],main,header,footer,section,article{width:100%!important;max-width:100%!important;margin-left:0!important;margin-right:0!important}img,svg,video,canvas{max-width:100%!important;height:auto}pre,code{white-space:pre-wrap!important;overflow-wrap:anywhere!important}table{display:block;max-width:100%;overflow-x:auto}</style>';
-            if (/<head[\\s>]/i.test(html)) html = html.replace(/<head([^>]*)>/i, '<head$1>' + csp + responsive);
+            if (/<head[\s>]/i.test(html)) html = html.replace(/<head([^>]*)>/i, '<head$1>' + csp + responsive);
             else html = '<!doctype html><html><head><meta charset="utf-8">' + csp + responsive + '</head><body>' + html + '</body></html>';
             cltUiHtml = html;
             cltUiFrame.setAttribute('sandbox', '');
