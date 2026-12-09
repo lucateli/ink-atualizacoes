@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.6';
+    window.__inkState.version = '4.52.7';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -122,7 +122,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.6';
+    const VERSION = '4.52.7';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3614,6 +3614,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.52.7", "d": "2026-12-09", "t": ["Nova aba exclusiva Laboratório de Autocodificação", "Escolha entre content.js e Worker Cloudflare e acompanhe o Pull Request criado", "Confirmação antes de preparar; continua sem merge automático nem deploy"] },
         { "v": "4.52.4", "d": "2026-12-08", "t": ["Executor supervisionado da Cltizinha prepara alterações em branch e abre Pull Request em rascunho", "Publicação na main exige UPAR; deploy do Worker exige SS"] },
         { "v": "4.52.1", "d": "2026-12-08", "t": ["Aprovar um pensamento inicia o desenvolvimento de um plano", "Permite registrar resultado verificado como aprendizado permanente", "Publicação e implantação continuam exigindo autorização separada"] },
         { "v": "4.51.9", "d": "2026-12-08", "t": ["Aviso visível quando o modo seguro é ativado", "Botão no painel permite desativar o modo seguro manualmente e recarregar para restaurar os recursos"] },
