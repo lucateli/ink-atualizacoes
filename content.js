@@ -6381,7 +6381,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         };
         $('ink-news-btn').onclick = () => openNews();
         $('ink-min').onclick = () => { cfg.min = !cfg.min; saveCfg(); applyMin(); };
-        $('[data-tab]', u).forEach(b => b.onclick = () => { cfg.tab = b.dataset.tab; saveCfg(); applyTab(); });
+        $$('[data-tab]', u).forEach(b => b.onclick = () => { cfg.tab = b.dataset.tab; saveCfg(); applyTab(); });
         const openThoughtsButton = $('ink-clt-open-thoughts');
         if (openThoughtsButton) openThoughtsButton.onclick = () => {
             cfg.tab = 'thoughts';
