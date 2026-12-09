@@ -4,12 +4,14 @@ on:
   pull_request:
     paths:
       - "content.js"
+      - "workers/cltizinha-privada.js"
       - ".github/workflows/validate-content.yml"
   push:
     branches:
       - main
     paths:
       - "content.js"
+      - "workers/cltizinha-privada.js"
       - ".github/workflows/validate-content.yml"
 
 permissions:
