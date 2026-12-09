@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.51.9
+// @version      4.52.1
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.51.9';
+    window.__inkState.version = '4.52.1';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.51.9';
+    const VERSION = '4.52.1';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3573,6 +3573,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.52.1", "d": "2026-12-08", "t": ["Aprovar um pensamento inicia o desenvolvimento de um plano", "Permite registrar resultado verificado como aprendizado permanente", "Publicação e implantação continuam exigindo autorização separada"] },
         { "v": "4.51.9", "d": "2026-12-08", "t": ["Aviso visível quando o modo seguro é ativado", "Botão no painel permite desativar o modo seguro manualmente e recarregar para restaurar os recursos"] },
         { "v": "4.51.8", "d": "2026-12-09", "t": ["Mostra o detalhe técnico seguro quando a geração de pensamentos falha", "Mascara padrões comuns de tokens e segredos no diagnóstico"] },
         { "v": "4.51.7", "d": "2026-12-08", "t": ["Corrige a troca para a aba Pensamentos usando referência local da função de carregamento", "Atualização de versão para que o atualizador reconheça e ofereça a correção publicada no GitHub"] },
@@ -5305,6 +5306,12 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
       #ink-body [data-pane="thoughts"] .clt-thought-meta{color:#aeb5d0;font-size:10px;margin-top:9px}
       #ink-body [data-pane="thoughts"] .clt-thought-card select{max-width:100%;padding:7px;border:1px solid #7773c955;border-radius:9px;background:#101426;color:#fff}
       #ink-body [data-pane="thoughts"] .clt-thought-delete{border:1px solid #b86b7655;border-radius:9px;background:#4a202c;color:#ffdce1;padding:7px 9px}
+      #ink-body [data-pane="thoughts"] .clt-thought-flow{margin-top:10px;padding:10px;border:1px solid #55b88b55;border-radius:12px;background:#10251f;color:#e4fff2;white-space:pre-wrap;overflow-wrap:anywhere}
+      #ink-body [data-pane="thoughts"] .clt-thought-flow summary{cursor:pointer;font-weight:750}
+      #ink-body [data-pane="thoughts"] .clt-thought-flow pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:8px 0 0}
+      #ink-body [data-pane="thoughts"] .clt-thought-approve{border:1px solid #55b88b88;border-radius:9px;background:#174b3a;color:#d7ffea;padding:8px 12px;font-weight:750;cursor:pointer}
+      #ink-body [data-pane="thoughts"] .clt-thought-learn{border:1px solid #8b86d888;border-radius:9px;background:#28244d;color:#eeeaff;padding:8px 12px;font-weight:750;cursor:pointer}
+      #ink-body [data-pane="thoughts"] .clt-thought-approve:disabled,#ink-body [data-pane="thoughts"] .clt-thought-learn:disabled{opacity:.65;cursor:default}
       @media(max-width:360px){#ink-body [data-pane="thoughts"] .clt-thought-actions>*{flex:1 1 100%}}
     </style>
     <section class="clt-thought-hero">
@@ -5745,6 +5752,95 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                     }
                 });
                 controls.appendChild(select);
+
+                const approve = cltThoughtElement('button', 'clt-thought-approve',
+                    item.status === 'pendente' ? '✓ Aprovar e desenvolver' :
+                    item.status === 'aprovado' || item.status === 'investigando' ? '🧠 Desenvolver ideia' :
+                    item.status === 'concluido' ? '✓ Aprendizado registrado' : 'Pensamento encerrado');
+                approve.type = 'button';
+                approve.disabled = ['concluido', 'descartado'].includes(item.status);
+                approve.addEventListener('click', async () => {
+                    approve.disabled = true;
+                    const estavaPendente = item.status === 'pendente';
+                    approve.textContent = estavaPendente ? 'Aprovando e preparando...' : 'Preparando plano...';
+                    try {
+                        if (estavaPendente) {
+                            await cltThoughtRequest({ action: 'thought_update', id: Number(item.id), status: 'aprovado' });
+                            item.status = 'aprovado';
+                            select.value = 'aprovado';
+                        }
+                        const developed = await cltThoughtRequest({ action: 'thought_develop', id: Number(item.id) });
+                        const details = cltThoughtElement('details', 'clt-thought-flow');
+                        details.appendChild(cltThoughtElement('summary', '', '🧠 Plano de desenvolvimento — salvo na nuvem'));
+                        details.appendChild(cltThoughtElement('pre', '', developed.plano || 'Plano não retornado.'));
+                        card.appendChild(details);
+                        if (estavaPendente) {
+                            const learn = cltThoughtElement('button', 'clt-thought-learn', 'Concluir e guardar aprendizado');
+                            learn.type = 'button';
+                            learn.addEventListener('click', async () => {
+                                const lesson = window.prompt('O que a Cltizinha deve aprender com este resultado?');
+                                if (!lesson || !lesson.trim()) return;
+                                const evidence = window.prompt('Qual foi a evidência ou resultado verificado?');
+                                if (!evidence || !evidence.trim()) return;
+                                learn.disabled = true;
+                                learn.textContent = 'Salvando aprendizado...';
+                                try {
+                                    await cltThoughtRequest({
+                                        action: 'thought_complete',
+                                        id: Number(item.id),
+                                        confirmed: true,
+                                        lesson: lesson.trim(),
+                                        evidence: evidence.trim()
+                                    });
+                                    if (cltThoughtStatus) cltThoughtStatus.textContent = '✓ Resultado registrado. Aprendizado salvo na memória permanente e pensamento concluído.';
+                                    await cltThoughtLoad();
+                                } catch (e) {
+                                    learn.disabled = false;
+                                    learn.textContent = 'Concluir e guardar aprendizado';
+                                    if (cltThoughtStatus) cltThoughtStatus.textContent = '⚠ Não foi possível salvar o aprendizado: ' + String(e.message || e);
+                                }
+                            });
+                            controls.insertBefore(learn, approve.nextSibling);
+                        }
+                        approve.textContent = '↻ Gerar plano novamente';
+                        approve.disabled = false;
+                        if (cltThoughtStatus) cltThoughtStatus.textContent = '✓ Plano preparado e salvo. Nenhum código foi alterado ou publicado.';
+                    } catch (e) {
+                        approve.disabled = false;
+                        approve.textContent = item.status === 'aprovado' ? '🧠 Tentar desenvolver' : '✓ Aprovar e desenvolver';
+                        if (cltThoughtStatus) cltThoughtStatus.textContent = '⚠ Não foi possível desenvolver: ' + String(e.message || e);
+                    }
+                });
+                controls.appendChild(approve);
+
+                if (item.status === 'aprovado' || item.status === 'investigando') {
+                    const learn = cltThoughtElement('button', 'clt-thought-learn', 'Concluir e guardar aprendizado');
+                    learn.type = 'button';
+                    learn.addEventListener('click', async () => {
+                        const lesson = window.prompt('O que a Cltizinha deve aprender com este resultado?');
+                        if (!lesson || !lesson.trim()) return;
+                        const evidence = window.prompt('Qual foi a evidência ou resultado verificado?');
+                        if (!evidence || !evidence.trim()) return;
+                        learn.disabled = true;
+                        learn.textContent = 'Salvando aprendizado...';
+                        try {
+                            await cltThoughtRequest({
+                                action: 'thought_complete',
+                                id: Number(item.id),
+                                confirmed: true,
+                                lesson: lesson.trim(),
+                                evidence: evidence.trim()
+                            });
+                            if (cltThoughtStatus) cltThoughtStatus.textContent = '✓ Resultado registrado. Aprendizado salvo na memória permanente e pensamento concluído.';
+                            await cltThoughtLoad();
+                        } catch (e) {
+                            learn.disabled = false;
+                            learn.textContent = 'Concluir e guardar aprendizado';
+                            if (cltThoughtStatus) cltThoughtStatus.textContent = '⚠ Não foi possível salvar o aprendizado: ' + String(e.message || e);
+                        }
+                    });
+                    controls.appendChild(learn);
+                }
 
                 const remove = cltThoughtElement('button', 'clt-thought-delete', 'Excluir');
                 remove.type = 'button';
