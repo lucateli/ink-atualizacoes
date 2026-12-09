@@ -47,5 +47,10 @@ jobs:
             console.error("Marcador INK_EOF ausente no fim do arquivo.");
             process.exit(1);
           }
-          console.log("Versões sincronizadas:", header);
+          const manifest = JSON.parse(fs.readFileSync("version.json", "utf8"));
+          if (manifest.version !== header) {
+            console.error("version.json divergente:", manifest.version, "content.js:", header);
+            process.exit(1);
+          }
+          console.log("Versões sincronizadas:", header, "e version.json");
           NODE
