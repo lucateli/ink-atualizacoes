@@ -5631,7 +5631,14 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
             let data = {};
             try { data = await response.json(); } catch (e) { }
             if (!response.ok || data.erro || data.sucesso === false) {
-                throw new Error(data.erro || ('Falha na Caixa de Pensamentos (' + response.status + ').'));
+                let detalhe = '';
+                if (data.detalhe) {
+                    detalhe = String(data.detalhe).slice(0, 300)
+                        .replace(/(Bearer\\s+)[^\\s]+/gi, '$1[oculto]')
+                        .replace(/(api[_-]?key|token|secret|authorization)([\"'\\s:=]+)[^,\\s\"']+/gi, '$1$2[oculto]');
+                }
+                const mensagem = data.erro || ('Falha na Caixa de Pensamentos (' + response.status + ').');
+                throw new Error(mensagem + (detalhe ? ' Detalhe: ' + detalhe : ''));
             }
             return data;
         }
