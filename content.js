@@ -120,32 +120,7 @@
         };
         const iv = setInterval(tick, 1500);
     })();
-    const SAFE = (() => { try { return Date.now() - (+sessionStorage.getItem('ink_safe') || 0) < 30 * 60000; } catch (e) { return false; } })();
-    if (SAFE) console.info('[Ink] modo seguro ativo');
-
-    /* se o SITE mostrar a tela de erro: 1ª vez recarrega; 2ª vez recarrega em modo seguro; depois desiste (sem loop) */
-    (() => {
-        const RX = /O Ink n[aã]o abriu neste aparelho/i;
-        const t0 = Date.now();
-        const tick = () => {
-            if (!document.body) return;
-            const t = document.body.textContent || '';
-            const bad = t.length < 4000 && RX.test(t);
-            if (!bad) {
-                if (Date.now() - t0 > 20000) { try { sessionStorage.removeItem('ink_retry'); } catch (e) { } }
-                if (Date.now() - t0 > 60000) clearInterval(iv);
-                return;
-            }
-            let n = 0; try { n = +sessionStorage.getItem('ink_retry') || 0; } catch (e) { }
-            if (n >= 2) { try { setStatus('⚠ O site não abriu (tentei 2x). Veja o console: [Ink]'); } catch (e) { } return; }
-            try {
-                sessionStorage.setItem('ink_retry', String(n + 1));
-                if (n >= 1) sessionStorage.setItem('ink_safe', String(Date.now()));
-            } catch (e) { }
-            location.reload();
-        };
-        const iv = setInterval(tick, 1500);
-    })();
+    /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
     const VERSION = '4.52.6';
     try { window.__inkState.version = VERSION; } catch (e) { }
