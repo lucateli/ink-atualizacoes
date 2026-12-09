@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.51.7
+// @version      4.51.8
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.51.7';
+    const VERSION = '4.51.8';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3573,6 +3573,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.51.8", "d": "2026-12-09", "t": ["Mostra o detalhe técnico seguro quando a geração de pensamentos falha", "Mascara padrões comuns de tokens e segredos no diagnóstico"] },
         { "v": "4.51.7", "d": "2026-12-08", "t": ["Corrige a troca para a aba Pensamentos usando referência local da função de carregamento", "Atualização de versão para que o atualizador reconheça e ofereça a correção publicada no GitHub"] },
         { "v": "4.48.0", "d": "2026-12-08", "t": ["Análise contextual do formato da obra e da provável direção de leitura", "Avalia proporções das imagens, páginas duplas, tiras verticais e formatos mistos", "Relatório explica evidências e níveis de confiança sem tratar suspeitas como defeitos"] },
         { "v": "4.47.0", "d": "2026-12-08", "t": ["Botão da Cltizinha percorre o capítulo página por página", "Reinicia do começo e retorna à primeira página ao terminar", "Mantém diagnóstico de imagens e reparo automático"] },
