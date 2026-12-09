@@ -1015,7 +1015,7 @@ export default {
         return await tratarNeuralSync(env, dados, userKey);
       }
 
-      if (action.startsWith("thought_")) {
+      if (action.startsWith("thought_") || action === "github_token_test") {
         return await tratarAcoesPensamentos(env, dados, userKey);
       }
 
