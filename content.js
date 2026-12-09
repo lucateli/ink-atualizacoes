@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.21
+// @version      4.52.22
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.21';
+    window.__inkState.version = '4.52.22';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -170,7 +170,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.21';
+    const VERSION = '4.52.22';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3782,7 +3782,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
-        { "v": "4.52.21", "d": "2026-12-09", "t": ["Corrige o Upscale: restaura a imagem ampliada anteriormente antes de revogar sua URL temporária", "Garante que imagens anteriores não fiquem em branco ao ampliar outra página"] },
+        { "v": "4.52.22", "d": "2026-12-09", "t": ["Aumenta o limite do Upscale para 32 megapixels e 8.000 px por lado", "Mantém um teto para reduzir risco de falta de memória no navegador"] },
         { "v": "4.52.20", "d": "2026-12-09", "t": ["Corrige o retorno do botão Atualizar: não informa sucesso sem confirmação da extensão", "Se a extensão não responder, apresenta um link de download clicável pelo usuário, sem clique automático bloqueável pelo Edge", "O relatório de diagnóstico inclui status recente e erros JavaScript locais", "Preserva a ordem de leitura de mangás/HQs, o progresso e a parada no fim do capítulo"] },
         { "v": "4.52.19", "d": "2026-12-09", "t": ["Remove exemplo antigo de versão que confundia verificadores desatualizados", "Mantém a comparação ancorada à declaração real no atualizador","Corrige a verificação de versão para ler a declaração real e não o exemplo no comentário inicial","Melhora a ordenação de balões no modo Mangá com agrupamento por faixas", "Compara variações geométricas e bloqueia movimentação quando a ordem é ambígua", "Mantém a leitura japonesa da direita para a esquerda e a HQ ocidental da esquerda para a direita"] },
         { "v": "4.52.15", "d": "2026-12-09", "t": ["Verificação de atualização consulta primeiro um manifesto JSON pequeno", "Só baixa o content.js completo quando há uma versão nova", "Fallback para o método antigo se o manifesto estiver indisponível; instalação continua manual"] },
@@ -5164,7 +5164,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             if(![2,3].includes(factor))return;
             if(!current.isConnected || !current.complete || !current.naturalWidth) { status.textContent='⚠ A página mudou ou a imagem foi descarregada. Feche e abra o Upscale novamente.'; return; }
             const w=current.naturalWidth*factor,hgt=current.naturalHeight*factor;
-            if(w>6000||hgt>6000||w*hgt>16000000){status.textContent='⚠ Limite seguro: 16 megapixels e 6.000 px por lado. Tente 2× ou escolha uma imagem menor.';return;}
+            if(w>8000||hgt>8000||w*hgt>32000000){status.textContent='⚠ Limite seguro: 32 megapixels e 8.000 px por lado. Reduza a ampliação ou escolha uma imagem menor.';return;}
             run.disabled=true;run.textContent='⏳ Ampliando…';
             try{
                 const canvas=document.createElement('canvas');canvas.width=w;canvas.height=hgt;
