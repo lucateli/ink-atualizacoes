@@ -612,7 +612,7 @@ async function tratarAcoesPensamentos(env, dados, userKey) {
       });
       updated = updated.replace(changelogPattern, "$1        " + entry + ",\n");
 
-      if (!/^\/\/ @version\s+4\.\d+\.\d+\s*$/m.test(updated) ||
+      if (!/^\/\/ @version\s+\d+\.\d+\.\d+\s*$/m.test(updated) ||
           !new RegExp("^\\s*window\\.__inkState\\.version = '" + next.replace(/\./g, "\\.") + "';\\s*$", "m").test(updated) ||
           !new RegExp("^\\s*const VERSION = '" + next.replace(/\./g, "\\.") + "';\\s*$", "m").test(updated) ||
           updated === original || !updated.trimEnd().endsWith("/*INK_EOF*/")) {
