@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.7
+// @version      4.52.8
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.7';
+    window.__inkState.version = '4.52.8';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -77,6 +77,54 @@
             try { localStorage.removeItem(key(k)); } catch (e) { }
         };
         return { read, write, remove };
+    })();
+
+    /* Estado resiliente: cópias versionadas em memória, sessionStorage e localStorage.
+       A leitura escolhe a cópia válida mais recente; falhas isoladas não interrompem o leitor. */
+    const RESILIENT_STATE = (() => {
+        const memory = Object.create(null);
+        const prefix = 'ink_resilient_v1:';
+        const validPayload = raw => {
+            try { const value = JSON.parse(raw); return !!value && typeof value === 'object' && !Array.isArray(value); }
+            catch (e) { return false; }
+        };
+        const decode = raw => {
+            if (typeof raw !== 'string' || !raw) return null;
+            try {
+                const item = JSON.parse(raw);
+                if (item && item.__inkStateStore === 1 && typeof item.payload === 'string' &&
+                    Number.isFinite(item.updatedAt) && validPayload(item.payload)) {
+                    return { raw, payload: item.payload, updatedAt: item.updatedAt };
+                }
+                if (validPayload(raw)) return { raw, payload: raw, updatedAt: 0 };
+            } catch (e) { }
+            return null;
+        };
+        const read = key => {
+            const candidates = [];
+            const add = raw => { const item = decode(raw); if (item) candidates.push(item); };
+            add(memory[key]);
+            try { add(sessionStorage.getItem(prefix + key)); } catch (e) { }
+            try { add(localStorage.getItem(prefix + key)); } catch (e) { }
+            if (key === 'ink_cfg_v4') {
+                try { add(localStorage.getItem(key)); } catch (e) { }
+            }
+            if (!candidates.length) return null;
+            candidates.sort((a, b) => b.updatedAt - a.updatedAt);
+            const best = candidates[0];
+            memory[key] = best.raw;
+            return best.payload;
+        };
+        const write = (key, payload) => {
+            if (!validPayload(payload)) return { memory: false, session: false, local: false };
+            const raw = JSON.stringify({ __inkStateStore: 1, updatedAt: Date.now(), payload });
+            const result = { memory: true, session: false, local: false };
+            memory[key] = raw;
+            try { sessionStorage.setItem(prefix + key, raw); result.session = true; } catch (e) { }
+            try { localStorage.setItem(prefix + key, raw); result.local = true; } catch (e) { }
+            return result;
+        };
+        return { read, write };
     })();
 
     /* modo seguro: duração limitada; falha de storage nunca pode zerar o contador de tentativas */
@@ -122,7 +170,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.7';
+    const VERSION = '4.52.8';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -175,7 +223,7 @@
         retryStuck: true,                 // ao travar, esquece o método e tenta de novo
     };
     const cfg = { ...DEFAULTS };
-    try { Object.assign(cfg, JSON.parse(localStorage.getItem(CFG_KEY) || '{}')); } catch (e) { }
+    try { Object.assign(cfg, JSON.parse(RESILIENT_STATE.read(CFG_KEY) || '{}')); } catch (e) { }
     if (!cfg.works || typeof cfg.works !== 'object' || Array.isArray(cfg.works)) cfg.works = {};
     if (!cfg.tmjModes || typeof cfg.tmjModes !== 'object' || Array.isArray(cfg.tmjModes)) cfg.tmjModes = {};
     if (!cfg.tmjLearned || typeof cfg.tmjLearned !== 'object' || Array.isArray(cfg.tmjLearned)) cfg.tmjLearned = {};
@@ -190,7 +238,7 @@
     if (!cfg.stats || typeof cfg.stats !== 'object' || !cfg.stats.days) cfg.stats = { days: {} };
 
     let _saveT;
-    const saveCfg = () => { clearTimeout(_saveT); _saveT = setTimeout(() => { try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch (e) { } }, 150); };
+    const saveCfg = () => { clearTimeout(_saveT); _saveT = setTimeout(() => { try { RESILIENT_STATE.write(CFG_KEY, JSON.stringify(cfg)); } catch (e) { logErr('saveCfg-resilient', e); } }, 150); };
     if (cfg.seenVer === '4.24.0') saveCfg();
     const isPerf = () => cfg.perf == null ? IS_MOBILE : !!cfg.perf;
 
@@ -3614,6 +3662,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.52.8", "d": "2026-12-09", "t": ["Estado resiliente com cópias em memória, sessionStorage e localStorage", "Recupera automaticamente a cópia válida mais recente quando um armazenamento falha", "Migração transparente das configurações antigas preservando as preferências"] },
         { "v": "4.52.7", "d": "2026-12-09", "t": ["Nova aba exclusiva Laboratório de Autocodificação", "Escolha entre content.js e Worker Cloudflare e acompanhe o Pull Request criado", "Confirmação antes de preparar; continua sem merge automático nem deploy"] },
         { "v": "4.52.4", "d": "2026-12-08", "t": ["Executor supervisionado da Cltizinha prepara alterações em branch e abre Pull Request em rascunho", "Publicação na main exige UPAR; deploy do Worker exige SS"] },
         { "v": "4.52.1", "d": "2026-12-08", "t": ["Aprovar um pensamento inicia o desenvolvimento de um plano", "Permite registrar resultado verificado como aprendizado permanente", "Publicação e implantação continuam exigindo autorização separada"] },
