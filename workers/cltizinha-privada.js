@@ -17,10 +17,15 @@ const GITHUB_BRANCH = "main";
 const GITHUB_FILE = "content.js";
 const MAX_THOUGHTS_PER_24H = 4;
 
-const ORIGEM_WEB_PERMITIDA = "https://www.ink.app.br";
+const ORIGENS_WEB_PERMITIDAS = new Set([
+  "https://www.ink.app.br",
+  "https://ink.app.br"
+]);
 const headers = {
   "Content-Type": "application/json; charset=utf-8",
-  "Access-Control-Allow-Origin": ORIGEM_WEB_PERMITIDA,
+  // A API continua validando a origem explicitamente abaixo. Wildcard é usado
+  // porque não há credenciais/cookies; origens não autorizadas recebem apenas 403.
+  "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type",
   "Vary": "Origin"
@@ -1231,10 +1236,16 @@ export default {
     const requestPath = new URL(request.url).pathname;
     const origin = request.headers.get("Origin");
 
-    // Navegadores só podem chamar a API a partir do site oficial do Ink.
+    // Navegadores só podem chamar a API a partir dos domínios oficiais do Ink.
     // Clientes sem Origin continuam sujeitos à lista de IPs autorizados.
-    if (origin && origin !== ORIGEM_WEB_PERMITIDA) {
+    if (origin && !ORIGENS_WEB_PERMITIDAS.has(origin)) {
       return resposta({ erro: "Origem não autorizada." }, 403);
+    }
+
+    // Pré-voo CORS não executa operações nem acessa o banco: deve responder
+    // antes da lista de IPs, pois navegadores podem enviar OPTIONS sem a sessão.
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers });
     }
 
     // Callback OAuth validado por state de uso único no D1, sem depender do IP do navegador.
@@ -1245,10 +1256,6 @@ export default {
 
     if (!ipAutorizado(env, ip)) {
       return resposta({ erro: "Acesso não autorizado." }, 403);
-    }
-
-    if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers });
     }
 
     if (request.method === "GET" && requestPath === "/google/connect") {
