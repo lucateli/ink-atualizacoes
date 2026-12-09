@@ -404,6 +404,87 @@ async function tratarAcoesPensamentos(env, dados, userKey) {
     }
   }
 
+  // Teste controlado de escrita: cria uma branch e um PR com um arquivo de diagnóstico inofensivo.
+  // Não altera main, não toca em content.js e não faz merge.
+  if (action === "github_token_write_test") {
+    if (!env.GITHUB_TOKEN) {
+      return resposta({ sucesso: false, codigo: "TOKEN_AUSENTE", mensagem: "O segredo GITHUB_TOKEN não está disponível neste ambiente." }, 503);
+    }
+    const headers = {
+      "Accept": "application/vnd.github+json",
+      "Authorization": "Bearer " + env.GITHUB_TOKEN,
+      "X-GitHub-Api-Version": "2022-11-28",
+      "User-Agent": "Cltizinha-Ink-Leitor",
+      "Content-Type": "application/json"
+    };
+    const api = "https://api.github.com/repos/lucateli/ink-atualizacoes";
+    const branch = "cltizinha/teste-escrita-" + Date.now();
+    const path = ".cltizinha-tests/" + branch.split("/").pop() + ".md";
+    try {
+      const baseResponse = await fetch(api + "/git/ref/heads/main", { headers });
+      if (!baseResponse.ok) {
+        return resposta({ sucesso: false, codigo: "FALHA_LEITURA_BASE", status_http: baseResponse.status,
+          mensagem: "Não foi possível obter a referência main para iniciar o teste de escrita." }, 502);
+      }
+      const base = await baseResponse.json();
+      const branchResponse = await fetch(api + "/git/refs", {
+        method: "POST", headers,
+        body: JSON.stringify({ ref: "refs/heads/" + branch, sha: base.object.sha })
+      });
+      if (!branchResponse.ok) {
+        const detail = await branchResponse.json().catch(() => ({}));
+        return resposta({ sucesso: false, codigo: branchResponse.status === 403 ? "SEM_PERMISSAO_CRIAR_BRANCH" : "FALHA_CRIAR_BRANCH",
+          status_http: branchResponse.status, mensagem: "O GitHub não permitiu criar a branch de teste.",
+          detalhe: textoSeguro(detail.message, 300) }, 502);
+      }
+      const content = [
+        "# Teste de escrita da Cltizinha",
+        "",
+        "Arquivo temporário de diagnóstico de permissões GitHub.",
+        "Criado automaticamente para confirmar Contents: write e Pull requests: write.",
+        "Este PR não deve ser mesclado. Nenhum arquivo de produção foi alterado.",
+        "",
+        "Branch: " + branch,
+        "Criado em: " + new Date().toISOString(),
+        ""
+      ].join("\n");
+      const encoded = btoa(unescape(encodeURIComponent(content)));
+      const fileResponse = await fetch(api + "/contents/" + path.split("/").map(encodeURIComponent).join("/") , {
+        method: "PUT", headers,
+        body: JSON.stringify({ message: "test(cltizinha): validar escrita do GitHub Token", content: encoded, branch })
+      });
+      if (!fileResponse.ok) {
+        const detail = await fileResponse.json().catch(() => ({}));
+        return resposta({ sucesso: false, codigo: fileResponse.status === 403 ? "SEM_PERMISSAO_CONTENTS_WRITE" : "FALHA_GRAVAR_ARQUIVO",
+          status_http: fileResponse.status, branch, mensagem: "A branch foi criada, mas o GitHub não permitiu gravar o arquivo de teste.",
+          detalhe: textoSeguro(detail.message, 300) }, 502);
+      }
+      const prResponse = await fetch(api + "/pulls", {
+        method: "POST", headers,
+        body: JSON.stringify({
+          title: "Teste seguro: validar escrita da Cltizinha",
+          head: branch, base: "main", draft: true,
+          body: "## Teste de permissões do token\n\nEste PR foi criado automaticamente para validar **Contents: write** e **Pull requests: write**.\n\n- Contém somente um arquivo de diagnóstico em `.cltizinha-tests/`.\n- Não altera `content.js` nem o Worker.\n- Não foi mesclado e não deve ser mesclado.\n- Pode ser fechado e a branch de teste removida após a validação."
+        })
+      });
+      if (!prResponse.ok) {
+        const detail = await prResponse.json().catch(() => ({}));
+        return resposta({ sucesso: false, codigo: prResponse.status === 403 ? "SEM_PERMISSAO_PULL_REQUESTS_WRITE" : "FALHA_CRIAR_PR",
+          status_http: prResponse.status, branch, arquivo: path,
+          mensagem: "A branch e o arquivo foram criados, mas o GitHub não permitiu abrir o Pull Request.",
+          detalhe: textoSeguro(detail.message, 300) }, 502);
+      }
+      const pr = await prResponse.json();
+      return resposta({ sucesso: true, codigo: "TOKEN_VALIDO_ESCRITA_E_PULL_REQUEST",
+        repositorio: "lucateli/ink-atualizacoes", branch, arquivo: path,
+        pull_request: pr.number, url: pr.html_url, draft: true, merged: false,
+        mensagem: "Permissões de escrita e criação de Pull Request confirmadas. Nada foi mesclado na main." });
+    } catch (erro) {
+      return resposta({ sucesso: false, codigo: "FALHA_CONEXAO_GITHUB",
+        mensagem: "O teste de escrita foi interrompido por uma falha de conexão. Verifique branches e PRs antes de repetir." }, 502);
+    }
+  }
+
   if (action === "thought_add") {
     const titulo = textoSeguro(dados.title, 150);
     const pensamento = textoSeguro(dados.pensamento, 3000);
@@ -1015,7 +1096,7 @@ export default {
         return await tratarNeuralSync(env, dados, userKey);
       }
 
-      if (action.startsWith("thought_") || action === "github_token_test") {
+      if (action.startsWith("thought_") || action === "github_token_test" || action === "github_token_write_test") {
         return await tratarAcoesPensamentos(env, dados, userKey);
       }
 
