@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.5
+// @version      4.52.6
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.5';
+    window.__inkState.version = '4.52.6';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -53,7 +53,73 @@
     const setInterval = (f, ms, ...a) => typeof f === 'function' ? _si(guard('interval', f), ms, ...a) : _si(f, ms);
     const MutationObserver = class extends window.MutationObserver { constructor(cb) { super(guard('observer', cb)); } };
 
-    /* modo seguro: dura 30 min e desliga o que mexe no DOM do site (PopupFix, Pular telas, Ordenar capítulos, Arrumar bolhas) */
+    /* Estado resiliente do modo seguro: memória + sessionStorage + espelho localStorage.
+       Se um armazenamento falhar, o contador continua persistente no próximo disponível. */
+    const SAFE_STATE = (() => {
+        const mem = Object.create(null);
+        const key = k => 'ink_guard_' + k;
+        const read = k => {
+            if (Object.prototype.hasOwnProperty.call(mem, k)) return mem[k];
+            try { const v = sessionStorage.getItem(key(k)); if (v !== null) { mem[k] = v; return v; } } catch (e) { }
+            try { const v = localStorage.getItem(key(k)); if (v !== null) { mem[k] = v; return v; } } catch (e) { }
+            return null;
+        };
+        const write = (k, v) => {
+            v = String(v); mem[k] = v;
+            let ok = false;
+            try { sessionStorage.setItem(key(k), v); ok = true; } catch (e) { }
+            try { localStorage.setItem(key(k), v); ok = true; } catch (e) { }
+            return ok;
+        };
+        const remove = k => {
+            delete mem[k];
+            try { sessionStorage.removeItem(key(k)); } catch (e) { }
+            try { localStorage.removeItem(key(k)); } catch (e) { }
+        };
+        return { read, write, remove };
+    })();
+
+    /* modo seguro: duração limitada; falha de storage nunca pode zerar o contador de tentativas */
+    const SAFE = (() => {
+        const stamp = Number(SAFE_STATE.read('safe')) || 0;
+        if (!stamp || !Number.isFinite(stamp)) return false;
+        const age = Date.now() - stamp;
+        if (age < 0 || age >= 30 * 60000) { SAFE_STATE.remove('safe'); return false; }
+        return true;
+    })();
+    if (SAFE) console.info('[Ink] modo seguro ativo');
+
+    /* Recuperação limitada: no máximo 2 reloads por ciclo; cooldown e bloqueio em memória
+       impedem loops mesmo se sessionStorage/localStorage estiverem indisponíveis. */
+    (() => {
+        const RX = /O Ink n[aã]o abriu neste aparelho/i;
+        const startedAt = Date.now();
+        let reloadRequested = false;
+        const tick = () => {
+            if (reloadRequested || !document.body) return;
+            const bad = (document.body.textContent || '').length < 4000 && RX.test(document.body.textContent || '');
+            if (!bad) {
+                if (Date.now() - startedAt > 20000) SAFE_STATE.remove('retry');
+                if (Date.now() - startedAt > 60000) clearInterval(iv);
+                return;
+            }
+            const raw = SAFE_STATE.read('retry');
+            const n = Math.max(0, Math.min(2, Number(raw) || 0));
+            if (n >= 2) {
+                try { setStatus('⚠ O site não abriu após 2 tentativas. Parei as recargas para evitar loop.'); } catch (e) { }
+                clearInterval(iv);
+                return;
+            }
+            const next = n + 1;
+            SAFE_STATE.write('retry', next);
+            if (next >= 2) SAFE_STATE.write('safe', Date.now());
+            reloadRequested = true;
+            clearInterval(iv);
+            // Uma única recarga por execução, mesmo que o armazenamento esteja indisponível.
+            location.reload();
+        };
+        const iv = setInterval(tick, 1500);
+    })();
     const SAFE = (() => { try { return Date.now() - (+sessionStorage.getItem('ink_safe') || 0) < 30 * 60000; } catch (e) { return false; } })();
     if (SAFE) console.info('[Ink] modo seguro ativo');
 
@@ -81,7 +147,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.52.5';
+    const VERSION = '4.52.6';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -5614,7 +5680,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         }
         const safeDisable = $('ink-safe-disable');
         if (safeDisable) safeDisable.onclick = () => {
-            try { sessionStorage.removeItem('ink_safe'); } catch (e) { }
+            SAFE_STATE.remove('safe'); SAFE_STATE.remove('retry');
             setStatus('Modo seguro desativado. Recarregando para restaurar os recursos…');
             location.reload();
         };
