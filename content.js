@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.20';
+    window.__inkState.version = '4.52.21';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -170,7 +170,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.20';
+    const VERSION = '4.52.21';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3782,6 +3782,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.52.21", "d": "2026-12-09", "t": ["Corrige o Upscale: restaura a imagem ampliada anteriormente antes de revogar sua URL temporária", "Garante que imagens anteriores não fiquem em branco ao ampliar outra página"] },
         { "v": "4.52.20", "d": "2026-12-09", "t": ["Corrige o retorno do botão Atualizar: não informa sucesso sem confirmação da extensão", "Se a extensão não responder, apresenta um link de download clicável pelo usuário, sem clique automático bloqueável pelo Edge", "O relatório de diagnóstico inclui status recente e erros JavaScript locais", "Preserva a ordem de leitura de mangás/HQs, o progresso e a parada no fim do capítulo"] },
         { "v": "4.52.19", "d": "2026-12-09", "t": ["Remove exemplo antigo de versão que confundia verificadores desatualizados", "Mantém a comparação ancorada à declaração real no atualizador","Corrige a verificação de versão para ler a declaração real e não o exemplo no comentário inicial","Melhora a ordenação de balões no modo Mangá com agrupamento por faixas", "Compara variações geométricas e bloqueia movimentação quando a ordem é ambígua", "Mantém a leitura japonesa da direita para a esquerda e a HQ ocidental da esquerda para a direita"] },
         { "v": "4.52.15", "d": "2026-12-09", "t": ["Verificação de atualização consulta primeiro um manifesto JSON pequeno", "Só baixa o content.js completo quando há uma versão nova", "Fallback para o método antigo se o manifesto estiver indisponível; instalação continua manual"] },
@@ -5172,7 +5173,24 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
                 const blob=await new Promise((resolve,reject)=>{try{canvas.toBlob(b=>b?resolve(b):reject(Error('Falha ao gerar imagem.')),'image/png');}catch(e){reject(e);}});
                 pendingUrl=URL.createObjectURL(blob);
                 const previous=window.__inkUpscaleActive;
-                if(previous){URL.revokeObjectURL(previous.url);}
+                if(previous){
+                    // Restaura a imagem anterior antes de revogar seu Blob URL.
+                    // Sem isso, a página antiga pode ficar em branco ao ampliar outra.
+                    try {
+                        const oldImg=previous.img;
+                        if(oldImg && oldImg.isConnected){
+                            if(previous.src===null)oldImg.removeAttribute('src');else oldImg.setAttribute('src',previous.src);
+                            if(previous.srcset===null)oldImg.removeAttribute('srcset');else oldImg.setAttribute('srcset',previous.srcset);
+                            if(previous.sizes===null)oldImg.removeAttribute('sizes');else oldImg.setAttribute('sizes',previous.sizes);
+                            (previous.sources||[]).forEach(x=>{
+                                if(!x.el || !x.el.isConnected)return;
+                                if(x.srcset===null)x.el.removeAttribute('srcset');else x.el.setAttribute('srcset',x.srcset);
+                            });
+                        }
+                    } catch(e) { logErr('upscale-restaurar-anterior',e); }
+                    try { URL.revokeObjectURL(previous.url); } catch(e) {}
+                    window.__inkUpscaleActive=null;
+                }
                 const picture=current.closest('picture');
                 const sources=picture?[...picture.querySelectorAll('source')].map(el=>({el,srcset:el.getAttribute('srcset')})):[];
                 const state={img:current,src:current.getAttribute('src'),srcset:current.getAttribute('srcset'),sizes:current.getAttribute('sizes'),sources,url:pendingUrl};
