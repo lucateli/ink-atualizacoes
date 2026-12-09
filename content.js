@@ -5774,6 +5774,34 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                         details.appendChild(cltThoughtElement('summary', '', '🧠 Plano de desenvolvimento — salvo na nuvem'));
                         details.appendChild(cltThoughtElement('pre', '', developed.plano || 'Plano não retornado.'));
                         card.appendChild(details);
+                        if (estavaPendente) {
+                            const learn = cltThoughtElement('button', 'clt-thought-learn', 'Concluir e guardar aprendizado');
+                            learn.type = 'button';
+                            learn.addEventListener('click', async () => {
+                                const lesson = window.prompt('O que a Cltizinha deve aprender com este resultado?');
+                                if (!lesson || !lesson.trim()) return;
+                                const evidence = window.prompt('Qual foi a evidência ou resultado verificado?');
+                                if (!evidence || !evidence.trim()) return;
+                                learn.disabled = true;
+                                learn.textContent = 'Salvando aprendizado...';
+                                try {
+                                    await cltThoughtRequest({
+                                        action: 'thought_complete',
+                                        id: Number(item.id),
+                                        confirmed: true,
+                                        lesson: lesson.trim(),
+                                        evidence: evidence.trim()
+                                    });
+                                    if (cltThoughtStatus) cltThoughtStatus.textContent = '✓ Resultado registrado. Aprendizado salvo na memória permanente e pensamento concluído.';
+                                    await cltThoughtLoad();
+                                } catch (e) {
+                                    learn.disabled = false;
+                                    learn.textContent = 'Concluir e guardar aprendizado';
+                                    if (cltThoughtStatus) cltThoughtStatus.textContent = '⚠ Não foi possível salvar o aprendizado: ' + String(e.message || e);
+                                }
+                            });
+                            controls.insertBefore(learn, approve.nextSibling);
+                        }
                         approve.textContent = '↻ Gerar plano novamente';
                         approve.disabled = false;
                         if (cltThoughtStatus) cltThoughtStatus.textContent = '✓ Plano preparado e salvo. Nenhum código foi alterado ou publicado.';
