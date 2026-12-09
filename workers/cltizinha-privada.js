@@ -586,9 +586,9 @@ async function tratarAcoesPensamentos(env, dados, userKey) {
       if (!updated.trimEnd().endsWith("/*INK_EOF*/")) return resposta({ sucesso: false, codigo: "MARCADOR_FINAL_ALTERADO" }, 422);
 
       // As três versões visíveis precisam existir uma única vez e estar sincronizadas.
-      const headerPattern = /^\/\/ @version\s+(\d+\.\d+\.\d+)\s*$/m;
-      const statePattern = /^(\s*window\.__inkState\.version\s*=\s*)['"](\d+\.\d+\.\d+)['"];?\s*$/m;
-      const constPattern = /^(\s*const VERSION\s*=\s*)['"](\d+\.\d+\.\d+)['"];?\s*$/m;
+      const headerPattern = /^\/\/ @version[ \t]+(\d+\.\d+\.\d+)[ \t]*$/m;
+      const statePattern = /^([ \t]*window\.__inkState\.version[ \t]*=[ \t]*)['"](\d+\.\d+\.\d+)['"];?[ \t]*$/m;
+      const constPattern = /^([ \t]*const VERSION[ \t]*=[ \t]*)['"](\d+\.\d+\.\d+)['"];?[ \t]*$/m;
       const headerMatch = original.match(headerPattern);
       const stateMatch = original.match(statePattern);
       const constMatch = original.match(constPattern);
