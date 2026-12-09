@@ -855,11 +855,37 @@ async function garantirCerebro(db) {
   await db.prepare("CREATE INDEX IF NOT EXISTS idx_cltizinha_cerebro_user ON cltizinha_cerebro_execucoes(user_key, created_at DESC)").run();
   await db.prepare("CREATE TABLE IF NOT EXISTS cltizinha_aprendizados (id INTEGER PRIMARY KEY AUTOINCREMENT, user_key TEXT NOT NULL, categoria TEXT NOT NULL, licao TEXT NOT NULL, evidencia TEXT, confianca TEXT NOT NULL DEFAULT 'media', created_at INTEGER NOT NULL)").run();
   await db.prepare("CREATE INDEX IF NOT EXISTS idx_cltizinha_aprendizados_user ON cltizinha_aprendizados(user_key, created_at DESC)").run();
+  await db.prepare("CREATE TABLE IF NOT EXISTS cltizinha_objetivos (id INTEGER PRIMARY KEY AUTOINCREMENT, user_key TEXT NOT NULL, objetivo TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'ativo', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)").run();
+  await db.prepare("CREATE INDEX IF NOT EXISTS idx_cltizinha_objetivos_user ON cltizinha_objetivos(user_key, status, updated_at DESC)").run();
 }
 
 async function tratarAcoesCerebro(env, dados, userKey) {
   await garantirCerebro(env.DB);
   const action = textoSeguro(dados.action, 40);
+
+  if (action === "brain_overview") {
+    const [memorias, licoes, objetivos, planos] = await Promise.all([
+      env.DB.prepare("SELECT COUNT(*) AS total FROM memories WHERE user_key = ?").bind(userKey).first(),
+      env.DB.prepare("SELECT COUNT(*) AS total FROM cltizinha_aprendizados WHERE user_key = ?").bind(userKey).first(),
+      env.DB.prepare("SELECT id, objetivo, status, created_at, updated_at FROM cltizinha_objetivos WHERE user_key = ? ORDER BY updated_at DESC LIMIT 30").bind(userKey).all(),
+      env.DB.prepare("SELECT COUNT(*) AS total FROM cltizinha_cerebro_execucoes WHERE user_key = ?").bind(userKey).first()
+    ]);
+    const active = (objetivos.results || []).filter(x => x.status === "ativo").length;
+    return resposta({ sucesso: true, stats: { memorias: Number(memorias?.total || 0), aprendizados: Number(licoes?.total || 0), objetivos_ativos: active, planos: Number(planos?.total || 0) }, objetivos: objetivos.results || [] });
+  }
+  if (action === "brain_objective_add") {
+    const objective = textoSeguro(dados.objective, 240);
+    if (!objective) return resposta({ erro: "Informe um objetivo." }, 400);
+    const now = Date.now();
+    const saved = await env.DB.prepare("INSERT INTO cltizinha_objetivos (user_key, objetivo, status, created_at, updated_at) VALUES (?, ?, 'ativo', ?, ?)").bind(userKey, objective, now, now).run();
+    return resposta({ sucesso: true, id: saved.meta?.last_row_id, mensagem: "Objetivo registrado no núcleo." });
+  }
+  if (action === "brain_objective_update") {
+    const id = Number(dados.id), status = textoSeguro(dados.status, 20);
+    if (!Number.isInteger(id) || id < 1 || !["ativo", "concluido", "pausado"].includes(status)) return resposta({ erro: "Objetivo ou status inválido." }, 400);
+    const changed = await env.DB.prepare("UPDATE cltizinha_objetivos SET status = ?, updated_at = ? WHERE user_key = ? AND id = ?").bind(status, Date.now(), userKey, id).run();
+    return resposta({ sucesso: true, atualizados: changed.meta?.changes || 0 });
+  }
 
   if (action === "brain_plan") {
     if (!env.AI) return resposta({ erro: "Workers AI não está conectado." }, 500);
