@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.8
+// @version      4.52.9
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -170,7 +170,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.8';
+    const VERSION = '4.52.9';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -221,6 +221,7 @@
         dwellMul: 1,                      // multiplicador do tempo entre balões (0.5–2)
         pauseMs: 1800,                    // ms sem toque para retomar após pausa do usuário
         retryStuck: true,                 // ao travar, esquece o método e tenta de novo
+        notifyEnabled: true, notifyErrors: true, notifyUpdates: true, notifyConnection: false, notifyDesktop: false,
     };
     const cfg = { ...DEFAULTS };
     try { Object.assign(cfg, JSON.parse(RESILIENT_STATE.read(CFG_KEY) || '{}')); } catch (e) { }
@@ -255,6 +256,55 @@
         { id: 'jpn', nome: 'Japonês', vl: 'ja' },
     ];
     const curLang = () => OCR_LANGS.find(l => l.id === cfg.ocrLang) || OCR_LANGS[0];
+
+    /* Notificações locais: avisos visuais configuráveis, sem interromper a leitura. */
+    const InkNotifications = (() => {
+        let timer = 0;
+        const defaults = () => {
+            if (typeof cfg.notifyEnabled !== 'boolean') cfg.notifyEnabled = true;
+            if (typeof cfg.notifyErrors !== 'boolean') cfg.notifyErrors = true;
+            if (typeof cfg.notifyUpdates !== 'boolean') cfg.notifyUpdates = true;
+            if (typeof cfg.notifyConnection !== 'boolean') cfg.notifyConnection = false;
+            if (typeof cfg.notifyDesktop !== 'boolean') cfg.notifyDesktop = false;
+        };
+        const show = (title, message, type = 'info', category = 'event') => {
+            defaults();
+            if (!cfg.notifyEnabled) return;
+            if (category === 'error' && !cfg.notifyErrors) return;
+            if (category === 'update' && !cfg.notifyUpdates) return;
+            if (category === 'connection' && !cfg.notifyConnection) return;
+            try {
+                let box = $('ink-notification');
+                if (!box) {
+                    box = document.createElement('div');
+                    box.id = 'ink-notification';
+                    box.setAttribute('role', 'status');
+                    box.setAttribute('aria-live', 'polite');
+                    (document.body || document.documentElement).appendChild(box);
+                }
+                box.dataset.type = type;
+                box.textContent = '';
+                const head = document.createElement('strong');
+                head.textContent = String(title || 'Ink Leitor');
+                const body = document.createElement('span');
+                body.textContent = String(message || '');
+                const close = document.createElement('button');
+                close.type = 'button'; close.setAttribute('aria-label', 'Fechar notificação');
+                close.textContent = '×';
+                close.onclick = () => { clearTimeout(timer); box.remove(); };
+                box.append(head, body, close);
+                box.hidden = false;
+                clearTimeout(timer);
+                timer = setTimeout(() => { if (box.isConnected) box.remove(); }, 6500);
+            } catch (e) { }
+            if (cfg.notifyDesktop && document.hidden && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+                try { new Notification(String(title || 'Ink Leitor'), { body: String(message || ''), tag: 'ink-leitor-' + category }); } catch (e) { }
+            }
+        };
+        const test = () => show('Notificações ativadas', 'Este é um aviso de teste do Ink Leitor.', 'success', 'event');
+        defaults();
+        return { show, test };
+    })();
 
     const setStatus = msg => {
         const value = String(msg == null ? '' : msg);
@@ -3644,6 +3694,7 @@
             newsDot(); if ($('ink-news')) renderNews();
             if (vGt(m[1], VERSION)) {
                 if (manual || cfg.updSkip !== m[1]) showUpd();
+                if (cfg.notifyUpdates && cfg.notifyEnabled) InkNotifications.show('Atualização disponível', 'A versão ' + m[1] + ' está disponível.', 'info', 'update');
                 if (manual) setStatus(`⬆ Nova versão ${m[1]} disponível`);
             } else {
                 hideUpd();
@@ -3662,6 +3713,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.52.9", "d": "2026-12-09", "t": ["Sistema de notificações visuais para atualizações, erros e eventos de conexão", "Preferências configuráveis no painel Mais, com teste de notificação", "Notificações do sistema opcionais, sem solicitar permissão automaticamente"] },
         { "v": "4.52.8", "d": "2026-12-09", "t": ["Estado resiliente com cópias em memória, sessionStorage e localStorage", "Recupera automaticamente a cópia válida mais recente quando um armazenamento falha", "Migração transparente das configurações antigas preservando as preferências"] },
         { "v": "4.52.7", "d": "2026-12-09", "t": ["Nova aba exclusiva Laboratório de Autocodificação", "Escolha entre content.js e Worker Cloudflare e acompanhe o Pull Request criado", "Confirmação antes de preparar; continua sem merge automático nem deploy"] },
         { "v": "4.52.4", "d": "2026-12-08", "t": ["Executor supervisionado da Cltizinha prepara alterações em branch e abre Pull Request em rascunho", "Publicação na main exige UPAR; deploy do Worker exige SS"] },
@@ -4017,6 +4069,11 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
 #ink-panel .ia-ib{position:relative;flex:none;width:calc(var(--h) - 4px);height:calc(var(--h) - 4px);border-radius:var(--r);background:var(--ib-card)}
 #ink-panel .ia-dot{position:absolute;top:2px;right:2px;width:8px;height:8px;border-radius:50%;background:#ff3b3b}
 
+#ink-notification{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:2147483647;display:flex;align-items:flex-start;gap:10px;width:min(420px,calc(100vw - 24px));padding:12px 14px;border:1px solid #ff4f9a88;border-radius:14px;background:#2a1622;color:#ffeef5;box-shadow:0 8px 30px #0008;font:13px/1.4 system-ui,sans-serif}
+#ink-notification strong{font-weight:800;white-space:nowrap}
+#ink-notification span{flex:1;overflow-wrap:anywhere}
+#ink-notification button{border:0;background:transparent;color:inherit;font-size:20px;line-height:1;cursor:pointer}
+#ink-notification[data-type="error"]{border-color:#e66b6b}#ink-notification[data-type="success"]{border-color:#55c99a}
 #ink-panel .ia-status{margin-top:var(--g);padding:4px 2px;color:var(--ib-dim);overflow-wrap:anywhere}
 #ink-panel .ia-status:empty{display:none}
 #ink-panel.run .ia-status{color:var(--ib-txt)}
@@ -5570,6 +5627,15 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
     </details>
   </div>
 
+    <details class="ia-fold">
+      <summary>🔔 Notificações</summary>
+      <div class="ia-mstat">Escolha quais avisos aparecem no Ink Leitor. As notificações na tela não interrompem a leitura.</div>
+      <div class="ia-row"><button class="ia-chip" id="ink-notify-enabled">🔔 Avisos na tela</button></div>
+      <div class="ia-row"><button class="ia-chip" id="ink-notify-errors">⚠ Erros</button><button class="ia-chip" id="ink-notify-updates">⬆ Atualizações</button></div>
+      <div class="ia-row"><button class="ia-chip" id="ink-notify-connection">🌐 Conexão</button><button class="ia-chip" id="ink-notify-desktop">🖥 Notificação do navegador</button></div>
+      <div class="ia-row"><button class="ia-chip" id="ink-notify-test">✓ Testar aviso</button></div>
+      <div class="ia-mstat" id="ink-notify-status">Notificações do navegador só aparecem se a permissão já estiver concedida nas configurações do site.</div>
+    </details>
   <div class="ia-pane hide" data-pane="tune">
     <div class="ia-sec">Voz do audiolivro</div>
     <select class="ia-inp" id="ink-vsel"></select>
@@ -6736,6 +6802,38 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
             const ok = await copyText(cltUiHtml);
             cltUiStatus.textContent = ok ? '📋 HTML do protótipo copiado. Ele ainda não foi aplicado.' : '⚠ Não consegui copiar o HTML.';
         };
+        const paintNotifyButtons = () => {
+            const pairs = [
+                ['ink-notify-enabled', 'notifyEnabled', '🔔 Avisos na tela'],
+                ['ink-notify-errors', 'notifyErrors', '⚠ Erros'],
+                ['ink-notify-updates', 'notifyUpdates', '⬆ Atualizações'],
+                ['ink-notify-connection', 'notifyConnection', '🌐 Conexão'],
+                ['ink-notify-desktop', 'notifyDesktop', '🖥 Notificação do navegador']
+            ];
+            pairs.forEach(([id, key, label]) => {
+                const b = $(id); if (!b) return;
+                b.textContent = (cfg[key] ? '✓ ' : '○ ') + label;
+                b.classList.toggle('on', !!cfg[key]);
+            });
+            const st = $('ink-notify-status');
+            if (st) st.textContent = typeof Notification === 'undefined' ? 'Este navegador não oferece notificações do sistema.' :
+                Notification.permission === 'granted' ? 'Permissão do navegador concedida.' :
+                Notification.permission === 'denied' ? 'Permissão bloqueada pelo navegador. Altere nas configurações do site.' :
+                'Notificações do navegador aguardam permissão; os avisos na tela funcionam sem ela.';
+        };
+        const toggleNotify = async key => {
+            cfg[key] = !cfg[key];
+            if (key === 'notifyDesktop' && cfg[key] && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+                try { const permission = await Notification.requestPermission(); if (permission !== 'granted') cfg.notifyDesktop = false; } catch (e) { cfg.notifyDesktop = false; }
+            }
+            saveCfg(); paintNotifyButtons();
+            if (key === 'notifyEnabled' && cfg.notifyEnabled) InkNotifications.test();
+        };
+        [['ink-notify-enabled','notifyEnabled'],['ink-notify-errors','notifyErrors'],['ink-notify-updates','notifyUpdates'],['ink-notify-connection','notifyConnection'],['ink-notify-desktop','notifyDesktop']].forEach(([id,key]) => {
+            const b = $(id); if (b) b.onclick = () => toggleNotify(key);
+        });
+        $('ink-notify-test').onclick = () => InkNotifications.test();
+        paintNotifyButtons();
         $('ink-news-btn').onclick = () => openNews();
         $('ink-min').onclick = () => { cfg.min = !cfg.min; saveCfg(); applyMin(); };
         $$('[data-tab]', u).forEach(b => b.onclick = () => { cfg.tab = b.dataset.tab; saveCfg(); applyTab(); });
@@ -7390,6 +7488,17 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
      * 15. INIT
      * ================================================================== */
     function init() {
+        window.addEventListener('error', event => {
+            const msg = event && event.message ? String(event.message).slice(0, 180) : 'Erro JavaScript detectado.';
+            InkNotifications.show('Erro no Ink Leitor', msg, 'error', 'error');
+        });
+        window.addEventListener('unhandledrejection', event => {
+            const reason = event && event.reason;
+            const msg = String((reason && (reason.message || reason)) || 'Falha assíncrona.').slice(0, 180);
+            InkNotifications.show('Falha em uma operação', msg, 'error', 'error');
+        });
+        window.addEventListener('offline', () => InkNotifications.show('Sem conexão', 'O navegador ficou sem internet.', 'warning', 'connection'));
+        window.addEventListener('online', () => InkNotifications.show('Conexão restabelecida', 'A internet voltou.', 'success', 'connection'));
         injectCSS();
         buildPanel();
         applyPos();
