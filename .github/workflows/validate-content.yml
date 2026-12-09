@@ -1,0 +1,47 @@
+name: Validar content.js
+
+on:
+  pull_request:
+    paths:
+      - "content.js"
+      - ".github/workflows/validate-content.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "content.js"
+      - ".github/workflows/validate-content.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validar-content:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar repositório
+        uses: actions/checkout@v4
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Verificar sintaxe JavaScript
+        run: node --check content.js
+      - name: Confirmar versões sincronizadas
+        run: |
+          node <<'NODE'
+          const fs = require("fs");
+          const source = fs.readFileSync("content.js", "utf8");
+          const header = source.match(/^\/\/ @version\s+(\d+\.\d+\.\d+)\s*$/m)?.[1];
+          const state = source.match(/^\s*window\.__inkState\.version\s*=\s*['"](\d+\.\d+\.\d+)['"];?\s*$/m)?.[1];
+          const runtime = source.match(/^\s*const VERSION\s*=\s*['"](\d+\.\d+\.\d+)['"];?\s*$/m)?.[1];
+          if (!header || !state || !runtime || header !== state || header !== runtime) {
+            console.error({ header, state, runtime });
+            process.exit(1);
+          }
+          if (!source.trimEnd().endsWith("/*INK_EOF*/")) {
+            console.error("Marcador INK_EOF ausente no fim do arquivo.");
+            process.exit(1);
+          }
+          console.log("Versões sincronizadas:", header);
+          NODE
