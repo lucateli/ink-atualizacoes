@@ -5316,6 +5316,11 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
       #ink-body [data-pane="ai"] #ink-clt-command{box-sizing:border-box;min-width:0;flex:1;padding:12px 13px!important;border:1px solid #7773c9!important;border-radius:12px!important;background:#101426!important;color:#fff!important;outline:none}
       #ink-body [data-pane="ai"] #ink-clt-command:focus{border-color:#a49aff!important;box-shadow:0 0 0 3px #8d7cff22}
       #ink-body [data-pane="ai"] #ink-clt-send{border:0;border-radius:12px;background:linear-gradient(135deg,#8b73ff,#5b6cff);color:white;font-weight:800;padding:0 17px;box-shadow:0 5px 16px #655cff44}
+      #ink-body [data-pane="ai"] #ink-clt-command-result{display:flex;flex-direction:column;gap:9px;max-height:360px;overflow:auto;white-space:normal;margin-top:10px}
+      #ink-body [data-pane="ai"] .clt-chat-message{max-width:92%;padding:10px 12px;border-radius:13px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5;font-size:13px}
+      #ink-body [data-pane="ai"] .clt-chat-message.user{align-self:flex-end;background:#5546a8;color:#fff;border-bottom-right-radius:4px}
+      #ink-body [data-pane="ai"] .clt-chat-message.assistant{align-self:flex-start;background:#24283d;color:#edf0ff;border:1px solid #858bb533;border-bottom-left-radius:4px}
+      #ink-body [data-pane="ai"] .clt-chat-message.system{align-self:center;color:#b9bfd8;font-size:11px;background:transparent;padding:3px 8px}
       #ink-body [data-pane="ai"] .ia-chip{border:1px solid #7773c955;border-radius:11px;background:#292744;color:#e9e7ff;padding:9px 12px;font-weight:650}
       #ink-body [data-pane="ai"] .ia-chip:disabled{opacity:.42}
       #ink-body [data-pane="ai"] .ia-fold{border:1px solid #858bb52b;border-radius:13px;background:#171b2b;margin:10px 0;overflow:hidden}
@@ -6455,6 +6460,29 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
             context += '\nREGRAS: use somente o trecho-fonte anexado; não diga que recebeu funções não exibidas; diferencie código completo de parte; não invente evidências nem afirme testes não executados; não altere nem publique.';
             return context.slice(0, 6800);
         }
+        function cltChatAppend(role, content) {
+            if (!cltCommandResult) return null;
+            const bubble = document.createElement('div');
+            bubble.className = 'clt-chat-message ' + (role === 'user' ? 'user' : role === 'assistant' ? 'assistant' : 'system');
+            bubble.textContent = String(content || '').slice(0, 8000);
+            cltCommandResult.appendChild(bubble);
+            cltCommandResult.scrollTop = cltCommandResult.scrollHeight;
+            while (cltCommandResult.children.length > 60) cltCommandResult.removeChild(cltCommandResult.firstElementChild);
+            return bubble;
+        }
+        async function cltChatLoadHistory() {
+            try {
+                const response = await fetch(CLTIZINHA_API, {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: 'chat_history', sessionId: CLT_SESSION_ID })
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok || !Array.isArray(data.mensagens) || !data.mensagens.length) return;
+                cltCommandResult.textContent = '';
+                data.mensagens.forEach(item => cltChatAppend(item.role === 'user' ? 'user' : 'assistant', item.content));
+            } catch (e) { /* Histórico indisponível: a conversa atual continua funcionando. */ }
+        }
+        cltChatLoadHistory();
         const sendCltCommand = guard('cltizinha.command', async () => {
             const value = String(cltCommandInput.value || '').trim();
             if (!value) {
@@ -6464,12 +6492,14 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
             const localResult = Cltizinha.command(value);
             cltCommandInput.value = '';
             if (!localResult.startsWith('Não reconheci esse comando.')) {
-                cltCommandResult.textContent = localResult;
+                cltChatAppend('user', value);
+                cltChatAppend('assistant', localResult);
                 return;
             }
+            cltChatAppend('user', value);
             cltCommandInput.disabled = true;
             cltSendButton.disabled = true;
-            cltCommandResult.textContent = '🧠 Cltizinha está pensando...';
+            const thinking = cltChatAppend('system', '🧠 Cltizinha está pensando...');
             try {
                 const rememberMatch = /^lembre(?:-se)?\s*:\s*([\s\S]+)$/i.exec(value);
                 const forgetMatch = /^esqueça\s*:\s*([\s\S]+)$/i.exec(value);
@@ -6499,14 +6529,17 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                     throw new Error(data.erro || ('Falha na conexão (' + response.status + ').'));
                 }
                 if (Array.isArray(data.memorias)) {
-                    cltCommandResult.textContent = data.memorias.length
+                    if (thinking && thinking.parentNode) thinking.remove();
+                    cltChatAppend('assistant', data.memorias.length
                         ? '🧠 Memórias permanentes:\n' + data.memorias.map(m => '• ' + m.content).join('\n')
-                        : 'Ainda não tenho memórias permanentes salvas.';
+                        : 'Ainda não tenho memórias permanentes salvas.');
                 } else {
-                    cltCommandResult.textContent = data.resposta || data.mensagem || data.erro || 'A Cltizinha não retornou uma resposta.';
+                    if (thinking && thinking.parentNode) thinking.remove();
+                    cltChatAppend('assistant', data.resposta || data.mensagem || data.erro || 'A Cltizinha não retornou uma resposta.');
                 }
             } catch (e) {
-                cltCommandResult.textContent = '⚠ Não consegui falar com a Cltizinha: ' + String(e.message || e) + (navigator.onLine ? '' : ' Verifique sua conexão com a internet.');
+                if (thinking && thinking.parentNode) thinking.remove();
+                cltChatAppend('assistant', '⚠ Não consegui falar com a Cltizinha: ' + String(e.message || e) + (navigator.onLine ? '' : ' Verifique sua conexão com a internet.'));
                 logErr('cltizinha.api', e);
             } finally {
                 cltCommandInput.disabled = false;
