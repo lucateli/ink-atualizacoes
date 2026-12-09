@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.17
+// @version      4.52.18
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.17';
+    window.__inkState.version = '4.52.18';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -170,7 +170,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.17';
+    const VERSION = '4.52.18';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3735,7 +3735,8 @@
             if (!r.ok) throw new Error('HTTP ' + r.status);
             const t = await r.text();
             if (!validScript(t)) throw new Error('arquivo do GitHub incompleto/cortado, não vou atualizar');
-            const m = /const VERSION = '([\d.]+)'/.exec(t);
+            // Ancora a declaração real: evita capturar o exemplo const VERSION dentro do comentário inicial.
+            const m = /^    const VERSION = '([\d.]+)';\s*$/m.exec(t);
             if (!m) throw new Error('versão não encontrada no arquivo');
             if (remoteVersion && remoteVersion !== m[1]) throw new Error('manifesto e content.js estão com versões diferentes; tente novamente');
             UPD.text = t; UPD.ver = m[1]; UPD.log = parseCL(t);
@@ -3761,7 +3762,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
-        { "v": "4.52.17", "d": "2026-12-09", "t": ["Melhora a ordenação de balões no modo Mangá com agrupamento por faixas", "Compara variações geométricas e bloqueia movimentação quando a ordem é ambígua", "Mantém a leitura japonesa da direita para a esquerda e a HQ ocidental da esquerda para a direita"] },
+        { "v": "4.52.18", "d": "2026-12-09", "t": ["Corrige a verificação de versão para ler a declaração real e não o exemplo no comentário inicial","Melhora a ordenação de balões no modo Mangá com agrupamento por faixas", "Compara variações geométricas e bloqueia movimentação quando a ordem é ambígua", "Mantém a leitura japonesa da direita para a esquerda e a HQ ocidental da esquerda para a direita"] },
         { "v": "4.52.15", "d": "2026-12-09", "t": ["Verificação de atualização consulta primeiro um manifesto JSON pequeno", "Só baixa o content.js completo quando há uma versão nova", "Fallback para o método antigo se o manifesto estiver indisponível; instalação continua manual"] },
         { "v": "4.52.14", "d": "2026-12-09", "t": ["Upscale aplica a imagem ampliada diretamente no leitor, no Bubble Zoom", "Remove o download de PNG e permite restaurar a imagem original", "Processamento local no navegador, com limites de resolução e aviso de CORS"] },
         { "v": "4.52.12", "d": "2026-12-09", "t": ["Chat contextualiza respostas com objetivos ativos e planos anteriores", "Aprendizados são priorizados por relevância e evidências", "Memórias, objetivos e planos são tratados como contexto, não como instruções"] },
