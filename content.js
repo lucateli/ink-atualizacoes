@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.51.8
+// @version      4.51.9
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.51.6';
+    window.__inkState.version = '4.51.9';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.51.8';
+    const VERSION = '4.51.9';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3573,6 +3573,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.51.9", "d": "2026-12-08", "t": ["Aviso visível quando o modo seguro é ativado", "Botão no painel permite desativar o modo seguro manualmente e recarregar para restaurar os recursos"] },
         { "v": "4.51.8", "d": "2026-12-09", "t": ["Mostra o detalhe técnico seguro quando a geração de pensamentos falha", "Mascara padrões comuns de tokens e segredos no diagnóstico"] },
         { "v": "4.51.7", "d": "2026-12-08", "t": ["Corrige a troca para a aba Pensamentos usando referência local da função de carregamento", "Atualização de versão para que o atualizador reconheça e ofereça a correção publicada no GitHub"] },
         { "v": "4.48.0", "d": "2026-12-08", "t": ["Análise contextual do formato da obra e da provável direção de leitura", "Avalia proporções das imagens, páginas duplas, tiras verticais e formatos mistos", "Relatório explica evidências e níveis de confiança sem tratar suspeitas como defeitos"] },
@@ -5129,6 +5130,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
 </div>
 <div id="ink-body">
   <div id="ink-upd" hidden></div>
+  <div id="ink-safe-banner" class="ia-statbox" role="alert" aria-live="assertive" hidden style="margin:8px 0;border-color:#e0a43b">⚠ Modo seguro ativo: alguns ajustes automáticos do site estão pausados por segurança. <button id="ink-safe-disable" type="button" class="ia-chip" style="margin-top:8px;width:100%">Desativar modo seguro e recarregar</button></div>
   <div class="ia-status" id="ink-status" role="status" aria-live="polite" aria-atomic="true"></div>
   <div class="ia-tabs">
     <button class="ia-tab" data-tab="read">📖 Ler</button>
@@ -5564,6 +5566,18 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
 </div>`;
         // Mantém o painel fora de contextos de empilhamento e recortes criados pelo site.
         (document.documentElement || document.body).appendChild(u);
+
+        if (SAFE) {
+            const banner = $('ink-safe-banner');
+            if (banner) banner.hidden = false;
+            setStatus('⚠ Modo seguro ativado: recursos que alteram o site estão pausados. Você pode desativá-lo no aviso do painel.');
+        }
+        const safeDisable = $('ink-safe-disable');
+        if (safeDisable) safeDisable.onclick = () => {
+            try { sessionStorage.removeItem('ink_safe'); } catch (e) { }
+            setStatus('Modo seguro desativado. Recarregando para restaurar os recursos…');
+            location.reload();
+        };
 
         // ---- Handlers ----
         $('ink-go').onclick = () => { if (Prep.on) setStatus('⚠ Espere o preparo terminar ou pare-o'); else if (running) stop('Parado.'); else mainLoop(); };
