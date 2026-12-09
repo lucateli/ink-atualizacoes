@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.14
+// @version      4.52.15
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.14';
+    window.__inkState.version = '4.52.15';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -170,7 +170,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.14';
+    const VERSION = '4.52.15';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3620,6 +3620,7 @@
      *  Sem nenhum dos dois (Tampermonkey): baixa o arquivo como fallback.
      * ================================================================== */
     const UPD_URL = 'https://raw.githubusercontent.com/lucateli/ink-atualizacoes/main/content.js';
+    const UPD_META_URL = 'https://raw.githubusercontent.com/lucateli/ink-atualizacoes/main/version.json';
     const UPD = { text: '', ver: '', log: null };
     const vnum = v => String(v).split('.').map(n => parseInt(n, 10) || 0);
     const vGt = (a, b) => {
@@ -3684,12 +3685,38 @@
     async function checkUpdate(manual) {
         try {
             if (manual) setStatus('🔄 Verificando atualização…');
+
+            // Consulta primeiro um manifesto minúsculo. Só baixa os ~500 KB do
+            // content.js quando existe uma versão realmente nova (ou no fallback).
+            let remoteVersion = '';
+            try {
+                const meta = await fetch(UPD_META_URL + '?t=' + Date.now(), { cache: 'no-store' });
+                if (meta.ok) {
+                    const data = await meta.json();
+                    if (data && /^\d+\.\d+\.\d+$/.test(String(data.version || ''))) {
+                        remoteVersion = String(data.version);
+                    }
+                }
+            } catch (_) { /* fallback seguro para o arquivo completo abaixo */ }
+
+            if (remoteVersion && !vGt(remoteVersion, VERSION)) {
+                UPD.ver = remoteVersion;
+                UPD.text = '';
+                UPD.log = null;
+                hideUpd();
+                newsDot();
+                if ($('ink-news')) renderNews();
+                if (manual) setStatus(`✓ Já está na versão mais recente (${VERSION})`);
+                return;
+            }
+
             const r = await fetch(UPD_URL + '?t=' + Date.now(), { cache: 'no-store' });
             if (!r.ok) throw new Error('HTTP ' + r.status);
             const t = await r.text();
             if (!validScript(t)) throw new Error('arquivo do GitHub incompleto/cortado, não vou atualizar');
             const m = /const VERSION = '([\d.]+)'/.exec(t);
             if (!m) throw new Error('versão não encontrada no arquivo');
+            if (remoteVersion && remoteVersion !== m[1]) throw new Error('manifesto e content.js estão com versões diferentes; tente novamente');
             UPD.text = t; UPD.ver = m[1]; UPD.log = parseCL(t);
             newsDot(); if ($('ink-news')) renderNews();
             if (vGt(m[1], VERSION)) {
@@ -3713,6 +3740,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.52.15", "d": "2026-12-09", "t": ["Verificação de atualização consulta primeiro um manifesto JSON pequeno", "Só baixa o content.js completo quando há uma versão nova", "Fallback para o método antigo se o manifesto estiver indisponível; instalação continua manual"] },
         { "v": "4.52.14", "d": "2026-12-09", "t": ["Upscale aplica a imagem ampliada diretamente no leitor, no Bubble Zoom", "Remove o download de PNG e permite restaurar a imagem original", "Processamento local no navegador, com limites de resolução e aviso de CORS"] },
         { "v": "4.52.12", "d": "2026-12-09", "t": ["Chat contextualiza respostas com objetivos ativos e planos anteriores", "Aprendizados são priorizados por relevância e evidências", "Memórias, objetivos e planos são tratados como contexto, não como instruções"] },
         { "v": "4.52.11", "d": "2026-12-09", "t": ["Corrige o escopo do modo código no chat da Cltizinha", "Expõe o estado do modo código por método interno seguro", "Mantém comandos CLT e recursos de leitura sem alterações"] },
