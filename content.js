@@ -5777,8 +5777,16 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                         .replace(/(Bearer\s+)[^\s]+/gi, '$1[oculto]')
                         .replace(/(api[_-]?key|token|secret|authorization)([\"'\s:=]+)[^,\s\"']+/gi, '$1$2[oculto]');
                 }
-                const mensagem = data.erro || ('Falha na Caixa de Pensamentos (' + response.status + ').');
-                throw new Error(mensagem + (detalhe ? ' Detalhe: ' + detalhe : ''));
+                const mensagem = data.mensagem || data.erro || ('Falha na Caixa de Pensamentos (' + response.status + ').');
+                const diagnostico = [
+                    data.codigo ? 'código: ' + String(data.codigo).slice(0, 80) : '',
+                    data.etapa ? 'etapa: ' + String(data.etapa).slice(0, 80) : '',
+                    data.status_http ? 'HTTP do GitHub: ' + String(data.status_http).slice(0, 12) : '',
+                    data.branch ? 'branch: ' + String(data.branch).slice(0, 100) : ''
+                ].filter(Boolean).join(' · ');
+                throw new Error(mensagem +
+                    (diagnostico ? ' [' + diagnostico + ']' : '') +
+                    (detalhe ? ' Detalhe: ' + detalhe : ''));
             }
             return data;
         }
