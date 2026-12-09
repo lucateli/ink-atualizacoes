@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.13
+// @version      4.52.14
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.13';
+    window.__inkState.version = '4.52.14';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -170,7 +170,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.13';
+    const VERSION = '4.52.14';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3617,7 +3617,7 @@
      * 12b. ATUALIZAÇÃO (compara com o content.js do GitHub)
      *  Extensão: o botão "Atualizar" pede ao bg.js para baixar o arquivo novo; depois F5.
      *  App (APK): a ponte nativa baixa e recarrega a página sozinha.
-     *  Sem nenhum dos dois (Tampermonkey): baixa o arquivo como fallback.
+     *  Sem ponte nativa/extensão: informa que atualização automática não está disponível; nunca baixa arquivo manualmente.
      * ================================================================== */
     const UPD_URL = 'https://raw.githubusercontent.com/lucateli/ink-atualizacoes/main/content.js';
     const UPD = { text: '', ver: '', log: null };
@@ -3644,13 +3644,6 @@
             window.postMessage({ inkUpd: id }, '*');
         });
     }
-    function downloadNew() {
-        const url = URL.createObjectURL(new Blob([UPD.text], { type: 'text/javascript' }));
-        const a = document.createElement('a'); a.href = url; a.download = 'content.js';
-        document.body.appendChild(a); a.click(); a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 5000);
-        setStatus('Baixado como content.js. Troque o arquivo e recarregue.');
-    }
     async function applyUpdate() {
         setStatus('⏳ Atualizando…');
         try {
@@ -3658,7 +3651,7 @@
             if (r && r.ok) setStatus(r.src === 'app' ? '✓ Atualizado! Recarregando…' : `✓ Atualizado (${r.src}). Aperte F5 para aplicar.`);
             else setStatus('⚠ Ative "Permitir scripts de usuário" nos Detalhes da extensão e tente de novo.');
         } catch (e) {
-            if (UPD.text && !window.InkNative) downloadNew(); else setStatus('⚠ ' + (e.message || e));
+            setStatus('⚠ Atualização sem download indisponível neste modo. Abra o Ink Leitor oficial ou use a extensão compatível. ' + (e.message || e));
         }
     }
 
@@ -3713,7 +3706,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
-        { "v": "4.52.13", "d": "2026-12-09", "t": ["Upscale local para ampliar capas, páginas e ilustrações em 2× ou 3×", "Prévia e download em PNG sem alterar o arquivo original", "Processamento no navegador com limites de resolução e aviso de CORS"] },
+        { "v": "4.52.14", "d": "2026-12-09", "t": ["Atualização do content.js sem download manual", "O APK aplica a versão do GitHub pelo armazenamento interno e recarrega", "Sem ponte nativa ou extensão compatível, o atualizador informa a limitação sem baixar arquivo"] },
         { "v": "4.52.12", "d": "2026-12-09", "t": ["Chat contextualiza respostas com objetivos ativos e planos anteriores", "Aprendizados são priorizados por relevância e evidências", "Memórias, objetivos e planos são tratados como contexto, não como instruções"] },
         { "v": "4.52.11", "d": "2026-12-09", "t": ["Corrige o escopo do modo código no chat da Cltizinha", "Expõe o estado do modo código por método interno seguro", "Mantém comandos CLT e recursos de leitura sem alterações"] },
         { "v": "4.52.10", "d": "2026-12-09", "t": ["Conversa por texto com histórico persistente da Cltizinha", "Mensagens em balões; Enter envia e Shift+Enter cria nova linha", "Recupera as últimas mensagens da sessão ao reabrir o painel"] },
