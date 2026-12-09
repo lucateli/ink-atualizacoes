@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.6
+// @version      4.52.7
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.6';
+    window.__inkState.version = '4.52.7';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -122,7 +122,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.6';
+    const VERSION = '4.52.7';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3614,6 +3614,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.52.7", "d": "2026-12-09", "t": ["Nova aba exclusiva Laboratório de Autocodificação", "Escolha entre content.js e Worker Cloudflare e acompanhe o Pull Request criado", "Confirmação antes de preparar; continua sem merge automático nem deploy"] },
         { "v": "4.52.4", "d": "2026-12-08", "t": ["Executor supervisionado da Cltizinha prepara alterações em branch e abre Pull Request em rascunho", "Publicação na main exige UPAR; deploy do Worker exige SS"] },
         { "v": "4.52.1", "d": "2026-12-08", "t": ["Aprovar um pensamento inicia o desenvolvimento de um plano", "Permite registrar resultado verificado como aprendizado permanente", "Publicação e implantação continuam exigindo autorização separada"] },
         { "v": "4.51.9", "d": "2026-12-08", "t": ["Aviso visível quando o modo seguro é ativado", "Botão no painel permite desativar o modo seguro manualmente e recarregar para restaurar os recursos"] },
@@ -5185,6 +5186,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
     <button class="ia-tab" data-tab="more">⚙ Mais</button>
     <button class="ia-tab" data-tab="ai">🧠 Cltizinha</button>
     <button class="ia-tab" data-tab="thoughts" title="Caixa de Pensamentos da Cltizinha">💭 Ideias</button>
+    <button class="ia-tab" data-tab="code" title="Laboratório de Autocodificação">💻 Autocódigo</button>
   </div>
 
   <div class="ia-pane hide" data-pane="ai">
@@ -5324,6 +5326,48 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
     <div class="ia-mstat">Ela aprende com os dados locais. No Laboratório de Interface, pode gerar protótipos para prévia isolada; nada é aplicado ao Ink nem publicado. As alterações reais de código continuam dependendo de preparação e autorização explícita.</div>
   </div>
 
+
+
+  <div class="ia-pane hide" data-pane="code">
+    <style id="ink-code-lab-style">
+      #ink-body [data-pane="code"]{color:#e8eaf5;padding:14px 12px 24px}
+      #ink-body [data-pane="code"] .clab-hero{padding:18px;border:1px solid #8b80ff66;border-radius:18px;background:radial-gradient(ellipse at 90% 0%,#7568e955,transparent 48%),linear-gradient(135deg,#252447,#151a2c);margin-bottom:12px}
+      #ink-body [data-pane="code"] .clab-kicker{font-size:10px;letter-spacing:1.6px;text-transform:uppercase;color:#c1baff;font-weight:800}
+      #ink-body [data-pane="code"] .clab-title{font-size:22px;font-weight:850;color:#fff;margin:7px 0}
+      #ink-body [data-pane="code"] .clab-copy{font-size:12px;line-height:1.55;color:#c9cce4}
+      #ink-body [data-pane="code"] .clab-card{padding:13px;border:1px solid #858bb544;border-radius:15px;background:linear-gradient(145deg,#22263b,#171b2d);margin:10px 0}
+      #ink-body [data-pane="code"] .clab-label{display:block;color:#c9c5ff;font-size:11px;font-weight:750;margin:9px 0 5px}
+      #ink-body [data-pane="code"] .clab-field{box-sizing:border-box;width:100%;min-width:0;padding:10px 11px;border:1px solid #7773c955;border-radius:10px;background:#101426;color:#fff;font:inherit}
+      #ink-body [data-pane="code"] textarea.clab-field{min-height:150px;resize:vertical;line-height:1.5}
+      #ink-body [data-pane="code"] .clab-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+      #ink-body [data-pane="code"] .clab-run{border:1px solid #55b88b88;border-radius:10px;background:#174b3a;color:#d7ffea;padding:10px 13px;font-weight:800;cursor:pointer}
+      #ink-body [data-pane="code"] .clab-run:disabled{opacity:.6;cursor:wait}
+      #ink-body [data-pane="code"] .clab-status{padding:11px;border:1px solid #858bb544;border-radius:11px;background:#101426;color:#dfe3f8;font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+      #ink-body [data-pane="code"] .clab-status a{color:#a9a1ff;font-weight:800}
+    </style>
+    <section class="clab-hero">
+      <div class="clab-kicker">Cltizinha · ambiente experimental</div>
+      <div class="clab-title">Laboratório de Autocodificação</div>
+      <div class="clab-copy">Uma área exclusiva para pedir melhorias no próprio código. A Cltizinha prepara a alteração em uma branch isolada e abre um Pull Request em rascunho para você revisar.</div>
+    </section>
+    <section class="clab-card">
+      <label class="clab-label" for="ink-code-lab-target">Arquivo que ela deve trabalhar</label>
+      <select id="ink-code-lab-target" class="clab-field">
+        <option value="content">Ink Leitor · content.js</option>
+        <option value="worker">Cérebro da Cltizinha · Worker Cloudflare</option>
+      </select>
+      <label class="clab-label" for="ink-code-lab-title">O que vamos melhorar?</label>
+      <input id="ink-code-lab-title" class="clab-field" maxlength="120" placeholder="Ex.: melhorar tratamento de erros do leitor">
+      <label class="clab-label" for="ink-code-lab-task">Descreva a tarefa</label>
+      <textarea id="ink-code-lab-task" class="clab-field" maxlength="3000" placeholder="Explique o problema, o comportamento esperado e como verificar a melhoria."></textarea>
+      <div class="clab-actions"><button id="ink-code-lab-run" class="clab-run" type="button">✓ Aprovar tarefa e preparar PR</button></div>
+      <p class="clab-copy">Ao clicar, você autoriza esta tarefa a ser preparada. Isso não autoriza mesclar na main nem implantar o Worker. Essas etapas continuam separadas.</p>
+    </section>
+    <section class="clab-card">
+      <div class="clab-label">Acompanhamento</div>
+      <div id="ink-code-lab-status" class="clab-status" role="status" aria-live="polite">Aguardando uma tarefa. O resultado e o link do PR aparecerão aqui.</div>
+    </section>
+  </div>
 
   <div class="ia-pane hide" data-pane="thoughts">
     <style id="ink-clt-thoughts-style">
@@ -6027,6 +6071,45 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                 cltThoughtSave.disabled = false;
             }
         };
+
+        const codeLabRun = $('ink-code-lab-run');
+        if (codeLabRun) codeLabRun.addEventListener('click', async () => {
+            const target = $('ink-code-lab-target')?.value || 'content';
+            const titleInput = $('ink-code-lab-title');
+            const taskInput = $('ink-code-lab-task');
+            const status = $('ink-code-lab-status');
+            const title = String(titleInput?.value || '').trim();
+            const task = String(taskInput?.value || '').trim();
+            if (!title || !task) { if (status) status.textContent = 'Informe um título e descreva a melhoria antes de continuar.'; return; }
+            const targetLabel = target === 'worker' ? 'Worker Cloudflare' : 'content.js';
+            if (!window.confirm('Autorizar a Cltizinha a preparar esta tarefa no arquivo ' + targetLabel + ', criar uma branch e abrir um PR em rascunho? A main e o deploy não serão alterados.')) return;
+            codeLabRun.disabled = true;
+            codeLabRun.textContent = 'Preparando branch e Pull Request...';
+            if (status) status.textContent = '1/3 · Guardando tarefa na nuvem...';
+            try {
+                const taskText = (target === 'worker' ? 'Worker Cloudflare: ' : 'Arquivo content.js: ') + task;
+                const saved = await cltThoughtRequest({ action: 'thought_add', title: 'Autocodificação: ' + title, pensamento: taskText, tipo: 'ideia', prioridade: 'alta' });
+                const id = Number(saved.id);
+                if (!Number.isInteger(id) || id < 1) throw new Error('A tarefa foi recebida, mas o identificador não retornou. Atualize a Caixa de Ideias antes de repetir.');
+                if (status) status.textContent = '2/3 · Tarefa criada. Aprovando a execução...';
+                await cltThoughtRequest({ action: 'thought_update', id, status: 'aprovado' });
+                if (status) status.textContent = '3/3 · Cltizinha está analisando o arquivo e preparando o PR...';
+                const result = await cltThoughtRequest({ action: 'code_execute', id });
+                if (!result.url || !result.pull_request) throw new Error('A execução terminou sem retornar o link do Pull Request. Confira a Caixa de Ideias e o GitHub.');
+                status.replaceChildren();
+                status.appendChild(document.createTextNode('✓ Pull Request #' + result.pull_request + ' criado em rascunho.\nArquivo: ' + (result.arquivo || targetLabel) + '\nBranch: ' + (result.branch || 'criada') + '\n\n'));
+                const link = document.createElement('a'); link.href = result.url; link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = 'Abrir e revisar o Pull Request'; status.appendChild(link);
+                if (result.resumo) { status.appendChild(document.createElement('br')); status.appendChild(document.createTextNode(String(result.resumo))); }
+                if (titleInput) titleInput.value = ''; if (taskInput) taskInput.value = '';
+                if (cltThoughtStatus) cltThoughtStatus.textContent = 'Tarefa de autocodificação enviada pelo laboratório.';
+                if (typeof cltThoughtLoad === 'function') await cltThoughtLoad();
+            } catch (e) {
+                if (status) status.textContent = '⚠ Não foi possível concluir a tarefa: ' + String(e.message || e) + '\n\nAntes de tentar novamente, confira a Caixa de Ideias e as branches/PRs no GitHub para evitar duplicatas.';
+            } finally {
+                codeLabRun.disabled = false;
+                codeLabRun.textContent = '✓ Aprovar tarefa e preparar PR';
+            }
+        });
 
         // Consulta verificável do código: inventário de funções e envio de trechos numerados sob demanda.
         function cltizinhaFindFunction(source, name) {
@@ -6765,14 +6848,15 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
 
     function applyTab() {
         const u = $('ink-panel'); if (!u) return;
-        const t = ['music', 'tune', 'more', 'ai', 'thoughts'].includes(cfg.tab) ? cfg.tab : 'read';
+        const t = ['music', 'tune', 'more', 'ai', 'thoughts', 'code'].includes(cfg.tab) ? cfg.tab : 'read';
         $$('[data-tab]', u).forEach(b => b.classList.toggle('on', b.dataset.tab === t));
-        const r = u.querySelector('[data-pane="read"]'), m = u.querySelector('[data-pane="music"]'), x = u.querySelector('[data-pane="more"]'), tu = u.querySelector('[data-pane="tune"]'), ai = u.querySelector('[data-pane="ai"]'), thoughts = u.querySelector('[data-pane="thoughts"]');
+        const r = u.querySelector('[data-pane="read"]'), m = u.querySelector('[data-pane="music"]'), x = u.querySelector('[data-pane="more"]'), tu = u.querySelector('[data-pane="tune"]'), ai = u.querySelector('[data-pane="ai"]'), thoughts = u.querySelector('[data-pane="thoughts"]'); const code = u.querySelector('[data-pane="code"]');
         if (r) r.classList.toggle('hide', t !== 'read');
         if (tu) tu.classList.toggle('hide', t !== 'tune');
         if (x) x.classList.toggle('hide', t !== 'more');
         if (ai) ai.classList.toggle('hide', t !== 'ai');
         if (thoughts) thoughts.classList.toggle('hide', t !== 'thoughts');
+        if (code) code.classList.toggle('hide', t !== 'code');
         if (t === 'ai') Cltizinha.paint();
         if (t === 'thoughts' && typeof u.__cltThoughtLoad === 'function') u.__cltThoughtLoad();
         if (m) m.classList.toggle('ghost', t !== 'music'); // fica fora da tela (não some) p/ o YouTube continuar tocando
