@@ -368,6 +368,42 @@ async function tratarAcoesPensamentos(env, dados, userKey) {
   await garantirCaixaPensamentos(env.DB);
   const action = textoSeguro(dados.action, 40);
 
+  // Diagnóstico somente de leitura: confirma se o segredo GitHub_TOKEN
+  // consegue ler o arquivo-alvo no repositório, sem criar commits ou branches.
+  if (action === "github_token_test") {
+    if (!env.GITHUB_TOKEN) {
+      return resposta({ sucesso: false, codigo: "TOKEN_AUSENTE", mensagem: "O segredo GITHUB_TOKEN não está disponível neste ambiente." }, 503);
+    }
+    try {
+      const gh = await fetch("https://api.github.com/repos/lucateli/ink-atualizacoes/contents/content.js?ref=main", {
+        method: "GET",
+        headers: {
+          "Accept": "application/vnd.github+json",
+          "Authorization": "Bearer " + env.GITHUB_TOKEN,
+          "X-GitHub-Api-Version": "2022-11-28",
+          "User-Agent": "Cltizinha-Ink-Leitor"
+        }
+      });
+      if (!gh.ok) {
+        const code = gh.status === 401 ? "TOKEN_INVALIDO" :
+          gh.status === 403 ? "SEM_PERMISSAO_OU_LIMITE" :
+          gh.status === 404 ? "REPOSITORIO_OU_ARQUIVO_NAO_ACESSIVEL" : "ERRO_GITHUB";
+        return resposta({ sucesso: false, codigo: code, status_http: gh.status,
+          mensagem: "O GitHub recusou a leitura. Verifique validade, acesso ao repositório e permissão Contents: Read." }, 502);
+      }
+      const file = await gh.json();
+      if (file.type !== "file" || !file.sha) {
+        return resposta({ sucesso: false, codigo: "RESPOSTA_INESPERADA", mensagem: "O GitHub respondeu, mas não confirmou o arquivo content.js." }, 502);
+      }
+      return resposta({ sucesso: true, codigo: "TOKEN_VALIDO_LEITURA",
+        repositorio: "lucateli/ink-atualizacoes", arquivo: "content.js", branch: "main",
+        sha: file.sha, mensagem: "Token autenticado e leitura do arquivo confirmada. Nenhum arquivo foi alterado." });
+    } catch (erro) {
+      return resposta({ sucesso: false, codigo: "FALHA_CONEXAO_GITHUB",
+        mensagem: "Não foi possível conectar ao GitHub para validar a leitura." }, 502);
+    }
+  }
+
   if (action === "thought_add") {
     const titulo = textoSeguro(dados.title, 150);
     const pensamento = textoSeguro(dados.pensamento, 3000);
