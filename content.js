@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.51.9
+// @version      4.52.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.51.9';
+    window.__inkState.version = '4.52.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -81,7 +81,7 @@
         const iv = setInterval(tick, 1500);
     })();
 
-    const VERSION = '4.51.9';
+    const VERSION = '4.52.0';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3573,6 +3573,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.52.0", "d": "2026-12-08", "t": ["Adiciona botão para aprovar diretamente cada pensamento da Cltizinha", "A aprovação é sincronizada com a nuvem e não publica nem altera código automaticamente"] },
         { "v": "4.51.9", "d": "2026-12-08", "t": ["Aviso visível quando o modo seguro é ativado", "Botão no painel permite desativar o modo seguro manualmente e recarregar para restaurar os recursos"] },
         { "v": "4.51.8", "d": "2026-12-09", "t": ["Mostra o detalhe técnico seguro quando a geração de pensamentos falha", "Mascara padrões comuns de tokens e segredos no diagnóstico"] },
         { "v": "4.51.7", "d": "2026-12-08", "t": ["Corrige a troca para a aba Pensamentos usando referência local da função de carregamento", "Atualização de versão para que o atualizador reconheça e ofereça a correção publicada no GitHub"] },
@@ -5305,6 +5306,8 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
       #ink-body [data-pane="thoughts"] .clt-thought-meta{color:#aeb5d0;font-size:10px;margin-top:9px}
       #ink-body [data-pane="thoughts"] .clt-thought-card select{max-width:100%;padding:7px;border:1px solid #7773c955;border-radius:9px;background:#101426;color:#fff}
       #ink-body [data-pane="thoughts"] .clt-thought-delete{border:1px solid #b86b7655;border-radius:9px;background:#4a202c;color:#ffdce1;padding:7px 9px}
+      #ink-body [data-pane="thoughts"] .clt-thought-approve{border:1px solid #55b88b88;border-radius:9px;background:#174b3a;color:#d7ffea;padding:8px 12px;font-weight:750;cursor:pointer}
+      #ink-body [data-pane="thoughts"] .clt-thought-approve:disabled{opacity:.7;cursor:default}
       @media(max-width:360px){#ink-body [data-pane="thoughts"] .clt-thought-actions>*{flex:1 1 100%}}
     </style>
     <section class="clt-thought-hero">
@@ -5745,6 +5748,30 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                     }
                 });
                 controls.appendChild(select);
+
+                const approve = cltThoughtElement(
+                    'button',
+                    'clt-thought-approve',
+                    item.status === 'aprovado' ? '✓ Aprovado' : '✓ Aprovar pensamento'
+                );
+                approve.type = 'button';
+                approve.disabled = item.status === 'aprovado';
+                approve.setAttribute('aria-label', 'Aprovar pensamento ' + (item.titulo || ''));
+                approve.addEventListener('click', async () => {
+                    if (approve.disabled) return;
+                    approve.disabled = true;
+                    approve.textContent = 'Salvando...';
+                    try {
+                        await cltThoughtRequest({ action: 'thought_update', id: Number(item.id), status: 'aprovado' });
+                        if (cltThoughtStatus) cltThoughtStatus.textContent = '✓ Pensamento aprovado e sincronizado. Nenhum código foi alterado.';
+                        await cltThoughtLoad();
+                    } catch (e) {
+                        approve.disabled = false;
+                        approve.textContent = '✓ Aprovar pensamento';
+                        if (cltThoughtStatus) cltThoughtStatus.textContent = '⚠ Não foi possível aprovar: ' + String(e.message || e);
+                    }
+                });
+                controls.appendChild(approve);
 
                 const remove = cltThoughtElement('button', 'clt-thought-delete', 'Excluir');
                 remove.type = 'button';
