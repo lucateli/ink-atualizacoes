@@ -1420,6 +1420,19 @@ export default {
         return resposta({ sucesso: true, memorias: result.results || [] });
       }
 
+      if (action === "chat_history") {
+        let historySession = textoSeguro(dados.sessionId, 80);
+        if (!sessionValida(historySession)) return resposta({ sucesso: true, mensagens: [] });
+        const rows = await env.DB.prepare(
+          "SELECT role, content, created_at FROM messages WHERE user_key = ? AND session_id = ? ORDER BY created_at DESC LIMIT 40"
+        ).bind(userKey, historySession).all();
+        return resposta({ sucesso: true, mensagens: (rows.results || []).reverse().map(row => ({
+          role: row.role === "user" ? "user" : "assistant",
+          content: textoSeguro(row.content, 8000),
+          created_at: Number(row.created_at || 0)
+        })) });
+      }
+
       if (action !== "chat") return resposta({ erro: "Ação não reconhecida." }, 400);
       if (!env.AI) return resposta({ erro: "Workers AI não está conectado." }, 500);
 
