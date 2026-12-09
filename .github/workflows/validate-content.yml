@@ -4,12 +4,14 @@ on:
   pull_request:
     paths:
       - "content.js"
+      - "workers/cltizinha-privada.js"
       - ".github/workflows/validate-content.yml"
   push:
     branches:
       - main
     paths:
       - "content.js"
+      - "workers/cltizinha-privada.js"
       - ".github/workflows/validate-content.yml"
 
 permissions:
@@ -25,8 +27,10 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "20"
-      - name: Verificar sintaxe JavaScript
+      - name: Verificar sintaxe JavaScript do leitor
         run: node --check content.js
+      - name: Verificar sintaxe JavaScript do Worker
+        run: node --check workers/cltizinha-privada.js
       - name: Confirmar versões sincronizadas
         run: |
           node <<'NODE'
