@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.9
+// @version      4.52.10
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -18,7 +18,7 @@
  *  2. Entregar o arquivo COMPLETO, nunca só trechos ou "diffs".
  *  3. Aumentar a versão em AMBOS os lugares: "@version" (cabeçalho)
  *     e "const VERSION = '…'" (logo abaixo). O atualizador lê a segunda.
- *  4. Manter o formato exato: const VERSION = '4.52.9';
+ *  4. Manter o formato exato: const VERSION = '4.52.10';
  *  5. NÃO apagar nem mover a ÚLTIMA linha do arquivo: o comentário de uma linha só com
  *     a palavra INK_EOF entre barra-asterisco e asterisco-barra, como já está no final.
  *     (o painel recusa atualizar se o arquivo do GitHub vier cortado, sem esse marcador).
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.9';
+    window.__inkState.version = '4.52.10';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -3713,6 +3713,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.52.10", "d": "2026-12-09", "t": ["Conversa por texto com histórico persistente da Cltizinha", "Mensagens em balões; Enter envia e Shift+Enter cria nova linha", "Recupera as últimas mensagens da sessão ao reabrir o painel"] },
         { "v": "4.52.9", "d": "2026-12-09", "t": ["Sistema de notificações visuais para atualizações, erros e eventos de conexão", "Preferências configuráveis no painel Mais, com teste de notificação", "Notificações do sistema opcionais, sem solicitar permissão automaticamente"] },
         { "v": "4.52.8", "d": "2026-12-09", "t": ["Estado resiliente com cópias em memória, sessionStorage e localStorage", "Recupera automaticamente a cópia válida mais recente quando um armazenamento falha", "Migração transparente das configurações antigas preservando as preferências"] },
         { "v": "4.52.7", "d": "2026-12-09", "t": ["Nova aba exclusiva Laboratório de Autocodificação", "Escolha entre content.js e Worker Cloudflare e acompanhe o Pull Request criado", "Confirmação antes de preparar; continua sem merge automático nem deploy"] },
@@ -5343,10 +5344,10 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
     <div class="ia-sec">💬 Conversar com a Cltizinha</div>
     <div class="clt-chat-card">
     <div class="ia-row" style="align-items:stretch">
-      <input id="ink-clt-command" type="text" autocomplete="off" maxlength="180" placeholder="Digite: ajuda, status, analisar..." aria-label="Comando para a Cltizinha" style="min-width:0;flex:1;padding:10px;border:1px solid var(--ia-border,#8886);border-radius:10px;background:var(--ia-card,transparent);color:inherit">
+      <textarea id="ink-clt-command" rows="2" autocomplete="off" maxlength="4000" placeholder="Escreva sua mensagem para a Cltizinha..." aria-label="Mensagem para a Cltizinha" style="min-width:0;flex:1;padding:10px;border:1px solid var(--ia-border,#8886);border-radius:10px;background:var(--ia-card,transparent);color:inherit;resize:vertical"></textarea>
       <button class="ia-chip" id="ink-clt-send" type="button">Enviar</button>
     </div>
-    <div class="ia-statbox" id="ink-clt-command-result" role="status" aria-live="polite">Olá! Sou a Cltizinha. Pergunte sobre o Ink ou peça uma análise do código.</div>
+    <div class="ia-statbox" id="ink-clt-command-result" role="log" aria-live="polite" aria-label="Conversa com a Cltizinha"><div class="clt-chat-message system">Olá! Sou a Cltizinha. Pode conversar comigo por texto. 💜</div></div>
     </div>
     <div class="clt-chat-card" style="margin-top:12px">
       <div class="ia-sec" style="margin-top:0">🩺 Análise do site aberto</div>
@@ -6514,7 +6515,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
             }
         });
         $('ink-clt-send').onclick = sendCltCommand;
-        cltCommandInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); sendCltCommand(); } });
+        cltCommandInput.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendCltCommand(); } });
         // Monitoramento contínuo local enquanto o Ink estiver aberto.
         // Observa somente erros do Ink, mudanças no DOM e sinais básicos do leitor.
         const CLT_WATCH_KEY = '__inkCltWatchStarted';
