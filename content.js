@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.10
+// @version      4.52.11
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -18,7 +18,7 @@
  *  2. Entregar o arquivo COMPLETO, nunca só trechos ou "diffs".
  *  3. Aumentar a versão em AMBOS os lugares: "@version" (cabeçalho)
  *     e "const VERSION = '…'" (logo abaixo). O atualizador lê a segunda.
- *  4. Manter o formato exato: const VERSION = '4.52.10';
+ *  4. Manter o formato exato: const VERSION = '4.52.11';
  *  5. NÃO apagar nem mover a ÚLTIMA linha do arquivo: o comentário de uma linha só com
  *     a palavra INK_EOF entre barra-asterisco e asterisco-barra, como já está no final.
  *     (o painel recusa atualizar se o arquivo do GitHub vier cortado, sem esse marcador).
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.10';
+    window.__inkState.version = '4.52.11';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -170,7 +170,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.10';
+    const VERSION = '4.52.11';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3713,6 +3713,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.52.11", "d": "2026-12-09", "t": ["Corrige o escopo do modo código no chat da Cltizinha", "Expõe o estado do modo código por método interno seguro", "Mantém comandos CLT e recursos de leitura sem alterações"] },
         { "v": "4.52.10", "d": "2026-12-09", "t": ["Conversa por texto com histórico persistente da Cltizinha", "Mensagens em balões; Enter envia e Shift+Enter cria nova linha", "Recupera as últimas mensagens da sessão ao reabrir o painel"] },
         { "v": "4.52.9", "d": "2026-12-09", "t": ["Sistema de notificações visuais para atualizações, erros e eventos de conexão", "Preferências configuráveis no painel Mais, com teste de notificação", "Notificações do sistema opcionais, sem solicitar permissão automaticamente"] },
         { "v": "4.52.8", "d": "2026-12-09", "t": ["Estado resiliente com cópias em memória, sessionStorage e localStorage", "Recupera automaticamente a cópia válida mais recente quando um armazenamento falha", "Migração transparente das configurações antigas preservando as preferências"] },
@@ -4774,7 +4775,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             if (/^(versao|versao atual)$/.test(q)) return 'Você está usando o Ink ' + VERSION + '.';
             return 'Não reconheci esse comando. Digite "ajuda" para ver os comandos disponíveis.';
         };
-        return { learn, reset, paint, begin, ev, end, mission, command, scan: () => { analyze(false); paint(); setStatus(`🔎 Cltizinha analisou ${autoMem().length} leitura(s): ${problems.length} problema(s) recorrente(s).`); }, report };
+        return { learn, reset, paint, begin, ev, end, mission, command, isCodeMode: () => cltCodeMode, scan: () => { analyze(false); paint(); setStatus(`🔎 Cltizinha analisou ${autoMem().length} leitura(s): ${problems.length} problema(s) recorrente(s).`); }, report };
     })();
 
     /* Base de conhecimento editorial: regras de leitura e formatos de quadrinhos.
@@ -6514,7 +6515,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                 } else {
                     cltCommandResult.textContent = '🧠 Cltizinha está reunindo o diagnóstico e os trechos do código...';
                     const context = await cltizinhaBuildContext(value);
-                    const codeModeContext = cltCodeMode ? '\n\nMODO CÓDIGO CLT ATIVO: trate esta solicitação como trabalho de programação no Ink Leitor. Analise o código e proponha correções concretas, explique arquivos e riscos, preserve leitura automática, voz, progresso e parada no fim do capítulo. Não afirme que editou, testou, publicou ou implantou nada; não solicite nem exponha segredos. A publicação continua exigindo UPAR e o deploy do Worker exige SS.' : '';
+                    const codeModeContext = Cltizinha.isCodeMode() ? '\n\nMODO CÓDIGO CLT ATIVO: trate esta solicitação como trabalho de programação no Ink Leitor. Analise o código e proponha correções concretas, explique arquivos e riscos, preserve leitura automática, voz, progresso e parada no fim do capítulo. Não afirme que editou, testou, publicou ou implantou nada; não solicite nem exponha segredos. A publicação continua exigindo UPAR e o deploy do Worker exige SS.' : '';
                     const message = (value.slice(0, 600) + codeModeContext + '\n\n' + context).slice(0, 3800);
                     payload = { message, sessionId: CLT_SESSION_ID };
                 }
