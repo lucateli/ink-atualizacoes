@@ -592,13 +592,13 @@ async function tratarAcoesPensamentos(env, dados, userKey) {
       }
       if (isContentTarget && !updated.trimEnd().endsWith("/*INK_EOF*/")) return resposta({ sucesso: false, codigo: "MARCADOR_FINAL_ALTERADO" }, 422);
 
-      const summary = textoSeguro(proposal.summary || thought.titulo, 150).replace(/[\\u0000-\\u001f\\u007f]/g, " ").trim();
+      const summary = textoSeguro(proposal.summary || thought.titulo, 150).replace(/[\u0000-\u001f\u007f]/g, " ").trim();
       // content.js exige atualização sincronizada de versão e changelog.
       let next = "sem-alteracao-de-versao";
       if (isContentTarget) {
-        const headerPattern = /^\\/\\/ @version[ \\t]+(\\d+\\.\\d+\\.\\d+)[ \\t]*$/m;
-        const statePattern = /^([ \\t]*window\\.__inkState\\.version[ \\t]*=[ \\t]*)['"](\\d+\\.\\d+\\.\\d+)['"];?[ \\t]*$/m;
-        const constPattern = /^([ \\t]*const VERSION[ \\t]*=[ \\t]*)['"](\\d+\\.\\d+\\.\\d+)['"];?[ \\t]*$/m;
+        const headerPattern = /^\/\/ @version[ \t]+(\d+\.\d+\.\d+)[ \t]*$/m;
+        const statePattern = /^([ \t]*window\.__inkState\.version[ \t]*=[ \t]*)['"](\d+\.\d+\.\d+)['"];?[ \t]*$/m;
+        const constPattern = /^([ \t]*const VERSION[ \t]*=[ \t]*)['"](\d+\.\d+\.\d+)['"];?[ \t]*$/m;
         const headerMatch = original.match(headerPattern);
         const stateMatch = original.match(statePattern);
         const constMatch = original.match(constPattern);
@@ -610,13 +610,13 @@ async function tratarAcoesPensamentos(env, dados, userKey) {
         updated = updated.replace(headerPattern, "// @version      " + next);
         updated = updated.replace(statePattern, "$1'" + next + "';");
         updated = updated.replace(constPattern, "$1'" + next + "';");
-        const changelogPattern = /(const CHANGELOG = \\[\\s*\\n)/;
+        const changelogPattern = /(const CHANGELOG = \[\s*\n)/;
         if (!changelogPattern.test(updated)) return resposta({ sucesso: false, codigo: "CHANGELOG_NAO_ENCONTRADO" }, 422);
-        const entry = JSON.stringify({ v: next, d: new Date().toISOString().slice(0, 10), t: ["Alteração preparada pela Cltizinha: " + textoSeguro(proposal.summary || thought.titulo, 150)] });
-        updated = updated.replace(changelogPattern, "$1        " + entry + ",\\n");
-        if (!/^\\/\\/ @version\\s+\\d+\\.\\d+\\.\\d+\\s*$/m.test(updated) ||
-            !new RegExp("^\\\\s*window\\\\.__inkState\\\\.version = '" + next.replace(/\\./g, "\\\\.") + "';\\\\s*$", "m").test(updated) ||
-            !new RegExp("^\\\\s*const VERSION = '" + next.replace(/\\./g, "\\\\.") + "';\\\\s*$", "m").test(updated) ||
+        const entry = JSON.stringify({ v: next, d: new Date().toISOString().slice(0, 10), t: ["Alteração preparada pela Cltizinha: " + summary] });
+        updated = updated.replace(changelogPattern, "$1        " + entry + ",\n");
+        if (!/^\/\/ @version\s+\d+\.\d+\.\d+\s*$/m.test(updated) ||
+            !new RegExp("^\\s*window\\.__inkState\\.version = '" + next.replace(/\./g, "\\.") + "';\\s*$", "m").test(updated) ||
+            !new RegExp("^\\s*const VERSION = '" + next.replace(/\./g, "\\.") + "';\\s*$", "m").test(updated) ||
             !updated.trimEnd().endsWith("/*INK_EOF*/")) {
           return resposta({ sucesso: false, codigo: "VALIDACAO_FINAL_FALHOU" }, 422);
         }
