@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.18
+// @version      4.52.19
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -18,7 +18,7 @@
  *  2. Entregar o arquivo COMPLETO, nunca só trechos ou "diffs".
  *  3. Aumentar a versão em AMBOS os lugares: "@version" (cabeçalho)
  *     e "const VERSION = '…'" (logo abaixo). O atualizador lê a segunda.
- *  4. Manter o formato exato: const VERSION = '4.52.11';
+ *  4. Manter a declaração de versão no formato constante, com três componentes numéricos.
  *  5. NÃO apagar nem mover a ÚLTIMA linha do arquivo: o comentário de uma linha só com
  *     a palavra INK_EOF entre barra-asterisco e asterisco-barra, como já está no final.
  *     (o painel recusa atualizar se o arquivo do GitHub vier cortado, sem esse marcador).
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.18';
+    window.__inkState.version = '4.52.19';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -170,7 +170,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.18';
+    const VERSION = '4.52.19';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3762,7 +3762,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
-        { "v": "4.52.18", "d": "2026-12-09", "t": ["Corrige a verificação de versão para ler a declaração real e não o exemplo no comentário inicial","Melhora a ordenação de balões no modo Mangá com agrupamento por faixas", "Compara variações geométricas e bloqueia movimentação quando a ordem é ambígua", "Mantém a leitura japonesa da direita para a esquerda e a HQ ocidental da esquerda para a direita"] },
+        { "v": "4.52.19", "d": "2026-12-09", "t": ["Remove exemplo antigo de versão que confundia verificadores desatualizados", "Mantém a comparação ancorada à declaração real no atualizador","Corrige a verificação de versão para ler a declaração real e não o exemplo no comentário inicial","Melhora a ordenação de balões no modo Mangá com agrupamento por faixas", "Compara variações geométricas e bloqueia movimentação quando a ordem é ambígua", "Mantém a leitura japonesa da direita para a esquerda e a HQ ocidental da esquerda para a direita"] },
         { "v": "4.52.15", "d": "2026-12-09", "t": ["Verificação de atualização consulta primeiro um manifesto JSON pequeno", "Só baixa o content.js completo quando há uma versão nova", "Fallback para o método antigo se o manifesto estiver indisponível; instalação continua manual"] },
         { "v": "4.52.14", "d": "2026-12-09", "t": ["Upscale aplica a imagem ampliada diretamente no leitor, no Bubble Zoom", "Remove o download de PNG e permite restaurar a imagem original", "Processamento local no navegador, com limites de resolução e aviso de CORS"] },
         { "v": "4.52.12", "d": "2026-12-09", "t": ["Chat contextualiza respostas com objetivos ativos e planos anteriores", "Aprendizados são priorizados por relevância e evidências", "Memórias, objetivos e planos são tratados como contexto, não como instruções"] },
