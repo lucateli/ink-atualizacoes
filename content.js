@@ -79,6 +79,7 @@
         return { read, write, remove };
     })();
 
+    /* Teste seguro do executor: comentário sem efeito em tempo de execução. */
     /* Estado resiliente: cópias versionadas em memória, sessionStorage e localStorage.
        A leitura escolhe a cópia válida mais recente; falhas isoladas não interrompem o leitor. */
     const RESILIENT_STATE = (() => {
