@@ -526,7 +526,7 @@ async function tratarAcoesPensamentos(env, dados, userKey) {
       if (!file.content || file.encoding !== "base64" || file.type !== "file") return resposta({ sucesso: false, codigo: "CODIGO_INDISPONIVEL" }, 502);
       const binary = atob(file.content.replace(/\s/g, ""));
       const original = new TextDecoder("utf-8").decode(Uint8Array.from(binary, c => c.charCodeAt(0)));
-      if (!original.trimEnd().endsWith("/*INK_EOF*/")) return resposta({ sucesso: false, codigo: "ARQUIVO_INCOMPLETO" }, 409);
+      if (isContentTarget && !original.trimEnd().endsWith("/*INK_EOF*/")) return resposta({ sucesso: false, codigo: "ARQUIVO_INCOMPLETO" }, 409);
 
       const words = [...new Set(task.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").match(/[a-z_$][a-z0-9_$]{3,}/g) || [])].slice(0, 40);
       const lines = original.split("\n"), selected = new Set();
