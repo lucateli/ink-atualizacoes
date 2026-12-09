@@ -5009,27 +5009,63 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
     /* Upscale local: interpolação de alta qualidade no navegador, sem enviar imagens ao servidor.
        Não é super-resolução por IA e não inventa detalhes ausentes no original. */
     function openUpscaleDialog() {
-        const candidates = [...document.images].filter(img => img.isConnected && img.complete &&
-            img.naturalWidth >= 80 && img.naturalHeight >= 80 &&
-            (img.getBoundingClientRect().width > 0 || img.getBoundingClientRect().height > 0 || location.pathname.startsWith('/ler/')))
-            .sort((a,b) => b.naturalWidth*b.naturalHeight - a.naturalWidth*a.naturalHeight);
-        if (!candidates.length) { setStatus('🖼️ Não encontrei imagens carregadas para ampliar.'); return; }
+        if (!location.pathname.startsWith('/ler/')) {
+            setStatus('🔎 Abra um capítulo e ative o modo Zoom para ampliar a página atual.');
+            return;
+        }
+        const visible = el => {
+            if (!el || !el.isConnected || !el.complete || !el.naturalWidth || !el.naturalHeight) return false;
+            const r = el.getBoundingClientRect();
+            return r.width >= 80 && r.height >= 80 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
+        };
+        const zoomControls = [...document.querySelectorAll('button,[role=button],[role=switch]')].filter(b => {
+            if (b.closest('#ink-panel,#ink-news,#ink-auto-row')) return false;
+            const label = [b.textContent,b.getAttribute('aria-label'),b.title,b.getAttribute('data-tooltip'),b.getAttribute('data-tip')].filter(Boolean).join(' ');
+            return /bubble\\s*zoom|zoom\\s*(?:de\\s*)?bal[aã]o/i.test(label);
+        });
+        const zoomOn = zoomControls.some(b => {
+            const label = [b.textContent,b.getAttribute('aria-label'),b.title,b.getAttribute('data-tooltip'),b.getAttribute('data-tip')].filter(Boolean).join(' ');
+            if (/(desligar|desativar|disable|turn off)/i.test(label)) return true;
+            return ['aria-pressed','aria-checked','aria-selected'].some(a => b.getAttribute(a) === 'true') ||
+                /(^|\\s|--|__)(is-)?(active|on|selected|ativo|checked)(\\s|$)/i.test([b.className,b.getAttribute('data-state'),b.getAttribute('data-active')].join(' '));
+        });
+        if (!zoomOn) {
+            setStatus('🔎 Ative o Bubble Zoom do Ink na página atual antes de usar o Upscale.');
+            return;
+        }
+        const viewportCenterX = innerWidth / 2, viewportCenterY = innerHeight / 2;
+        const candidates = [...document.images].filter(img => visible(img) && !img.closest('#ink-panel,#ink-news,#ink-auto-row'))
+            .map(img => {
+                const r = img.getBoundingClientRect();
+                const ix = Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0));
+                const iy = Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0));
+                const cx = Math.max(r.left, Math.min(viewportCenterX, r.right));
+                const cy = Math.max(r.top, Math.min(viewportCenterY, r.bottom));
+                const centerDistance = Math.hypot(cx - viewportCenterX, cy - viewportCenterY);
+                return { img, area: ix * iy, centerDistance, containsCenter: r.left <= viewportCenterX && r.right >= viewportCenterX && r.top <= viewportCenterY && r.bottom >= viewportCenterY };
+            }).filter(x => x.area > 0)
+            .sort((a,b) => Number(b.containsCenter)-Number(a.containsCenter) || b.area-a.area || a.centerDistance-b.centerDistance);
+        const current = candidates[0] && candidates[0].img;
+        if (!current) {
+            setStatus('🖼️ Não encontrei a imagem da página atual visível no modo Zoom.');
+            return;
+        }
         const old = $('ink-upscale-dialog'); if (old) old.remove();
         let objectUrl = '';
         const overlay = document.createElement('div');
         overlay.id = 'ink-upscale-dialog';
         overlay.setAttribute('role','dialog'); overlay.setAttribute('aria-modal','true');
+        overlay.setAttribute('aria-label','Upscale da página atual');
         overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:#080812dd;display:flex;align-items:center;justify-content:center;padding:14px;box-sizing:border-box';
         const panel = document.createElement('div');
         panel.style.cssText = 'width:min(560px,100%);max-height:90vh;overflow:auto;background:#171626;color:#f5f3ff;border:1px solid #8b7cff88;border-radius:18px;padding:18px;box-sizing:border-box;font:14px/1.45 system-ui,sans-serif';
-        const h = document.createElement('h2'); h.textContent = '🖼️ Upscale de imagem'; h.style.cssText = 'font-size:19px;margin:0 0 8px';
-        const p = document.createElement('p'); p.textContent = 'Escolha uma capa, página ou ilustração. O original será preservado e a imagem não será enviada a servidores.'; p.style.cssText = 'color:#c9c5df;margin:0 0 12px';
-        const select = document.createElement('select'); select.style.cssText = 'width:100%;padding:11px;border-radius:10px;background:#242238;color:#fff;border:1px solid #625b83;margin-bottom:12px';
-        candidates.forEach((img,i) => { const o=document.createElement('option'); o.value=String(i); o.textContent=(i+1)+'. '+(img.alt||img.title||'Imagem '+(i+1)).slice(0,55)+' — '+img.naturalWidth+'×'+img.naturalHeight; select.appendChild(o); });
+        const h = document.createElement('h2'); h.textContent = '🖼️ Upscale · página atual'; h.style.cssText = 'font-size:19px;margin:0 0 8px';
+        const p = document.createElement('p'); p.textContent = 'Somente a imagem visível no centro da página em modo Zoom será ampliada. O original fica intacto e nada é enviado a servidores.'; p.style.cssText = 'color:#c9c5df;margin:0 0 12px';
+        const dimensions = document.createElement('p'); dimensions.textContent = 'Imagem atual: '+current.naturalWidth+'×'+current.naturalHeight+' px'; dimensions.style.cssText='color:#c9c5df;margin:0 0 10px';
         const label = document.createElement('label'); label.textContent='Ampliação'; label.style.cssText='display:block;font-weight:700;margin:2px 0 6px';
-        const scale = document.createElement('select'); scale.style.cssText=select.style.cssText;
+        const scale = document.createElement('select'); scale.style.cssText='width:100%;padding:11px;border-radius:10px;background:#242238;color:#fff;border:1px solid #625b83;margin-bottom:12px';
         [['2','2×'],['3','3×']].forEach(([v,t])=>{const o=document.createElement('option');o.value=v;o.textContent=t;scale.appendChild(o);});
-        const preview=document.createElement('img'); preview.alt='Prévia ampliada'; preview.hidden=true; preview.style.cssText='display:block;max-width:100%;max-height:36vh;object-fit:contain;margin:12px auto;border-radius:8px';
+        const preview=document.createElement('img'); preview.alt='Prévia ampliada da página atual'; preview.hidden=true; preview.style.cssText='display:block;max-width:100%;max-height:36vh;object-fit:contain;margin:12px auto;border-radius:8px';
         const status=document.createElement('p'); status.setAttribute('role','status'); status.style.cssText='color:#c9c5df;min-height:20px;margin:8px 0'; status.textContent='Interpolação de alta qualidade; não é super-resolução por IA.';
         const row=document.createElement('div'); row.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin-top:12px';
         const run=document.createElement('button'); run.type='button'; run.textContent='✨ Gerar upscale'; run.style.cssText='flex:1;min-height:44px;border:0;border-radius:11px;background:#7565d9;color:white;font-weight:800;padding:10px';
@@ -5038,25 +5074,25 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
         const cleanup=()=>{if(objectUrl)URL.revokeObjectURL(objectUrl);overlay.remove();};
         close.addEventListener('click',cleanup); overlay.addEventListener('click',e=>{if(e.target===overlay)cleanup();});
         run.addEventListener('click',async()=>{
-            const img=candidates[Number(select.value)], factor=Number(scale.value);
-            if(!img||![2,3].includes(factor))return;
-            const w=img.naturalWidth*factor,hgt=img.naturalHeight*factor;
-            if(w>6000||hgt>6000||w*hgt>16000000){status.textContent='⚠ Limite seguro: 16 megapixels e 6.000 px por lado. Tente 2× ou escolha imagem menor.';return;}
+            const factor=Number(scale.value);
+            if(![2,3].includes(factor))return;
+            if(!current.isConnected || !current.complete || !current.naturalWidth) { status.textContent='⚠ A página mudou ou a imagem foi descarregada. Feche e abra o Upscale novamente.'; return; }
+            const w=current.naturalWidth*factor,hgt=current.naturalHeight*factor;
+            if(w>6000||hgt>6000||w*hgt>16000000){status.textContent='⚠ Limite seguro: 16 megapixels e 6.000 px por lado. Tente 2× ou escolha uma imagem menor.';return;}
             run.disabled=true;run.textContent='⏳ Processando…';save.hidden=true;
             try{
                 const canvas=document.createElement('canvas');canvas.width=w;canvas.height=hgt;
                 const ctx=canvas.getContext('2d',{alpha:false});if(!ctx)throw Error('Canvas 2D indisponível.');
-                ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(img,0,0,w,hgt);
+                ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(current,0,0,w,hgt);
                 const blob=await new Promise((resolve,reject)=>{try{canvas.toBlob(b=>b?resolve(b):reject(Error('Falha ao gerar PNG.')),'image/png');}catch(e){reject(e);}});
                 if(objectUrl)URL.revokeObjectURL(objectUrl);objectUrl=URL.createObjectURL(blob);
                 preview.src=objectUrl;preview.hidden=false;
-                const name=(img.alt||img.title||'ink-imagem').replace(/[^a-z0-9_-]+/gi,'-').replace(/^-+|-+$/g,'').slice(0,50)||'ink-imagem';
-                save.href=objectUrl;save.download=name+'-upscale-'+factor+'x.png';save.hidden=false;
-                status.textContent='✓ Pronto: '+w+'×'+hgt+' px. O original foi preservado.';
-            }catch(e){logErr('upscale-imagem',e);status.textContent='⚠ Não foi possível processar. A imagem pode bloquear o Canvas por CORS; tente outra imagem.';}
+                save.href=objectUrl;save.download='pagina-atual-upscale-'+factor+'x.png';save.hidden=false;
+                status.textContent='✓ Pronto: '+w+'×'+hgt+' px. Somente a página atual foi processada; o original foi preservado.';
+            }catch(e){logErr('upscale-imagem',e);status.textContent='⚠ Não foi possível processar. A imagem pode bloquear o Canvas por CORS; tente novamente.';}
             finally{run.disabled=false;run.textContent='✨ Gerar upscale';}
         });
-        row.append(run,save,close);panel.append(h,p,select,label,scale,preview,status,row);overlay.appendChild(panel);document.body.appendChild(overlay);select.focus();
+        row.append(run,save,close);panel.append(h,p,dimensions,label,scale,preview,status,row);overlay.appendChild(panel);document.body.appendChild(overlay);scale.focus();
     }
 
     /* ================================================================== *
