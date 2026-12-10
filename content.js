@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.24
+// @version      4.52.25
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -170,7 +170,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.24';
+    const VERSION = '4.52.25';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -4446,7 +4446,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
 @media (max-width:700px), (pointer:coarse) {
   .bz-order:has(#ink-auto-row) {
     box-sizing:border-box!important;
-    width:min(100vw - 16px,760px)!important;
+    width:min(calc(100vw - 16px),760px)!important;
     max-width:calc(100vw - 16px)!important;
     height:auto!important;
     min-height:0!important;
