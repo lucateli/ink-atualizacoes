@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.27
+// @version      4.52.28
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.27';
+    window.__inkState.version = '4.52.28';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -142,19 +142,29 @@
     (() => {
         const RX = /O Ink n[aã]o abriu neste aparelho/i;
         const startedAt = Date.now();
-        let reloadRequested = false;
+        let reloadRequested = false, badSince = 0;
         const tick = () => {
             if (reloadRequested || !document.body) return;
-            const bad = (document.body.textContent || '').length < 4000 && RX.test(document.body.textContent || '');
+            const bodyText = document.body.textContent || '';
+            const bad = bodyText.length < 4000 && RX.test(bodyText) && !document.querySelector('#ink-panel');
             if (!bad) {
-                if (Date.now() - startedAt > 20000) SAFE_STATE.remove('retry');
+                badSince = 0;
+                // Uma página que permaneceu sem a mensagem de falha por 20s
+                // confirma inicialização estável e limpa tentativas antigas.
+                if (Date.now() - startedAt > 20000) {
+                    SAFE_STATE.remove('retry');
+                    SAFE_STATE.remove('safe');
+                }
                 if (Date.now() - startedAt > 60000) clearInterval(iv);
                 return;
             }
+            if (!badSince) badSince = Date.now();
+            // Ignora mensagens transitórias durante a hidratação/carregamento do site.
+            if (Date.now() - badSince < 4500) return;
             const raw = SAFE_STATE.read('retry');
             const n = Math.max(0, Math.min(2, Number(raw) || 0));
             if (n >= 2) {
-                try { setStatus('⚠ O site não abriu após 2 tentativas. Parei as recargas para evitar loop.'); } catch (e) { }
+                try { setStatus('⚠ O site não abriu após 2 tentativas confirmadas. Parei as recargas para evitar loop.'); } catch (e) { }
                 clearInterval(iv);
                 return;
             }
@@ -170,7 +180,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.27';
+    const VERSION = '4.52.28';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -1065,28 +1075,43 @@
             )).map(p => p.el);
         }
 
-        // HQ ocidental: algoritmo exclusivo, sem alterar TMJ ou mangá.
+        // HQ ocidental: agrupa por faixas horizontais e ordena cada faixa da esquerda
+        // para a direita. Não usa a regra de colunas empilhadas do TMJ.
         function orderHQBoxes(pts, tuning = 1) {
             if (pts.length <= 1) return pts.map(p => p.el);
             const eps = 1e-6;
-            const hs = pts.map(p => Math.max(eps, p.bx.b - p.bx.t)).sort((a,b)=>a-b);
-            const mh = hs[Math.floor(hs.length/2)] || eps;
-            const cy = p => (p.bx.t+p.bx.b)/2, h=p=>Math.max(eps,p.bx.b-p.bx.t), w=p=>Math.max(eps,p.bx.r-p.bx.l);
-            const ov=(a,b)=>Math.max(0,Math.min(a.bx.b,b.bx.b)-Math.max(a.bx.t,b.bx.t));
-            const xov=(a,b)=>Math.max(0,Math.min(a.bx.r,b.bx.r)-Math.max(a.bx.l,b.bx.l));
-            const rows=[];
-            for(const p of pts.slice().sort((a,b)=>a.bx.t-b.bx.t||a.bx.l-b.bx.l)){
-                let best=null, scoreBest=Infinity;
-                for(const row of rows){let overlap=0,stacked=false;
-                    for(const q of row.items){const vr=ov(q,p)/Math.min(h(q),h(p)), xr=xov(q,p)/Math.min(w(q),w(p)); overlap=Math.max(overlap,vr);
-                        if(xr>=0.58 && Math.abs(cy(q)-cy(p))>Math.min(h(q),h(p))*0.32*tuning) stacked=true;}
-                    const dy=Math.abs(cy(p)-row.cy), same=overlap>=0.34||dy<=mh*0.32*tuning;
-                    if(stacked||!same)continue; const sc=dy/mh+(1-Math.min(1,overlap))*0.2;
-                    if(sc<scoreBest){best=row;scoreBest=sc;}}
-                if(best){const n=best.items.length;best.items.push(p);best.cy=(best.cy*n+cy(p))/(n+1);best.t=Math.min(best.t,p.bx.t);}
-                else rows.push({cy:cy(p),t:p.bx.t,items:[p]});}
-            rows.sort((a,b)=>a.t-b.t||a.cy-b.cy);
-            return rows.flatMap(row=>row.items.slice().sort((a,b)=>((a.bx.l+a.bx.r)/2)-((b.bx.l+b.bx.r)/2)||a.bx.t-b.bx.t)).map(p=>p.el);
+            const height = p => Math.max(eps, p.bx.b - p.bx.t);
+            const centerY = p => (p.bx.t + p.bx.b) / 2;
+            const heights = pts.map(height).sort((a, b) => a - b);
+            const medianH = heights[Math.floor(heights.length / 2)] || eps;
+            const rows = [];
+            const ordered = pts.slice().sort((a, b) => a.bx.t - b.bx.t || a.bx.l - b.bx.l);
+            for (const item of ordered) {
+                const cy = centerY(item);
+                let best = null, bestScore = Infinity;
+                for (const row of rows) {
+                    const rowCenter = row.centers.slice().sort((a, b) => a - b)[Math.floor(row.centers.length / 2)];
+                    const gap = Math.abs(cy - rowCenter);
+                    const tolerance = Math.max(medianH * 0.68 * tuning,
+                        Math.min(height(item), row.medianHeight) * 0.42 * tuning);
+                    if (gap > tolerance) continue;
+                    const score = gap / Math.max(eps, tolerance);
+                    if (score < bestScore) { best = row; bestScore = score; }
+                }
+                if (best) {
+                    best.items.push(item);
+                    best.centers.push(cy);
+                    const hs = best.items.map(height).sort((a, b) => a - b);
+                    best.medianHeight = hs[Math.floor(hs.length / 2)] || medianH;
+                    best.top = Math.min(best.top, item.bx.t);
+                } else {
+                    rows.push({ top: item.bx.t, centers: [cy], medianHeight: height(item), items: [item] });
+                }
+            }
+            rows.sort((a, b) => a.top - b.top);
+            return rows.flatMap(row => row.items.slice().sort((a, b) =>
+                ((a.bx.l + a.bx.r) / 2) - ((b.bx.l + b.bx.r) / 2) || a.bx.t - b.bx.t
+            )).map(p => p.el);
         }
 
         // OCR auxiliar: mede cobertura de texto por balão; nunca decide a ordem sozinho.
@@ -1446,7 +1471,7 @@
         let on = false;
         let repairing = false;
         const RX = /^(?:(\d+)\s*\/\s*(\d+)\s*[·•|-]\s*)?(\d+)\s*\/\s*(\d+)$/;
-        const STOP = new Error('parado');
+        const STOP = Object.assign(new Error('parado'), { name: 'AbortError' });
         let allowHiddenWait = false;
         const check = () => { if (!on && !repairing) throw STOP; };
         const visible = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
@@ -5578,6 +5603,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
 
         async function tick() {
             if (!channel || busy) return;
+            if (SAFE) return; // modo seguro pausa reparos automáticos até a próxima inicialização estável.
             const now = Date.now();
             for (const [id, seen] of peers) if (now - seen > 6500) peers.delete(id);
             channel.postMessage({ type: 'ping', id: tabId });
@@ -5620,7 +5646,13 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
                         }
                     }
                 }
-            } catch (e) { logErr('cltizinha-reparo-automatico', e); }
+            } catch (e) {
+                if (e && (e.name === 'AbortError' || e.message === 'parado')) {
+                    setStatus('⏹ Reparo automático interrompido; nenhuma falha de sistema foi registrada.');
+                } else {
+                    logErr('cltizinha-reparo-automatico', e);
+                }
+            }
             finally { busy = false; }
         }
 
