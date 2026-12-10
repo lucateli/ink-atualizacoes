@@ -4392,6 +4392,8 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
 }
 @media (max-width:380px) {
   #ink-panel.mob {height:90dvh;padding-left:9px;padding-right:9px}
+  /* Painel recolhido: não reservar os 90dvh da interface expandida. */
+  #ink-panel.mob.min {height:auto!important;min-height:0!important;max-height:none!important;overflow:visible!important}
   #ink-panel.mob .ia-tab {min-width:62px;padding-left:8px;padding-right:8px;font-size:11px}
   #ink-panel.mob .ia-title {font-size:13px}
 }
