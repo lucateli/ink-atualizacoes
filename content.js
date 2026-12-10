@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.40
+// @version      4.52.41
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.40';
+    window.__inkState.version = '4.52.41';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -180,7 +180,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.40';
+    const VERSION = '4.52.41';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3991,6 +3991,7 @@
         { "v": "4.52.19", "d": "2026-12-09", "t": ["Remove exemplo antigo de versão que confundia verificadores desatualizados", "Mantém a comparação ancorada à declaração real no atualizador","Corrige a verificação de versão para ler a declaração real e não o exemplo no comentário inicial","Melhora a ordenação de balões no modo Mangá com agrupamento por faixas", "Compara variações geométricas e bloqueia movimentação quando a ordem é ambígua", "Mantém a leitura japonesa da direita para a esquerda e a HQ ocidental da esquerda para a direita"] },
         { "v": "4.52.15", "d": "2026-12-09", "t": ["Verificação de atualização consulta primeiro um manifesto JSON pequeno", "Só baixa o content.js completo quando há uma versão nova", "Fallback para o método antigo se o manifesto estiver indisponível; instalação continua manual"] },
         { "v": "4.52.14", "d": "2026-12-09", "t": ["Upscale aplica a imagem ampliada diretamente no leitor, no Bubble Zoom", "Remove o download de PNG e permite restaurar a imagem original", "Processamento local no navegador, com limites de resolução e aviso de CORS"] },
+        { "v": "4.52.41", "d": "2026-12-10", "t": ["Adiciona botão para consultar o aprendizado de Auto HQ diretamente no chat da Cltizinha", "Mostra experiências observadas, confirmadas, ordem correta, reordenações, ambiguidades e falhas", "Consulta local sem alterar a ordenação nem enviar dados ao servidor"] },
         { "v": "4.52.40", "d": "2026-12-10", "t": ["Cltizinha registra experiências verificadas do Auto HQ", "Distingue ordem já correta, reorganização confirmada, ambiguidade e falha", "Comando local ordem HQ consulta o aprendizado; algoritmo de ordenação preservado"] },
         { "v": "4.52.12", "d": "2026-12-09", "t": ["Chat contextualiza respostas com objetivos ativos e planos anteriores", "Aprendizados são priorizados por relevância e evidências", "Memórias, objetivos e planos são tratados como contexto, não como instruções"] },
         { "v": "4.52.11", "d": "2026-12-09", "t": ["Corrige o escopo do modo código no chat da Cltizinha", "Expõe o estado do modo código por método interno seguro", "Mantém comandos CLT e recursos de leitura sem alterações"] },
@@ -5952,7 +5953,8 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
       <textarea id="ink-clt-command" rows="2" autocomplete="off" maxlength="4000" placeholder="Escreva sua mensagem para a Cltizinha..." aria-label="Mensagem para a Cltizinha" style="min-width:0;flex:1;padding:10px;border:1px solid var(--ia-border,#8886);border-radius:10px;background:var(--ia-card,transparent);color:inherit;resize:vertical"></textarea>
       <button class="ia-chip" id="ink-clt-send" type="button">Enviar</button>
     </div>
-    <div class="ia-statbox" id="ink-clt-command-result" role="log" aria-live="polite" aria-label="Conversa com a Cltizinha"><div class="clt-chat-message system">Olá! Sou a Cltizinha. Pode conversar comigo por texto. 💜</div></div>
+    <button class="ia-chip" id="ink-clt-hq-learning" type="button" style="width:100%;margin:8px 0 10px;padding:11px;font-weight:800">🧠 Ver aprendizado do Auto HQ</button>
+    <div class="ia-statbox" id="ink-clt-command-result role="log" aria-live="polite" aria-label="Conversa com a Cltizinha"><div class="clt-chat-message system">Olá! Sou a Cltizinha. Pode conversar comigo por texto. 💜</div></div>
     </div>
     <div class="clt-chat-card" style="margin-top:12px">
       <div class="ia-sec" style="margin-top:0">🩺 Análise do site aberto</div>
@@ -7148,6 +7150,18 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
             }
         });
         $('ink-clt-send').onclick = sendCltCommand;
+        $('ink-clt-hq-learning').onclick = guard('cltizinha.hq-learning-button', () => {
+            const m = window.__inkCltHQOrderLearning || { total: 0, confirmed: 0, alreadyCorrect: 0, reordered: 0, ambiguous: 0, failed: 0 };
+            cltChatAppend('assistant',
+                '🧠 Aprendizado local do Auto HQ\n' +
+                'Experiências observadas: ' + (m.total || 0) + '\n' +
+                'Resultados confirmados: ' + (m.confirmed || 0) + '\n' +
+                'Ordem já correta: ' + (m.alreadyCorrect || 0) + '\n' +
+                'Reordenações confirmadas: ' + (m.reordered || 0) + '\n' +
+                'Casos ambíguos: ' + (m.ambiguous || 0) + '\n' +
+                'Falhas: ' + (m.failed || 0) +
+                '\n\nSomente resultados confirmados contam como aprendizado positivo. Esses dados ficam neste navegador.');
+        });
         cltCommandInput.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendCltCommand(); } });
         // Monitoramento contínuo local enquanto o Ink estiver aberto.
         // Observa somente erros do Ink, mudanças no DOM e sinais básicos do leitor.
