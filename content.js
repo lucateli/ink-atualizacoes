@@ -4442,6 +4442,61 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
 
 `;
 
+/* 4.52.25 — correção mobile do organizador */
+@media (max-width:700px), (pointer:coarse) {
+  .bz-order:has(#ink-auto-row) {
+    box-sizing:border-box!important;
+    width:min(100vw - 16px,760px)!important;
+    max-width:calc(100vw - 16px)!important;
+    height:auto!important;
+    min-height:0!important;
+    max-height:calc(100dvh - 20px)!important;
+    margin:10px auto!important;
+    overflow-x:hidden!important;
+    overflow-y:auto!important;
+    overscroll-behavior:contain;
+    border-radius:20px!important;
+  }
+  .bz-order:has(#ink-auto-row) #ink-auto-row {
+    box-sizing:border-box;
+    width:100%;
+    max-width:100%;
+    gap:7px!important;
+    margin:7px 0!important;
+    align-items:stretch!important;
+  }
+  #ink-auto-row button {
+    box-sizing:border-box;
+    min-width:0;
+    min-height:40px;
+    padding:8px 10px!important;
+    font-size:12px!important;
+    line-height:1.2;
+    white-space:normal;
+    overflow-wrap:anywhere;
+  }
+  #ink-auto-row > div {min-width:0}
+  .bz-order:has(#ink-auto-row) .bz-order__track {
+    max-height:42dvh!important;
+    min-height:0!important;
+    overflow:auto!important;
+    overscroll-behavior:contain;
+    -webkit-overflow-scrolling:touch;
+  }
+}
+@media (max-width:700px) and (orientation:landscape) {
+  .bz-order:has(#ink-auto-row) {
+    width:min(760px,calc(100vw - 24px))!important;
+    max-height:calc(100dvh - 12px)!important;
+    margin:6px auto!important;
+  }
+  .bz-order:has(#ink-auto-row) .bz-order__track {
+    max-height:34dvh!important;
+  }
+  #ink-auto-row {gap:6px!important}
+  #ink-auto-row button {min-height:36px;padding:6px 9px!important}
+}
+
     function injectCSS() {
         try { document.documentElement.classList.add('ink-general-ui'); } catch (e) { }
         if ($('ink-css') && $('ink-css').dataset.v === VERSION) return;
