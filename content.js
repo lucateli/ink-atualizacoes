@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.25
+// @version      4.52.26
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.25';
+    window.__inkState.version = '4.52.26';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -170,7 +170,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.25';
+    const VERSION = '4.52.26';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -204,7 +204,7 @@
         // Preferências de continuidade e recursos adicionais
         last: null,                       // onde parou: { path, label, t }
         perWork: true, works: {}, tmjModes: {}, tmjLearned: {}, prepHistory: [], // preferências e histórico por obra
-        prepAutoStart: true, tmjAutoStart: false, tmjOcrAssist: false, tmjFast: false, tmjReviewAmbiguous: true,
+        prepAutoStart: true, tmjAutoStart: false, tmjOcrAssist: false, tmjFast: false, tmjReviewAmbiguous: true, hqReviewAmbiguous: true,
         sleepMin: 0, sleepCaps: 0,        // timer de sono (minutos / capítulos)
         eyeAuto: false, eyeFrom: 20, eyeTo: 7,
         media: true,                      // controles na tela de bloqueio
@@ -1118,64 +1118,12 @@
         }
 
         function orderBoxes(pts, mode) {
-            if (mode === 'tmj') return orderTMJBoxes(pts);
-            if (mode === 'manga') return orderMangaBoxes(pts);
-            if (pts.length <= 1) return pts.map(p => p.el);
-
-            // HQ ocidental: agrupa por faixas usando os próprios balões como
-            // referência. Não usa a caixa total da fileira, pois um balão alto
-            // poderia unir duas fileiras diferentes (erro comum em páginas de HQ).
-            const hs = pts.map(p => Math.max(8, p.bx.b - p.bx.t)).sort((a, b) => a - b);
-            const medianH = hs[Math.floor(hs.length / 2)] || 8;
-            const stackOx = 0.32;
-            const centerY = p => (p.bx.t + p.bx.b) / 2;
-            const height = p => Math.max(1, p.bx.b - p.bx.t);
-            const overlapY = (a, b) => Math.max(0, Math.min(a.bx.b, b.bx.b) - Math.max(a.bx.t, b.bx.t));
-            const byTop = pts.slice().sort((a, b) => a.bx.t - b.bx.t || a.bx.l - b.bx.l);
-            const rows = [];
-            for (const it of byTop) {
-                let best = null, bestScore = Infinity;
-                for (const row of rows) {
-                    // Comparar com cada elemento evita o efeito de encadeamento
-                    // causado por uma faixa cuja altura vai crescendo sem limite.
-                    let score = Infinity;
-                    for (const other of row.items) {
-                        const dy = Math.abs(centerY(it) - centerY(other));
-                        const overlap = overlapY(it, other) / Math.min(height(it), height(other));
-                        const topGap = Math.abs(it.bx.t - other.bx.t);
-                        const sameBand = dy <= medianH * 0.48 ||
-                            (overlap >= 0.42 && dy <= medianH * 0.95) ||
-                            topGap <= medianH * 0.30;
-                        if (sameBand) score = Math.min(score, dy / medianH + (1 - overlap) * 0.12);
-                    }
-                    if (score < bestScore) { best = row; bestScore = score; }
-                }
-                if (best) best.items.push(it);
-                else rows.push({ items: [it] });
-            }
-            const rowTop = row => row.items.reduce((n, p) => n + p.bx.t, 0) / row.items.length;
-            rows.sort((a, b) => rowTop(a) - rowTop(b));
-
-            const cx = p => (p.bx.l + p.bx.r) / 2;
-            const empilhadas = (a, b) => {
-                const ox = Math.min(a.bx.r, b.bx.r) - Math.max(a.bx.l, b.bx.l);
-                const minW = Math.min(a.bx.r - a.bx.l, b.bx.r - b.bx.l);
-                return ox > minW * stackOx;
-            };
-            return rows.flatMap(row => {
-                // Mangá tradicional: leitura da direita para a esquerda.
-                // HQ ocidental: leitura da esquerda para a direita.
-                const direction = mode === 'manga' ? -1 : 1;
-                const sorted = row.items.slice().sort((a, b) =>
-                    direction * (cx(a) - cx(b)) || a.bx.t - b.bx.t
-                );
-                const cols = [];
-                for (const it of sorted) {
-                    const col = cols.find(c => c.some(o => empilhadas(o, it)));
-                    if (col) col.push(it); else cols.push([it]);
-                }
-                return cols.flatMap(c => c.sort((a, b) => a.bx.t - b.bx.t || cx(a) - cx(b)));
-            }).map(p => p.el);
+            if (mode === 'tmj') return orderTMJBoxes(pts, 1, 1);
+            if (mode === 'manga') return orderMangaBoxes(pts, 1);
+            // HQ ocidental: agrupamento adaptativo por sobreposição vertical,
+            // separação de balões empilhados e leitura esquerda→direita.
+            // A estabilidade é recalculada com tolerâncias diferentes antes de salvar.
+            return orderTMJBoxes(pts, 1, 1);
         }
 
         const curOrder = () => getTiles().slice().sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
@@ -1311,7 +1259,16 @@
                     return false;
                 }
             } else {
-                lastAnalysis = { mode, confidence: 1, stability: 1, count: tiles.length, learned: false, ocr: null, reason: 'ordenação padrão' };
+                const valid = pts.every(p => p.bx && [p.bx.l, p.bx.t, p.bx.r, p.bx.b].every(Number.isFinite) && p.bx.r > p.bx.l && p.bx.b > p.bx.t);
+                const tight = orderTMJBoxes(pts, 0.90, 1), loose = orderTMJBoxes(pts, 1.10, 1);
+                const match = other => other.reduce((n, el, i) => n + (sorted[i] === el ? 1 : 0), 0) / Math.max(1, sorted.length);
+                const stability = (match(tight) + match(loose)) / 2;
+                lastAnalysis = { mode, confidence: valid ? stability : 0, stability, count: tiles.length, learned: false, ocr: null,
+                    reason: !valid ? 'caixas geométricas inválidas' : stability < 0.82 ? 'ordem dos balões ambígua' : 'ordem geométrica estável' };
+                if ((!valid || stability < 0.82) && !preview && cfg.hqReviewAmbiguous !== false) {
+                    say('⚠ A ordem dos balões desta HQ ficou ambígua. Não salvei automaticamente; confira a prévia e ajuste manualmente antes de salvar.');
+                    return false;
+                }
             }
             const modeLabel = mode === 'manga' ? 'mangá' : mode === 'tmj' ? 'Turma da Mônica Jovem' : 'HQ';
             if (preview) { showPreview(sorted, say); return; }
@@ -4440,7 +4397,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
 }
 
 
-/* 4.52.25 — correção mobile do organizador */
+/* 4.52.26 — correção mobile do organizador */
 @media (max-width:700px), (pointer:coarse) {
   .bz-order:has(#ink-auto-row) {
     box-sizing:border-box!important;
