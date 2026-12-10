@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.34
+// @version      4.52.35
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.34';
+    window.__inkState.version = '4.52.35';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -180,7 +180,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.34';
+    const VERSION = '4.52.35';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -1271,7 +1271,7 @@
         }
 
         let stopAsked = false, working = false, undoOrder = null;
-        const clearPreview = () => $('.ink-prev, .ink-hq-diagnostic').forEach(e => e.remove());
+        const clearPreview = () => $$('.ink-prev, .ink-hq-diagnostic').forEach(e => e.remove());
 
         async function reorder(sorted, onStep) {
             // pointer capture com ponteiro sintético dá erro; engole só durante o arraste
