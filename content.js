@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.38
+// @version      4.52.39
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.38';
+    window.__inkState.version = '4.52.39';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -180,7 +180,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.38';
+    const VERSION = '4.52.39';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -1350,9 +1350,21 @@
                 }
             } else {
                 const valid = pts.every(p => p.bx && [p.bx.l, p.bx.t, p.bx.r, p.bx.b].every(Number.isFinite) && p.bx.r > p.bx.l && p.bx.b > p.bx.t);
+                // Se a ordem calculada já é a atual, não há reordenação a fazer.
+                // Não deixar a variação dos tunings bloquear um resultado que já está aplicado.
+                const current = curOrder();
+                const alreadyCorrect = valid && current.length === sorted.length &&
+                    current.every((el, i) => el === sorted[i]);
+                if (alreadyCorrect && !preview) {
+                    lastAnalysis = { mode, confidence: 1, stability: 1, count: tiles.length, learned: false, ocr: null,
+                        reason: 'ordem atual já coincide com a calculada' };
+                    say('✓ Já estava na ordem certa (HQ)');
+                    return true;
+                }
                 const tight = orderHQBoxes(pts, 0.85), loose = orderHQBoxes(pts, 1.15);
                 const rank = new Map(sorted.map((el, i) => [el, i]));
                 const measure = other => {
+                    if (other.length !== sorted.length) return { maxDisp: Infinity, inversions: Infinity };
                     const positions = other.map(el => rank.has(el) ? rank.get(el) : -1);
                     let maxDisp = 0, inversions = 0;
                     for (let i = 0; i < positions.length; i++) {
