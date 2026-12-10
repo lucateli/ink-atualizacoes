@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.42
+// @version      4.52.43
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.42';
+    window.__inkState.version = '4.52.43';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -180,7 +180,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.42';
+    const VERSION = '4.52.43';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -1382,18 +1382,11 @@
                 }
             } else {
                 const valid = pts.every(p => p.bx && [p.bx.l, p.bx.t, p.bx.r, p.bx.b].every(Number.isFinite) && p.bx.r > p.bx.l && p.bx.b > p.bx.t);
-                // Se a ordem calculada já é a atual, não há reordenação a fazer.
-                // Não deixar a variação dos tunings bloquear um resultado que já está aplicado.
+                // A coincidência com a ordem atual não prova que a leitura geométrica está correta.
+                // Primeiro mede a estabilidade com dois ajustes; só depois permite aprendizado positivo.
                 const current = curOrder();
                 const alreadyCorrect = valid && current.length === sorted.length &&
                     current.every((el, i) => el === sorted[i]);
-                if (alreadyCorrect && !preview) {
-                    lastAnalysis = { mode, confidence: 1, stability: 1, count: tiles.length, learned: false, ocr: null,
-                        reason: 'ordem atual já coincide com a calculada' };
-                    HQOrderLearning.record('already_correct', { count: tiles.length });
-                    say('✓ Já estava na ordem certa (HQ)');
-                    return true;
-                }
                 const tight = orderHQBoxes(pts, 0.85), loose = orderHQBoxes(pts, 1.15);
                 const rank = new Map(sorted.map((el, i) => [el, i]));
                 const measure = other => {
@@ -1421,6 +1414,12 @@
                     HQOrderLearning.record('ambiguous', { count: tiles.length });
                     say('⚠ A ordem dos balões desta HQ ficou ambígua. Não salvei automaticamente; confira a prévia e ajuste manualmente antes de salvar.');
                     return false;
+                }
+                if (alreadyCorrect && stable && !preview) {
+                    lastAnalysis.reason = 'ordem atual coincide e a análise geométrica é estável';
+                    HQOrderLearning.record('already_correct', { count: tiles.length });
+                    say('✓ Já estava na ordem certa (HQ; análise estável)');
+                    return true;
                 }
             }
             const modeLabel = mode === 'manga' ? 'mangá' : mode === 'tmj' ? 'Turma da Mônica Jovem' : 'HQ';
@@ -3991,7 +3990,7 @@
         { "v": "4.52.19", "d": "2026-12-09", "t": ["Remove exemplo antigo de versão que confundia verificadores desatualizados", "Mantém a comparação ancorada à declaração real no atualizador","Corrige a verificação de versão para ler a declaração real e não o exemplo no comentário inicial","Melhora a ordenação de balões no modo Mangá com agrupamento por faixas", "Compara variações geométricas e bloqueia movimentação quando a ordem é ambígua", "Mantém a leitura japonesa da direita para a esquerda e a HQ ocidental da esquerda para a direita"] },
         { "v": "4.52.15", "d": "2026-12-09", "t": ["Verificação de atualização consulta primeiro um manifesto JSON pequeno", "Só baixa o content.js completo quando há uma versão nova", "Fallback para o método antigo se o manifesto estiver indisponível; instalação continua manual"] },
         { "v": "4.52.14", "d": "2026-12-09", "t": ["Upscale aplica a imagem ampliada diretamente no leitor, no Bubble Zoom", "Remove o download de PNG e permite restaurar a imagem original", "Processamento local no navegador, com limites de resolução e aviso de CORS"] },
-        { "v": "4.52.42", "d": "2026-12-10", "t": ["Adiciona diagnóstico da rede principal com métricas de previsões feitas antes das sessões", "Mostra matriz de acertos e erros, equilíbrio entre classes, Brier e comparação com a linha de base", "Preserva treinamento, memória local, Auto HQ, TMJ, Auto Mangá e leitura automática"] },
+        { "v": "4.52.43", "d": "2026-12-10", "t": ["Adiciona diagnóstico da rede principal com métricas de previsões feitas antes das sessões", "Mostra matriz de acertos e erros, equilíbrio entre classes, Brier e comparação com a linha de base", "Preserva treinamento, memória local, Auto HQ, TMJ, Auto Mangá e leitura automática"] },
         { "v": "4.52.41", "d": "2026-12-10", "t": ["Adiciona botão para consultar o aprendizado de Auto HQ diretamente no chat da Cltizinha", "Mostra experiências observadas, confirmadas, ordem correta, reordenações, ambiguidades e falhas", "Consulta local sem alterar a ordenação nem enviar dados ao servidor"] },
         { "v": "4.52.40", "d": "2026-12-10", "t": ["Cltizinha registra experiências verificadas do Auto HQ", "Distingue ordem já correta, reorganização confirmada, ambiguidade e falha", "Comando local ordem HQ consulta o aprendizado; algoritmo de ordenação preservado"] },
         { "v": "4.52.12", "d": "2026-12-09", "t": ["Chat contextualiza respostas com objetivos ativos e planos anteriores", "Aprendizados são priorizados por relevância e evidências", "Memórias, objetivos e planos são tratados como contexto, não como instruções"] },
