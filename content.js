@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.23
+// @version      4.52.24
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.22';
+    window.__inkState.version = '4.52.24';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -170,7 +170,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.23';
+    const VERSION = '4.52.24';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -4346,6 +4346,99 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
   #ink-panel .ia-tab{font-size:11px;padding:8px}
   #ink-panel .ia-grid.four{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+
+/* 4.52.24 — interface mobile em formato bottom-sheet, com áreas de toque e navegação segura */
+@media (max-width:700px), (pointer:coarse) {
+  #ink-panel.mob {
+    position:fixed;
+    left:0; right:0; bottom:0;
+    width:100vw; max-width:100vw;
+    height:min(88dvh,780px);
+    max-height:92dvh;
+    display:flex; flex-direction:column;
+    padding:10px 12px calc(8px + env(safe-area-inset-bottom));
+    border-radius:24px 24px 0 0;
+    border:1px solid #ffffff20;
+    border-bottom:0;
+    box-shadow:0 -18px 55px #0009;
+    overflow:hidden;
+  }
+  #ink-panel.mob #ink-head {
+    flex:0 0 auto;
+    position:relative;
+    min-height:54px;
+    padding:4px 2px 10px;
+    gap:8px;
+  }
+  #ink-panel.mob #ink-body {
+    flex:1 1 auto;
+    min-height:0;
+    max-height:none;
+    overflow-x:hidden;
+    overflow-y:auto;
+    overscroll-behavior:contain;
+    -webkit-overflow-scrolling:touch;
+    padding:0 2px 16px;
+  }
+  #ink-panel.mob .ia-status {
+    position:sticky; top:0; z-index:5;
+    margin:6px 0 10px;
+    padding:9px 11px;
+    border-radius:12px;
+    background:var(--ib-card);
+  }
+  #ink-panel.mob .ia-tabs {
+    position:sticky; bottom:0; z-index:8;
+    display:flex; flex-wrap:nowrap;
+    gap:6px;
+    margin:12px -2px -16px;
+    padding:9px 2px calc(9px + env(safe-area-inset-bottom));
+    overflow-x:auto; overflow-y:hidden;
+    overscroll-behavior-x:contain;
+    -webkit-overflow-scrolling:touch;
+    scrollbar-width:none;
+    background:var(--ib-bg);
+    border-top:1px solid var(--ib-line);
+  }
+  #ink-panel.mob .ia-tabs::-webkit-scrollbar {display:none}
+  #ink-panel.mob .ia-tab {
+    flex:0 0 auto;
+    min-width:68px; min-height:48px;
+    padding:8px 10px;
+    border-radius:13px;
+    font-size:12px; line-height:1.2;
+    white-space:nowrap;
+    touch-action:manipulation;
+  }
+  #ink-panel.mob .ia-tab.on {
+    background:var(--ib-ac);
+    color:#fff;
+    border-color:transparent;
+  }
+  #ink-panel.mob .ia-go,
+  #ink-panel.mob .ia-chip,
+  #ink-panel.mob .ia-cont,
+  #ink-panel.mob .ia-ib {
+    min-height:46px;
+    touch-action:manipulation;
+  }
+  #ink-panel.mob .ia-go {min-height:58px;font-size:15px}
+  #ink-panel.mob .ia-grid {gap:9px}
+  #ink-panel.mob .ia-pane {padding-bottom:12px}
+  #ink-panel.mob .ia-pane [data-pane],
+  #ink-panel.mob .ia-pane input,
+  #ink-panel.mob .ia-pane select,
+  #ink-panel.mob .ia-pane textarea {max-width:100%;min-width:0}
+  #ink-panel.mob .ia-pane textarea {font-size:16px}
+  #ink-panel.mob .ia-pane input,
+  #ink-panel.mob .ia-pane select {font-size:16px;min-height:44px}
+}
+@media (max-width:380px) {
+  #ink-panel.mob {height:90dvh;padding-left:9px;padding-right:9px}
+  #ink-panel.mob .ia-tab {min-width:62px;padding-left:8px;padding-right:8px;font-size:11px}
+  #ink-panel.mob .ia-title {font-size:13px}
+}
+
 
 `;
 
