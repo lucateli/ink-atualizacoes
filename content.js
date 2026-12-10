@@ -1065,6 +1065,29 @@
             )).map(p => p.el);
         }
 
+        // HQ ocidental: algoritmo exclusivo, sem alterar TMJ ou mangá.
+        function orderHQBoxes(pts, tuning = 1) {
+            if (pts.length <= 1) return pts.map(p => p.el);
+            const eps = 1e-6;
+            const hs = pts.map(p => Math.max(eps, p.bx.b - p.bx.t)).sort((a,b)=>a-b);
+            const mh = hs[Math.floor(hs.length/2)] || eps;
+            const cy = p => (p.bx.t+p.bx.b)/2, h=p=>Math.max(eps,p.bx.b-p.bx.t), w=p=>Math.max(eps,p.bx.r-p.bx.l);
+            const ov=(a,b)=>Math.max(0,Math.min(a.bx.b,b.bx.b)-Math.max(a.bx.t,b.bx.t));
+            const xov=(a,b)=>Math.max(0,Math.min(a.bx.r,b.bx.r)-Math.max(a.bx.l,b.bx.l));
+            const rows=[];
+            for(const p of pts.slice().sort((a,b)=>a.bx.t-b.bx.t||a.bx.l-b.bx.l)){
+                let best=null, scoreBest=Infinity;
+                for(const row of rows){let overlap=0,stacked=false;
+                    for(const q of row.items){const vr=ov(q,p)/Math.min(h(q),h(p)), xr=xov(q,p)/Math.min(w(q),w(p)); overlap=Math.max(overlap,vr);
+                        if(xr>=0.58 && Math.abs(cy(q)-cy(p))>Math.min(h(q),h(p))*0.32*tuning) stacked=true;}
+                    const dy=Math.abs(cy(p)-row.cy), same=overlap>=0.34||dy<=mh*0.32*tuning;
+                    if(stacked||!same)continue; const sc=dy/mh+(1-Math.min(1,overlap))*0.2;
+                    if(sc<scoreBest){best=row;scoreBest=sc;}}
+                if(best){const n=best.items.length;best.items.push(p);best.cy=(best.cy*n+cy(p))/(n+1);best.t=Math.min(best.t,p.bx.t);}
+                else rows.push({cy:cy(p),t:p.bx.t,items:[p]});}
+            rows.sort((a,b)=>a.t-b.t||a.cy-b.cy);
+            return rows.flatMap(row=>row.items.slice().sort((a,b)=>((a.bx.l+a.bx.r)/2)-((b.bx.l+b.bx.r)/2)||a.bx.t-b.bx.t)).map(p=>p.el);
+        }
 
         // OCR auxiliar: mede cobertura de texto por balão; nunca decide a ordem sozinho.
         // Se Tesseract/captura não estiverem disponíveis, a ordenação geométrica continua.
@@ -1120,10 +1143,8 @@
         function orderBoxes(pts, mode) {
             if (mode === 'tmj') return orderTMJBoxes(pts, 1, 1);
             if (mode === 'manga') return orderMangaBoxes(pts, 1);
-            // HQ ocidental: agrupamento adaptativo por sobreposição vertical,
-            // separação de balões empilhados e leitura esquerda→direita.
-            // A estabilidade é recalculada com tolerâncias diferentes antes de salvar.
-            return orderTMJBoxes(pts, 1, 1);
+            // HQ ocidental usa função exclusiva; a rotina TMJ fica intocada.
+            return orderHQBoxes(pts, 1);
         }
 
         const curOrder = () => getTiles().slice().sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
@@ -1260,7 +1281,7 @@
                 }
             } else {
                 const valid = pts.every(p => p.bx && [p.bx.l, p.bx.t, p.bx.r, p.bx.b].every(Number.isFinite) && p.bx.r > p.bx.l && p.bx.b > p.bx.t);
-                const tight = orderTMJBoxes(pts, 0.90, 1), loose = orderTMJBoxes(pts, 1.10, 1);
+                const tight = orderHQBoxes(pts, 0.85), loose = orderHQBoxes(pts, 1.15);
                 const match = other => other.reduce((n, el, i) => n + (sorted[i] === el ? 1 : 0), 0) / Math.max(1, sorted.length);
                 const stability = (match(tight) + match(loose)) / 2;
                 lastAnalysis = { mode, confidence: valid ? stability : 0, stability, count: tiles.length, learned: false, ocr: null,
