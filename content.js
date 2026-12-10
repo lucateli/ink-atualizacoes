@@ -1143,8 +1143,10 @@
                         const gap = sorted[i].bx[start] - edge;
                         const before = sorted.slice(0, i), after = sorted.slice(i);
                         // Dois balões de cada lado evitam cortar uma pausa normal de diálogo.
-                        if (gap > unit * 0.9 * tuning && before.length >= 2 && after.length >= 2) {
-                            candidates.push({ axis, before, after, score: (gap / unit) * (axis === 'x' ? 1.12 : 1) });
+                        if (gap > unit * (axis === 'x' ? 0.72 : 0.9) * tuning && before.length >= 2 && after.length >= 2) {
+                            // Em HQ ocidental, sarjetas verticais separam colunas/quadros;
+                            // dar peso maior ao corte X evita misturar balões de quadros vizinhos.
+                            candidates.push({ axis, before, after, score: (gap / unit) * (axis === 'x' ? 1.8 : 1) });
                         }
                         edge = Math.max(edge, sorted[i].bx[end]);
                     }
