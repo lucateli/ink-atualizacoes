@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.29
+// @version      4.52.30
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.29';
+    window.__inkState.version = '4.52.30';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -180,7 +180,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.29';
+    const VERSION = '4.52.30';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -1124,12 +1124,11 @@
                 const a = values.slice().sort((x, y) => x - y);
                 return a[Math.floor(a.length / 2)] || 1e-6;
             };
-            const bounds = items => ({
-                l: Math.min(...items.map(p => p.bx.l)), r: Math.max(...items.map(p => p.bx.r)),
-                t: Math.min(...items.map(p => p.bx.t)), b: Math.max(...items.map(p => p.bx.b))
-            });
+            // XY-cut preserva a hierarquia do corte: corte horizontal = quadro de cima
+            // antes do de baixo; corte vertical = coluna da esquerda antes da direita.
+            // Não reordena as folhas depois, pois isso misturava quadros inferiores lado a lado.
             const split = (items, depth = 0) => {
-                if (items.length < 4 || depth >= 5) return [items];
+                if (items.length < 4 || depth >= 6) return [items];
                 const hs = median(items.map(p => Math.max(1e-6, p.bx.b - p.bx.t)));
                 const ws = median(items.map(p => Math.max(1e-6, p.bx.r - p.bx.l)));
                 const candidates = [];
@@ -1137,35 +1136,26 @@
                     const start = axis === 'y' ? 't' : 'l';
                     const end = axis === 'y' ? 'b' : 'r';
                     const unit = axis === 'y' ? hs : ws;
-                    const sorted = items.slice().sort((a, b) => a.bx[start] - b.bx[start]);
+                    const sorted = items.slice().sort((a, b) =>
+                        a.bx[start] - b.bx[start] || a.bx[end] - b.bx[end]);
                     let edge = sorted[0].bx[end];
                     for (let i = 1; i < sorted.length; i++) {
                         const gap = sorted[i].bx[start] - edge;
-                        const left = sorted.slice(0, i), right = sorted.slice(i);
-                        if (gap > unit * 0.82 * tuning && left.length >= 2 && right.length >= 2) {
-                            candidates.push({ axis, gap, unit, left, right, score: gap / unit });
+                        const before = sorted.slice(0, i), after = sorted.slice(i);
+                        // Dois balões de cada lado evitam cortar uma pausa normal de diálogo.
+                        if (gap > unit * 0.9 * tuning && before.length >= 2 && after.length >= 2) {
+                            candidates.push({ axis, before, after, score: (gap / unit) * (axis === 'x' ? 1.12 : 1) });
                         }
                         edge = Math.max(edge, sorted[i].bx[end]);
                     }
                 }
                 if (!candidates.length) return [items];
-                // Maior corredor relativo ao tamanho típico do balão tende a ser a sarjeta entre quadros.
-                candidates.sort((a, b) => b.score - a.score);
+                candidates.sort((a, b) => b.score - a.score || (a.axis === 'y' ? -1 : 1));
                 const cut = candidates[0];
-                return [...split(cut.left, depth + 1), ...split(cut.right, depth + 1)];
+                // Os dois grupos já estão na ordem de leitura do eixo do corte.
+                return [...split(cut.before, depth + 1), ...split(cut.after, depth + 1)];
             };
-            const panels = split(pts);
-            if (panels.length === 1) return orderHQPanel(pts, tuning).map(p => p.el);
-            // A sequência de quadros é de cima para baixo; quando estão na mesma faixa,
-            // da esquerda para a direita. A ordenação interna permanece local ao quadro.
-            panels.sort((a, b) => {
-                const A = bounds(a), B = bounds(b);
-                const overlap = Math.max(0, Math.min(A.b, B.b) - Math.max(A.t, B.t));
-                const minH = Math.max(1e-6, Math.min(A.b - A.t, B.b - B.t));
-                if (overlap / minH > 0.35) return A.l - B.l;
-                return A.t - B.t || A.l - B.l;
-            });
-            return panels.flatMap(panel => orderHQPanel(panel, tuning).map(p => p.el));
+            return split(pts).flatMap(panel => orderHQPanel(panel, tuning).map(p => p.el));
         }
 
         // OCR auxiliar: mede cobertura de texto por balão; nunca decide a ordem sozinho.
