@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.24';
+    window.__inkState.version = '4.52.25';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -4440,8 +4440,6 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
 }
 
 
-`;
-
 /* 4.52.25 — correção mobile do organizador */
 @media (max-width:700px), (pointer:coarse) {
   .bz-order:has(#ink-auto-row) {
@@ -4496,6 +4494,8 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
   #ink-auto-row {gap:6px!important}
   #ink-auto-row button {min-height:36px;padding:6px 9px!important}
 }
+
+`;
 
     function injectCSS() {
         try { document.documentElement.classList.add('ink-general-ui'); } catch (e) { }
