@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.31
+// @version      4.52.32
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.31';
+    window.__inkState.version = '4.52.32';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -180,7 +180,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.31';
+    const VERSION = '4.52.32';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -1363,7 +1363,25 @@
                 }
             }
             const modeLabel = mode === 'manga' ? 'mangá' : mode === 'tmj' ? 'Turma da Mônica Jovem' : 'HQ';
-            if (preview) { showPreview(sorted, say); return; }
+            if (preview) {
+                // Diagnóstico temporário: coordenadas reais usadas pelo Auto HQ e ordem calculada.
+                if (mode === 'hq') {
+                    const diagnostic = pts.map((p, i) => ({
+                        atual: i + 1,
+                        esquerda: +p.bx.l.toFixed(4),
+                        topo: +p.bx.t.toFixed(4),
+                        direita: +p.bx.r.toFixed(4),
+                        base: +p.bx.b.toFixed(4),
+                        destino: sorted.indexOf(p.el) + 1
+                    }));
+                    console.group('[Ink Auto HQ] diagnóstico da prévia');
+                    console.table(diagnostic);
+                    console.info('Sequência calculada:', sorted.map(el => pts.findIndex(p => p.el === el) + 1).join(' → '));
+                    console.groupEnd();
+                }
+                showPreview(sorted, say);
+                return;
+            }
             const lbl = e => (e.getAttribute('aria-label') || '?').replace(/\D+/g, '');
             console.info('[Ink] ordem atual:', curOrder().map(lbl).join(','), '→ alvo:', sorted.map(lbl).join(','));
             if (curOrder().every((e, i) => e === sorted[i])) { say(`✓ Já estava na ordem certa (${modeLabel})`); return true; }
