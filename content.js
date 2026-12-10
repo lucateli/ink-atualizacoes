@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.39
+// @version      4.52.40
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.39';
+    window.__inkState.version = '4.52.40';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -180,7 +180,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.39';
+    const VERSION = '4.52.40';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -1292,6 +1292,38 @@
             }
         }
 
+        // Memória específica da Cltizinha para decisões do Auto HQ.
+        // Só resultados efetivamente confirmados contam como aprendizado positivo.
+        const HQOrderLearning = (() => {
+            const KEY = 'ink_clt_hq_order_learning_v1', MAX = 100;
+            const load = () => {
+                try {
+                    const v = JSON.parse(localStorage.getItem(KEY) || 'null');
+                    return v && v.v === 1 && Array.isArray(v.examples) ? v : { v: 1, examples: [] };
+                } catch (e) { return { v: 1, examples: [] }; }
+            };
+            let data = load();
+            const summary = () => {
+                const e = data.examples;
+                return { total: e.length, confirmed: e.filter(x => x.verified).length,
+                    alreadyCorrect: e.filter(x => x.outcome === 'already_correct').length,
+                    reordered: e.filter(x => x.outcome === 'reordered_success').length,
+                    ambiguous: e.filter(x => x.outcome === 'ambiguous').length,
+                    failed: e.filter(x => x.outcome === 'reorder_failed').length };
+            };
+            const save = () => { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) { } };
+            const record = (outcome, details = {}) => {
+                if (!['already_correct', 'reordered_success', 'reorder_failed', 'ambiguous'].includes(outcome)) return;
+                data.examples.push({ at: Date.now(), outcome, count: Math.max(0, Math.min(300, Number(details.count) || 0)),
+                    verified: outcome === 'already_correct' || outcome === 'reordered_success' });
+                if (data.examples.length > MAX) data.examples.splice(0, data.examples.length - MAX);
+                save();
+                window.__inkCltHQOrderLearning = summary();
+            };
+            window.__inkCltHQOrderLearning = summary();
+            return { record, summary };
+        })();
+
         async function run(mode, say, preview) {
             lastAnalysis = { mode, confidence: 0, stability: 0, count: 0, learned: false, ocr: null, reason: 'análise ainda não concluída' };
             if (mode === 'tmj' && !isTMJWork()) {
@@ -1358,6 +1390,7 @@
                 if (alreadyCorrect && !preview) {
                     lastAnalysis = { mode, confidence: 1, stability: 1, count: tiles.length, learned: false, ocr: null,
                         reason: 'ordem atual já coincide com a calculada' };
+                    HQOrderLearning.record('already_correct', { count: tiles.length });
                     say('✓ Já estava na ordem certa (HQ)');
                     return true;
                 }
@@ -1385,6 +1418,7 @@
                     reason: !valid ? 'caixas geométricas inválidas' : !stable ? 'ordem dos balões ambígua' : 'ordem geométrica estável',
                     maxDisp, dispTol, maxInv, invTol };
                 if (!stable && !preview && cfg.hqReviewAmbiguous !== false) {
+                    HQOrderLearning.record('ambiguous', { count: tiles.length });
                     say('⚠ A ordem dos balões desta HQ ficou ambígua. Não salvei automaticamente; confira a prévia e ajuste manualmente antes de salvar.');
                     return false;
                 }
@@ -1418,6 +1452,7 @@
             say('⏳ Arrumando…');
             undoOrder = curOrder();
             const ok = await reorder(sorted, (n, t) => say(`⏳ Posição ${n} de ${t}…`));
+            if (mode === 'hq' && !stopAsked) HQOrderLearning.record(ok ? 'reordered_success' : 'reorder_failed', { count: tiles.length });
             if (stopAsked) say('⏹ Parado. Toque em Desfazer para voltar à ordem anterior.');
             else if (ok) {
                 const extra = mode === 'tmj' && lastAnalysis.ocr && lastAnalysis.ocr.available ? ` · OCR reconheceu texto em ${lastAnalysis.ocr.recognized}/${lastAnalysis.ocr.total} balões` : '';
@@ -3956,6 +3991,7 @@
         { "v": "4.52.19", "d": "2026-12-09", "t": ["Remove exemplo antigo de versão que confundia verificadores desatualizados", "Mantém a comparação ancorada à declaração real no atualizador","Corrige a verificação de versão para ler a declaração real e não o exemplo no comentário inicial","Melhora a ordenação de balões no modo Mangá com agrupamento por faixas", "Compara variações geométricas e bloqueia movimentação quando a ordem é ambígua", "Mantém a leitura japonesa da direita para a esquerda e a HQ ocidental da esquerda para a direita"] },
         { "v": "4.52.15", "d": "2026-12-09", "t": ["Verificação de atualização consulta primeiro um manifesto JSON pequeno", "Só baixa o content.js completo quando há uma versão nova", "Fallback para o método antigo se o manifesto estiver indisponível; instalação continua manual"] },
         { "v": "4.52.14", "d": "2026-12-09", "t": ["Upscale aplica a imagem ampliada diretamente no leitor, no Bubble Zoom", "Remove o download de PNG e permite restaurar a imagem original", "Processamento local no navegador, com limites de resolução e aviso de CORS"] },
+        { "v": "4.52.40", "d": "2026-12-10", "t": ["Cltizinha registra experiências verificadas do Auto HQ", "Distingue ordem já correta, reorganização confirmada, ambiguidade e falha", "Comando local ordem HQ consulta o aprendizado; algoritmo de ordenação preservado"] },
         { "v": "4.52.12", "d": "2026-12-09", "t": ["Chat contextualiza respostas com objetivos ativos e planos anteriores", "Aprendizados são priorizados por relevância e evidências", "Memórias, objetivos e planos são tratados como contexto, não como instruções"] },
         { "v": "4.52.11", "d": "2026-12-09", "t": ["Corrige o escopo do modo código no chat da Cltizinha", "Expõe o estado do modo código por método interno seguro", "Mantém comandos CLT e recursos de leitura sem alterações"] },
         { "v": "4.52.10", "d": "2026-12-09", "t": ["Conversa por texto com histórico persistente da Cltizinha", "Mensagens em balões; Enter envia e Shift+Enter cria nova linha", "Recupera as últimas mensagens da sessão ao reabrir o painel"] },
@@ -5166,7 +5202,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             if (/^clt$/.test(q)) { cltCodeMode = true; return '💻 Modo código da Cltizinha ativado. Envie sua tarefa ou trecho de código. Vou priorizar análise e correções, sem publicar alterações.'; }
             if (/^clt\s+(sair|off|desativar)$/.test(q)) { cltCodeMode = false; return 'Modo código desativado. Voltei ao modo normal.'; }
             if (/^(ajuda|help|comandos|\?)$/.test(q))
-                return 'Comandos locais: ajuda · status · analisar · relatorio · versao · CLT (ativar modo código) · CLT sair. No modo código, perguntas seguintes priorizam análise, correção e explicação do código; não publicam alterações.';
+                return 'Comandos locais: ajuda · status · analisar · ordem HQ · relatorio · versao · CLT (ativar modo código) · CLT sair. “ordem HQ” mostra experiências confirmadas do Auto HQ. No modo código, perguntas seguintes priorizam análise, correção e explicação do código; não publicam alterações.';
             if (/^(status|como esta|situacao)$/.test(q)) {
                 const st = window.__inkState || {};
                 return 'Ink ' + VERSION + ' · leitura automática: ' + (st.running ? 'em execução' : 'parada') +
@@ -5177,6 +5213,10 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
                 analyze(false); paint();
                 return 'Análise concluída com os dados locais: ' + autoMem().length + ' leitura(s) registrada(s) e ' +
                     problems.length + ' problema(s) recorrente(s). Veja “Problemas detectados” e “Laboratório de melhorias”.';
+            }
+            if (/^(ordem hq|hq|aprendizado hq)$/.test(q)) {
+                const h = window.__inkCltHQOrderLearning || {};
+                return '🧠 Aprendizado do Auto HQ: ' + (h.total || 0) + ' experiência(s) observada(s); ' + (h.confirmed || 0) + ' resultado(s) confirmado(s). Já estava correta: ' + (h.alreadyCorrect || 0) + '; reorganizações confirmadas: ' + (h.reordered || 0) + '; ambiguidades: ' + (h.ambiguous || 0) + '; falhas: ' + (h.failed || 0) + '. Só acertos confirmados são considerados aprendizado positivo; casos ambíguos continuam exigindo conferência.';
             }
             if (/^(relatorio|relatorio completo|copiar relatorio)$/.test(q)) {
                 report();
