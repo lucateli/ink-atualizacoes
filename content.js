@@ -4960,7 +4960,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             if (!a) {
                 lines.push('Ainda não há amostra suficiente para métricas: são necessárias ' + MIN_ACC + ' previsões com resultado.');
                 lines.push('A rede continua aprendendo localmente; não vou apresentar uma precisão antes de haver dados suficientes.');
-                return lines.join('\\n');
+                return lines.join('\n');
             }
             lines.push('Acerto: ' + pct(a.acc) + ' · referência de sempre prever a classe mais comum: ' + pct(a.base));
             lines.push('Brier (menor é melhor): ' + a.brier.toFixed(3));
@@ -4971,7 +4971,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
                 ' · especificidade: ' + (a.specificity == null ? 'indisponível' : pct(a.specificity)));
             lines.push('Acurácia balanceada: ' + (a.balanced == null ? 'indisponível (faltam exemplos de uma classe)' : pct(a.balanced)));
             lines.push('Método: teste sequencial honesto — a previsão é feita antes da leitura e comparada ao resultado depois. Mede desempenho observado; não garante o próximo resultado.');
-            return lines.join('\\n');
+            return lines.join('\n');
         };
 
         /* ---------- reconhecimento de padrões e problemas ---------- */
