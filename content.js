@@ -4320,6 +4320,15 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
     box-shadow:0 -18px 55px #0009;
     overflow:hidden;
   }
+  /* Painel minimizado no celular: não manter a altura do bottom-sheet aberto. */
+  #ink-panel.mob.min {
+    height:auto!important;
+    min-height:0!important;
+    max-height:none!important;
+    flex:0 0 auto!important;
+    overflow:visible!important;
+  }
+  #ink-panel.mob.min #ink-body {display:none!important;}
   #ink-panel.mob #ink-head {
     flex:0 0 auto;
     position:relative;
