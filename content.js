@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.35
+// @version      4.52.36
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.35';
+    window.__inkState.version = '4.52.36';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -180,7 +180,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.35';
+    const VERSION = '4.52.36';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -997,8 +997,7 @@
             const page = st.p != null ? 'p' + st.p + '-' + (st.pt || '') :
                 st.pg != null ? 'p' + st.pg + '-' + (st.pgt || '') : '';
             return page ? location.pathname + '|' + page + '|' + tiles.length : '';
-        }
-        function learnedOrder(tiles) {
+        }        function learnedOrder(tiles) {
             const key = currentPageKey(tiles);
             if (!key || !Array.isArray(cfg.tmjLearned[key])) return null;
             const ids = tiles.map(tileIdentity);
@@ -1271,7 +1270,15 @@
         }
 
         let stopAsked = false, working = false, undoOrder = null;
-        const clearPreview = () => $$('.ink-prev, .ink-hq-diagnostic').forEach(e => e.remove());
+        let previewReflow = null;
+        const clearPreview = () => {
+            if (previewReflow) {
+                removeEventListener('resize', previewReflow);
+                removeEventListener('scroll', previewReflow, true);
+                previewReflow = null;
+            }
+            $$('.ink-prev, .ink-hq-diagnostic').forEach(e => e.remove());
+        };
 
         async function reorder(sorted, onStep) {
             // pointer capture com ponteiro sintético dá erro; engole só durante o arraste
@@ -1367,17 +1374,19 @@
             if (preview) {
                 // Diagnóstico temporário: coordenadas reais usadas pelo Auto HQ e ordem calculada.
                 if (mode === 'hq') {
-                    diagnostic = pts.map((p, i) => ({
-                        atual: i + 1,
+                    // "atual" é o número visível na fileira (que pode diferir da ordem do DOM).
+                    const cur = curOrder();
+                    diagnostic = pts.map(p => ({
+                        atual: cur.indexOf(p.el) + 1,
                         esquerda: +p.bx.l.toFixed(4),
                         topo: +p.bx.t.toFixed(4),
                         direita: +p.bx.r.toFixed(4),
                         base: +p.bx.b.toFixed(4),
                         destino: sorted.indexOf(p.el) + 1
-                    }));
+                    })).sort((x, y) => x.atual - y.atual);
                     console.group('[Ink Auto HQ] diagnóstico da prévia');
                     console.table(diagnostic);
-                    console.info('Sequência calculada:', sorted.map(el => pts.findIndex(p => p.el === el) + 1).join(' → '));
+                    console.info('Sequência calculada:', sorted.map(el => cur.indexOf(el) + 1).join(' → '));
                     console.groupEnd();
                 }
                 showPreview(sorted, say, mode === 'hq' ? diagnostic : null);
@@ -1398,26 +1407,83 @@
             return ok && !stopAsked;
         }
 
-        // mostra, ao lado de cada número atual, o número que a bolha vai receber (não move nada)
-        function showPreview(sorted, say, diagnostic = null) {
-            const cur = curOrder(), ov = overlayBoxes(cur.length);
-            if (!ov) { say('⚠ Não achei os números na página para mostrar a prévia'); return; }
-            cur.forEach((el, i) => {
-                const b = ov[i + 1], d = document.createElement('div');
-                d.className = 'ink-prev';
-                d.textContent = '→' + (sorted.indexOf(el) + 1);
-                d.style.cssText = `position:fixed;left:${(b.l + b.r) / 2}px;top:${b.t}px;transform:translateX(-50%);z-index:2147483647;pointer-events:none;background:#1565c0;color:#fff;border-radius:8px;padding:1px 5px;font:700 12px sans-serif;`;
-                document.body.appendChild(d);
-            });
-            if (diagnostic && diagnostic.length) {
-                const panel = document.createElement('pre');
-                panel.className = 'ink-hq-diagnostic';
-                const rows = diagnostic.map(r => `#${r.atual} → ${r.destino} | x:${r.esquerda}-${r.direita} y:${r.topo}-${r.base}`);
-                panel.textContent = 'DIAGNÓSTICO AUTO HQ\nBalão atual → posição calculada\n' + rows.join('\n') + '\n\nEnvie uma captura desta caixa.';
-                panel.style.cssText = 'position:fixed;right:10px;bottom:10px;z-index:2147483647;max-width:min(360px,calc(100vw - 20px));max-height:42vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#171923;color:#fff;border:1px solid #ff69b4;border-radius:10px;padding:10px;font:11px/1.45 monospace;box-shadow:0 4px 24px #0009;pointer-events:auto;';
-                document.body.appendChild(panel);
+        // posiciona os números azuis perto de cada bolha, sem um cobrir o outro
+        function placePreview(labels) {
+            const placed = [];
+            const hits = r => placed.some(p => r.x < p.x + p.w + 2 && r.x + r.w + 2 > p.x && r.y < p.y + p.h + 2 && r.y + r.h + 2 > p.y);
+            for (const { d, b } of labels) {
+                const w = d.offsetWidth, h = d.offsetHeight, cx = (b.l + b.r - w) / 2;
+                const fit = (x, y) => ({ x: Math.max(2, Math.min(x, innerWidth - w - 2)), y: Math.max(2, Math.min(y, innerHeight - h - 2)), w, h });
+                let spot = fit(cx, b.t - h - 2);
+                search: for (let k = 0; k < 8 && hits(spot); k++) {
+                    const tries = [[cx, b.t - h - 2 - k * (h + 2)], [cx, b.t + k * (h + 2)], [b.l - w - 2 - k * (w + 2), b.t], [b.r + 2 + k * (w + 2), b.t]];
+                    for (const [x, y] of tries) {
+                        const r = fit(x, y);
+                        if (!hits(r)) { spot = r; break search; }
+                    }
+                }
+                placed.push(spot);
+                d.style.left = spot.x + 'px';
+                d.style.top = spot.y + 'px';
             }
-            say('👁 Prévia em azul (nada foi movido). O diagnóstico aparece na tela; toque em Prévia de novo para esconder.');
+        }
+
+        function showDiagnostic(diagnostic, sequence, warning) {
+            const panel = document.createElement('details');
+            panel.className = 'ink-hq-diagnostic';
+            panel.open = innerWidth >= 900; // em tela pequena começa recolhido para não cobrir a página
+            panel.style.cssText = 'position:fixed;left:10px;top:10px;z-index:2147483647;box-sizing:border-box;max-width:min(360px,calc(100vw - 20px));max-height:42vh;overflow:auto;background:#171923;color:#fff;border:1px solid #ff69b4;border-radius:10px;padding:8px 10px;font:11px/1.45 monospace;text-align:left;box-shadow:0 4px 24px #0009;pointer-events:auto;';
+            const title = document.createElement('summary');
+            title.textContent = 'DIAGNÓSTICO AUTO HQ (' + diagnostic.length + ' balões)';
+            title.style.cssText = 'cursor:pointer;font-weight:700;';
+            const body = document.createElement('pre');
+            body.style.cssText = 'margin:6px 0 0;font:inherit;color:inherit;white-space:pre-wrap;overflow-wrap:anywhere;';
+            body.textContent = (warning ? '⚠ Números azuis indisponíveis: ' + warning + '\n\n' : '') +
+                'Nova ordem (números atuais):\n' + sequence.join(' → ') +
+                '\n\nAtual → novo | posição na página\n' +
+                diagnostic.map(r => `#${r.atual} → ${r.destino} | x:${r.esquerda}-${r.direita} y:${r.topo}-${r.base}`).join('\n');
+            panel.append(title, body);
+            // tocar no diagnóstico não pode contar como "toque fora" e fechar a tela das bolhas
+            ['pointerdown', 'mousedown', 'touchstart', 'click'].forEach(t => panel.addEventListener(t, e => e.stopPropagation()));
+            document.body.appendChild(panel);
+        }
+
+        // mostra, junto de cada bolha, "número atual → número novo" (não move nada)
+        function showPreview(sorted, say, diagnostic = null) {
+            clearPreview();
+            const cur = curOrder(), ov = overlayBoxes(cur.length);
+            const hasDiag = !!(diagnostic && diagnostic.length);
+            if (hasDiag) showDiagnostic(diagnostic, sorted.map(el => cur.indexOf(el) + 1), ov ? '' : lastWhy);
+            if (!ov) {
+                say('⚠ Não achei os números na página para mostrar a prévia' + (hasDiag ? '. A nova ordem está no diagnóstico.' : ''));
+                return;
+            }
+            const labels = cur.map((el, i) => {
+                const d = document.createElement('div');
+                d.className = 'ink-prev';
+                d.textContent = (i + 1) + '→' + (sorted.indexOf(el) + 1);
+                d.style.cssText = 'position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;box-sizing:border-box;white-space:nowrap;background:#1565c0;color:#fff;border:1px solid #fff;border-radius:8px;padding:0 4px;font:700 11px/15px sans-serif;';
+                document.body.appendChild(d);
+                return { d, b: ov[i + 1] };
+            });
+            placePreview(labels);
+            let queued = false;
+            previewReflow = () => {
+                if (queued) return;
+                queued = true;
+                requestAnimationFrame(() => {
+                    queued = false;
+                    if (!labels[0].d.isConnected) return;
+                    const now = curOrder();
+                    if (now.length !== cur.length || now.some((el, i) => el !== cur[i])) { clearPreview(); return; }
+                    const fresh = overlayBoxes(cur.length);
+                    labels.forEach((l, i) => { l.d.style.display = fresh ? '' : 'none'; if (fresh) l.b = fresh[i + 1]; });
+                    if (fresh) placePreview(labels);
+                });
+            };
+            addEventListener('resize', previewReflow);
+            addEventListener('scroll', previewReflow, true);
+            say('👁 Prévia em azul: atual→novo (nada foi movido). Toque em Prévia de novo para esconder.');
         }
 
         async function undo(say) {
@@ -1497,7 +1563,14 @@
                 lastMode = 'tmj';
                 job(() => { tmjBtn.textContent = '⏳ Arrumando TMJ…'; return run('tmj', say); });
             };
-            prev.onclick = e => { e.preventDefault(); if ($$('.ink-prev').length) { clearPreview(); say(''); } else job(() => run(lastMode, say, true)); };
+            prev.onclick = e => {
+                e.preventDefault();
+                if (working) { say('⏳ Aguarde: o Ink ainda está arrumando as bolhas.'); return; }
+                if ($$('.ink-prev, .ink-hq-diagnostic').length) { clearPreview(); say(''); return; }
+                // HQ/Mangá pode ter mudado fora desta barra; a prévia TMJ continua como antes.
+                if (lastMode !== 'tmj') lastMode = mode();
+                job(() => run(lastMode, say, true));
+            };
             und.onclick = e => { e.preventDefault(); job(() => undo(say)); };
             if (learn) learn.onclick = e => { e.preventDefault(); const ok = rememberCurrentOrder(); say(ok ? '📚 Ordem memorizada para esta página. Agora você pode salvar.' : '⚠ Não há identificadores estáveis dos balões; a ordem não foi memorizada.'); };
             halt.onclick = e => { e.preventDefault(); stopAsked = true; say('⏹ Parando…'); };
@@ -1923,8 +1996,7 @@
                 const failedFirst = failed.length ? Math.min(...failed) : Infinity;
                 const first = from ? Math.min(Number(from.next) || total + 1, failedFirst) : 1;
                 if (first <= total) await goTo(first, report);
-                keep(first);
-                for (page = first; page <= total; page++) {
+                keep(first);                for (page = first; page <= total; page++) {
                     if (location.pathname !== path) throw new Error('o capítulo mudou');
                     if (saved.includes(page) || empty.includes(page)) {
                         updateProgress(page, total, saved, empty, failed); keep(page + 1);
@@ -2923,8 +2995,7 @@
         }
         const sx = x0 * kx, sy = y0 * ky, sw = (x1 - x0) * kx, sh = (y1 - y0) * ky;
         const sc = Math.min(4, Math.max(2, 2000 / sw));
-        const pad = 16;
-        const c = document.createElement('canvas');
+        const pad = 16;        const c = document.createElement('canvas');
         c.width = Math.round(sw * sc) + pad * 2; c.height = Math.round(sh * sc) + pad * 2;
         const g = c.getContext('2d');
         g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
@@ -3858,6 +3929,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.52.36", "d": "2026-12-10", "t": ["Prévia: números azuis no formato atual→novo, sem ficar um em cima do outro, acompanhando rolagem e tamanho da janela", "Diagnóstico do Auto HQ aparece mesmo quando os números da página não são encontrados e pode ser recolhido", "Prévia usa o modo HQ/Mangá atual e avisa quando outra arrumação está em andamento"] },
         { "v": "4.52.23", "d": "2026-12-09", "t": ["Tenta recarregar imagens com CORS anônimo antes do processamento no Canvas", "Explica quando o servidor da imagem bloqueia o acesso do Canvas"] },
         { "v": "4.52.20", "d": "2026-12-09", "t": ["Corrige o retorno do botão Atualizar: não informa sucesso sem confirmação da extensão", "Se a extensão não responder, apresenta um link de download clicável pelo usuário, sem clique automático bloqueável pelo Edge", "O relatório de diagnóstico inclui status recente e erros JavaScript locais", "Preserva a ordem de leitura de mangás/HQs, o progresso e a parada no fim do capítulo"] },
         { "v": "4.52.19", "d": "2026-12-09", "t": ["Remove exemplo antigo de versão que confundia verificadores desatualizados", "Mantém a comparação ancorada à declaração real no atualizador","Corrige a verificação de versão para ler a declaração real e não o exemplo no comentário inicial","Melhora a ordenação de balões no modo Mangá com agrupamento por faixas", "Compara variações geométricas e bloqueia movimentação quando a ordem é ambígua", "Mantém a leitura japonesa da direita para a esquerda e a HQ ocidental da esquerda para a direita"] },
@@ -3922,8 +3994,7 @@
             "Precisão medida de forma honesta: previsão feita antes da leitura, comparada com o resultado e com um chute simples",
             "Laboratório de melhorias: detecta problemas, investiga causas, testa sem mexer na leitura e propõe ajustes",
             "Nenhuma melhoria é aplicada sem o botão Autorizar atualização; cada uma pode ser desfeita",
-            "Aba 🧠 com estado do aprendizado, problemas, o que aprendeu, histórico e relatório para copiar"
-        ] },
+            "Aba 🧠 com estado do aprendizado, problemas, o que aprendeu, histórico e relatório para copiar"        ] },
         { "v": "4.25.1", "d": "2026-12-07", "t": [
             "Preparo: lista as páginas pendentes na barra de progresso e no resumo final",
             "Botão Continuar do preparo indica quantas páginas faltam revisar",
@@ -4922,8 +4993,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
                 out.lines.push(`Simulação na rede (${base.length} sessões reais, só trocando a configuração): ${pct(sa / base.length)} → ${pct(sb / base.length)} de chance de leitura sem problemas. É uma estimativa, não um teste real.`);
             } else out.lines.push(`Simulação na rede: dados insuficientes (a rede tem ${B.n} treino(s) e há ${base.length} sessão(ões) nesse contexto; preciso de ${MIN_EXPLAIN} e ${MIN_GROUP}).`);
             if (ch.key === 'method' || ch.key === 'methodM') {
-                out.lines.push('Observação: "esquecer o gesto" só faz o Ink testar os gestos de novo na próxima leitura; o efeito real só aparece depois de aplicar.');
-            }
+                out.lines.push('Observação: "esquecer o gesto" só faz o Ink testar os gestos de novo na próxima leitura; o efeito real só aparece depois de aplicar.');            }
             // b) histórico real: sessões que já usaram o valor proposto vs o atual
             if (idx != null && ch.type !== 'work') {
                 const withNew = base.filter(m => Math.abs(m.x[idx] - enc(ch.to)) < 0.05), withCur = base.filter(m => Math.abs(m.x[idx] - enc(cur)) < 0.05);
@@ -5922,8 +5992,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
       #ink-body [data-pane="code"] textarea.clab-field{min-height:150px;resize:vertical;line-height:1.5}
       #ink-body [data-pane="code"] .clab-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
       #ink-body [data-pane="code"] .clab-run{border:1px solid #55b88b88;border-radius:10px;background:#174b3a;color:#d7ffea;padding:10px 13px;font-weight:800;cursor:pointer}
-      #ink-body [data-pane="code"] .clab-run:disabled{opacity:.6;cursor:wait}
-      #ink-body [data-pane="code"] .clab-status{padding:11px;border:1px solid #858bb544;border-radius:11px;background:#101426;color:#dfe3f8;font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+      #ink-body [data-pane="code"] .clab-run:disabled{opacity:.6;cursor:wait}      #ink-body [data-pane="code"] .clab-status{padding:11px;border:1px solid #858bb544;border-radius:11px;background:#101426;color:#dfe3f8;font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
       #ink-body [data-pane="code"] .clab-status a{color:#a9a1ff;font-weight:800}
     </style>
     <section class="clab-hero">
@@ -6922,8 +6991,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                     const line = source.slice(0, found.start + (selectedPart - 1) * chunkSize).split('\n').length;
                     context += '\nCÓDIGO-FONTE GITHUB v' + version + ' | declaração ' + item.name + ' | linha ' + item.line + ' | trecho inicia na linha aprox. ' + line + ' | parte ' + selectedPart + '/' + totalParts + ' | ' + found.code.length + ' caracteres | ' + (found.complete ? 'delimitação concluída' : 'delimitação incompleta') + ':\n' + piece;
                     if (totalParts > 1 && selectedPart < totalParts) context += '\nContinue com "' + item.name + ' parte ' + (selectedPart + 1) + ' de ' + totalParts + '".';
-                }
-                if (mentioned.length > requested.length) context += '\nOutras declarações identificadas na pergunta: ' + mentioned.slice(requested.length).map(x => x.name + '(L' + x.line + ')').join(', ') + '. Solicite-as pelo nome.';
+                }                if (mentioned.length > requested.length) context += '\nOutras declarações identificadas na pergunta: ' + mentioned.slice(requested.length).map(x => x.name + '(L' + x.line + ')').join(', ') + '. Solicite-as pelo nome.';
             } else {
                 context += '\nNão encontrei no inventário uma declaração com os identificadores citados. Não conclua que um método chamado ou uma palavra mencionada seja uma função declarada.';
                 context += '\nPara listar, peça "liste as funções declaradas" (resultado paginado).';
@@ -7922,8 +7990,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         const t = $('ink-title');
         if (t) {
             t.title = (cfg.girl ? curSkin().nome : 'Ink') + ' ' + VERSION;
-            if (cfg.girl) tickStart();
-            else { tickStop(); t.textContent = (cfg.girl ? curSkin().nome : 'Ink') + ' ' + VERSION; }
+            if (cfg.girl) tickStart();            else { tickStop(); t.textContent = (cfg.girl ? curSkin().nome : 'Ink') + ' ' + VERSION; }
         }
         const g = $('ink-girl');
         if (g) g.classList.toggle('on', cfg.girl);
