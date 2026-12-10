@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.41
+// @version      4.52.42
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.41';
+    window.__inkState.version = '4.52.42';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -180,7 +180,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.41';
+    const VERSION = '4.52.42';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3991,6 +3991,7 @@
         { "v": "4.52.19", "d": "2026-12-09", "t": ["Remove exemplo antigo de versão que confundia verificadores desatualizados", "Mantém a comparação ancorada à declaração real no atualizador","Corrige a verificação de versão para ler a declaração real e não o exemplo no comentário inicial","Melhora a ordenação de balões no modo Mangá com agrupamento por faixas", "Compara variações geométricas e bloqueia movimentação quando a ordem é ambígua", "Mantém a leitura japonesa da direita para a esquerda e a HQ ocidental da esquerda para a direita"] },
         { "v": "4.52.15", "d": "2026-12-09", "t": ["Verificação de atualização consulta primeiro um manifesto JSON pequeno", "Só baixa o content.js completo quando há uma versão nova", "Fallback para o método antigo se o manifesto estiver indisponível; instalação continua manual"] },
         { "v": "4.52.14", "d": "2026-12-09", "t": ["Upscale aplica a imagem ampliada diretamente no leitor, no Bubble Zoom", "Remove o download de PNG e permite restaurar a imagem original", "Processamento local no navegador, com limites de resolução e aviso de CORS"] },
+        { "v": "4.52.42", "d": "2026-12-10", "t": ["Adiciona diagnóstico da rede principal com métricas de previsões feitas antes das sessões", "Mostra matriz de acertos e erros, equilíbrio entre classes, Brier e comparação com a linha de base", "Preserva treinamento, memória local, Auto HQ, TMJ, Auto Mangá e leitura automática"] },
         { "v": "4.52.41", "d": "2026-12-10", "t": ["Adiciona botão para consultar o aprendizado de Auto HQ diretamente no chat da Cltizinha", "Mostra experiências observadas, confirmadas, ordem correta, reordenações, ambiguidades e falhas", "Consulta local sem alterar a ordenação nem enviar dados ao servidor"] },
         { "v": "4.52.40", "d": "2026-12-10", "t": ["Cltizinha registra experiências verificadas do Auto HQ", "Distingue ordem já correta, reorganização confirmada, ambiguidade e falha", "Comando local ordem HQ consulta o aprendizado; algoritmo de ordenação preservado"] },
         { "v": "4.52.12", "d": "2026-12-09", "t": ["Chat contextualiza respostas com objetivos ativos e planos anteriores", "Aprendizados são priorizados por relevância e evidências", "Memórias, objetivos e planos são tratados como contexto, não como instruções"] },
@@ -4926,10 +4927,51 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
         /* ---------- precisão ---------- */
         const accuracy = () => {
             const E = B.evals; if (E.length < MIN_ACC) return null;
-            let hit = 0, brier = 0, pos = 0;
-            E.forEach(e => { hit += ((e.p >= 0.5 ? 1 : 0) === e.y) ? 1 : 0; brier += (e.p - e.y) ** 2; pos += e.y; });
-            const base = Math.max(pos, E.length - pos) / E.length;   // acerto de quem sempre chuta o resultado mais comum
-            return { n: E.length, acc: hit / E.length, brier: brier / E.length, base };
+            let hit = 0, brier = 0, pos = 0, tp = 0, tn = 0, fp = 0, fn = 0;
+            E.forEach(e => {
+                const predicted = e.p >= 0.5, actual = e.y === 1;
+                hit += predicted === actual ? 1 : 0;
+                brier += (e.p - e.y) ** 2;
+                pos += actual ? 1 : 0;
+                if (predicted && actual) tp++;
+                else if (predicted && !actual) fp++;
+                else if (!predicted && actual) fn++;
+                else tn++;
+            });
+            const base = Math.max(pos, E.length - pos) / E.length;
+            const precision = tp + fp ? tp / (tp + fp) : null;
+            const recall = tp + fn ? tp / (tp + fn) : null;
+            const specificity = tn + fp ? tn / (tn + fp) : null;
+            const balanced = recall != null && specificity != null ? (recall + specificity) / 2 : null;
+            return { n: E.length, acc: hit / E.length, brier: brier / E.length, base, tp, tn, fp, fn,
+                positive: pos, negative: E.length - pos, precision, recall, specificity, balanced };
+        };
+        // Avaliação sequencial (prequential): cada previsão é registrada antes da sessão
+        // e só recebe o resultado depois. Não há divisão aleatória nem reutilização do
+        // resultado da própria sessão para produzir sua previsão.
+        const neuralReport = () => {
+            const E = B.evals, a = accuracy();
+            const lines = [
+                '🧠 Diagnóstico da rede principal Cltizinha',
+                'Arquitetura: 12 entradas → 8 neurônios ocultos → 1 saída (MLP)',
+                'Treinos acumulados: ' + B.n + ' · experiências na memória: ' + B.mem.length + ' (limite ' + MEM_MAX + ')',
+                'Previsões avaliadas antes das sessões: ' + E.length + ' (janela máxima ' + EVAL_MAX + ')'
+            ];
+            if (!a) {
+                lines.push('Ainda não há amostra suficiente para métricas: são necessárias ' + MIN_ACC + ' previsões com resultado.');
+                lines.push('A rede continua aprendendo localmente; não vou apresentar uma precisão antes de haver dados suficientes.');
+                return lines.join('\n');
+            }
+            lines.push('Acerto: ' + pct(a.acc) + ' · referência de sempre prever a classe mais comum: ' + pct(a.base));
+            lines.push('Brier (menor é melhor): ' + a.brier.toFixed(3));
+            lines.push('Matriz: VP ' + a.tp + ' · VN ' + a.tn + ' · FP ' + a.fp + ' · FN ' + a.fn);
+            lines.push('Resultados: ' + a.positive + ' positivos · ' + a.negative + ' negativos');
+            lines.push('Precisão positiva: ' + (a.precision == null ? 'indisponível' : pct(a.precision)) +
+                ' · sensibilidade: ' + (a.recall == null ? 'indisponível' : pct(a.recall)) +
+                ' · especificidade: ' + (a.specificity == null ? 'indisponível' : pct(a.specificity)));
+            lines.push('Acurácia balanceada: ' + (a.balanced == null ? 'indisponível (faltam exemplos de uma classe)' : pct(a.balanced)));
+            lines.push('Método: teste sequencial honesto — a previsão é feita antes da leitura e comparada ao resultado depois. Mede desempenho observado; não garante o próximo resultado.');
+            return lines.join('\n');
         };
 
         /* ---------- reconhecimento de padrões e problemas ---------- */
@@ -5219,6 +5261,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
                 const h = window.__inkCltHQOrderLearning || {};
                 return '🧠 Aprendizado do Auto HQ: ' + (h.total || 0) + ' experiência(s) observada(s); ' + (h.confirmed || 0) + ' resultado(s) confirmado(s). Já estava correta: ' + (h.alreadyCorrect || 0) + '; reorganizações confirmadas: ' + (h.reordered || 0) + '; ambiguidades: ' + (h.ambiguous || 0) + '; falhas: ' + (h.failed || 0) + '. Só acertos confirmados são considerados aprendizado positivo; casos ambíguos continuam exigindo conferência.';
             }
+            if (/^(rede neural|diagnostico neural|diagnostico da rede)$/.test(q)) return neuralReport();
             if (/^(relatorio|relatorio completo|copiar relatorio)$/.test(q)) {
                 report();
                 return 'Preparei o relatório e tentei copiá-lo para a área de transferência. Nenhum dado foi enviado.';
@@ -5226,7 +5269,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             if (/^(versao|versao atual)$/.test(q)) return 'Você está usando o Ink ' + VERSION + '.';
             return 'Não reconheci esse comando. Digite "ajuda" para ver os comandos disponíveis.';
         };
-        return { learn, reset, paint, begin, ev, end, mission, command, isCodeMode: () => cltCodeMode, scan: () => { analyze(false); paint(); setStatus(`🔎 Cltizinha analisou ${autoMem().length} leitura(s): ${problems.length} problema(s) recorrente(s).`); }, report };
+        return { learn, reset, paint, begin, ev, end, mission, command, neuralReport, isCodeMode: () => cltCodeMode, scan: () => { analyze(false); paint(); setStatus(`🔎 Cltizinha analisou ${autoMem().length} leitura(s): ${problems.length} problema(s) recorrente(s).`); }, report };
     })();
 
     /* Base de conhecimento editorial: regras de leitura e formatos de quadrinhos.
@@ -5954,6 +5997,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
       <button class="ia-chip" id="ink-clt-send" type="button">Enviar</button>
     </div>
     <button class="ia-chip" id="ink-clt-hq-learning" type="button" style="width:100%;margin:8px 0 10px;padding:11px;font-weight:800">🧠 Ver aprendizado do Auto HQ</button>
+    <button class="ia-chip" id="ink-clt-neural-report" type="button" style="width:100%;margin:0 0 10px;padding:11px;font-weight:800">📊 Diagnóstico da rede neural</button>
     <div class="ia-statbox" id="ink-clt-command-result role="log" aria-live="polite" aria-label="Conversa com a Cltizinha"><div class="clt-chat-message system">Olá! Sou a Cltizinha. Pode conversar comigo por texto. 💜</div></div>
     </div>
     <div class="clt-chat-card" style="margin-top:12px">
@@ -7161,6 +7205,9 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                 'Casos ambíguos: ' + (m.ambiguous || 0) + '\n' +
                 'Falhas: ' + (m.failed || 0) +
                 '\n\nSomente resultados confirmados contam como aprendizado positivo. Esses dados ficam neste navegador.');
+        });
+        $('ink-clt-neural-report').onclick = guard('cltizinha.neural-report-button', () => {
+            cltChatAppend('assistant', Cltizinha.neuralReport());
         });
         cltCommandInput.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendCltCommand(); } });
         // Monitoramento contínuo local enquanto o Ink estiver aberto.
