@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.37
+// @version      4.52.38
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.37';
+    window.__inkState.version = '4.52.38';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -180,7 +180,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.37';
+    const VERSION = '4.52.38';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -1074,42 +1074,33 @@
             )).map(p => p.el);
         }
 
-        // Ordena os balões dentro de um mesmo quadro (leitura ocidental).
-        // Esta rotina é local: a divisão narrativa dos quadros acontece no wrapper abaixo.
+        // Ordena os balões dentro de um mesmo quadro por faixas verticais.
+        // A associação usa sobreposição real entre caixas; a transitividade é preservada
+        // porque cada novo balão pode se ligar a qualquer membro da faixa já aberta.
         function orderHQPanel(pts, tuning = 1) {
             if (pts.length <= 1) return pts.slice();
-            const eps = 1e-6;
-            const height = p => Math.max(eps, p.bx.b - p.bx.t);
-            const centerY = p => (p.bx.t + p.bx.b) / 2;
-            const heights = pts.map(height).sort((a, b) => a - b);
-            const medianH = heights[Math.floor(heights.length / 2)] || eps;
+            const height = p => Math.max(1e-6, p.bx.b - p.bx.t);
+            const overlapRatio = (a, b) => {
+                const overlap = Math.max(0, Math.min(a.bx.b, b.bx.b) - Math.max(a.bx.t, b.bx.t));
+                return overlap / Math.max(1e-6, Math.min(height(a), height(b)));
+            };
+            const threshold = 0.5 * Math.sqrt(Math.max(0.01, tuning));
             const rows = [];
             const ordered = pts.slice().sort((a, b) => a.bx.t - b.bx.t || a.bx.l - b.bx.l);
             for (const item of ordered) {
-                const cy = centerY(item);
-                let best = null, bestScore = Infinity;
-                for (const row of rows) {
-                    const rowCenter = row.centers.slice().sort((a, b) => a - b)[Math.floor(row.centers.length / 2)];
-                    const gap = Math.abs(cy - rowCenter);
-                    const tolerance = Math.max(medianH * 0.68 * tuning,
-                        Math.min(height(item), row.medianHeight) * 0.42 * tuning);
-                    if (gap > tolerance) continue;
-                    const score = gap / Math.max(eps, tolerance);
-                    if (score < bestScore) { best = row; bestScore = score; }
-                }
-                if (best) {
-                    best.items.push(item);
-                    best.centers.push(cy);
-                    const hs = best.items.map(height).sort((a, b) => a - b);
-                    best.medianHeight = hs[Math.floor(hs.length / 2)] || medianH;
-                    best.top = Math.min(best.top, item.bx.t);
+                let row = rows.find(candidate => candidate.items.some(other =>
+                    overlapRatio(item, other) > threshold
+                ));
+                if (row) {
+                    row.items.push(item);
+                    row.top = Math.min(row.top, item.bx.t);
                 } else {
-                    rows.push({ top: item.bx.t, centers: [cy], medianHeight: height(item), items: [item] });
+                    rows.push({ top: item.bx.t, items: [item] });
                 }
             }
             rows.sort((a, b) => a.top - b.top);
             return rows.flatMap(row => row.items.slice().sort((a, b) =>
-                ((a.bx.l + a.bx.r) / 2) - ((b.bx.l + b.bx.r) / 2) || a.bx.t - b.bx.t
+                a.bx.l - b.bx.l || a.bx.t - b.bx.t
             ));
         }
 
@@ -1142,7 +1133,7 @@
                         const gap = sorted[i].bx[start] - edge;
                         const before = sorted.slice(0, i), after = sorted.slice(i);
                         // Dois balões de cada lado evitam cortar uma pausa normal de diálogo.
-                        if (gap > unit * (axis === 'x' ? 0.72 : 0.9) * tuning && before.length >= 2 && after.length >= 2) {
+                        if (gap > unit * (axis === 'x' ? 0.72 : 0.9) && before.length >= 2 && after.length >= 2) {
                             // Em HQ ocidental, sarjetas verticais separam colunas/quadros;
                             // dar peso maior ao corte X evita misturar balões de quadros vizinhos.
                             candidates.push({ axis, before, after, score: (gap / unit) * (axis === 'x' ? 1.8 : 1) });
@@ -1360,11 +1351,28 @@
             } else {
                 const valid = pts.every(p => p.bx && [p.bx.l, p.bx.t, p.bx.r, p.bx.b].every(Number.isFinite) && p.bx.r > p.bx.l && p.bx.b > p.bx.t);
                 const tight = orderHQBoxes(pts, 0.85), loose = orderHQBoxes(pts, 1.15);
-                const match = other => other.reduce((n, el, i) => n + (sorted[i] === el ? 1 : 0), 0) / Math.max(1, sorted.length);
-                const stability = (match(tight) + match(loose)) / 2;
-                lastAnalysis = { mode, confidence: valid ? stability : 0, stability, count: tiles.length, learned: false, ocr: null,
-                    reason: !valid ? 'caixas geométricas inválidas' : stability < 0.82 ? 'ordem dos balões ambígua' : 'ordem geométrica estável' };
-                if ((!valid || stability < 0.82) && !preview && cfg.hqReviewAmbiguous !== false) {
+                const rank = new Map(sorted.map((el, i) => [el, i]));
+                const measure = other => {
+                    const positions = other.map(el => rank.has(el) ? rank.get(el) : -1);
+                    let maxDisp = 0, inversions = 0;
+                    for (let i = 0; i < positions.length; i++) {
+                        if (positions[i] < 0) return { maxDisp: Infinity, inversions: Infinity };
+                        maxDisp = Math.max(maxDisp, Math.abs(positions[i] - i));
+                        for (let j = i + 1; j < positions.length; j++) if (positions[i] > positions[j]) inversions++;
+                    }
+                    return { maxDisp, inversions };
+                };
+                const tightMetrics = measure(tight), looseMetrics = measure(loose);
+                const maxDisp = Math.max(tightMetrics.maxDisp, looseMetrics.maxDisp);
+                const maxInv = Math.max(tightMetrics.inversions, looseMetrics.inversions);
+                const n = sorted.length, dispTol = Math.max(1, Math.ceil(n * 0.25));
+                const totalPairs = n * (n - 1) / 2, invTol = Math.max(2, Math.ceil(totalPairs * 0.25));
+                const stable = valid && maxDisp <= dispTol && maxInv <= invTol;
+                const stability = stable ? 1 : 0;
+                lastAnalysis = { mode, confidence: stability, stability, count: tiles.length, learned: false, ocr: null,
+                    reason: !valid ? 'caixas geométricas inválidas' : !stable ? 'ordem dos balões ambígua' : 'ordem geométrica estável',
+                    maxDisp, dispTol, maxInv, invTol };
+                if (!stable && !preview && cfg.hqReviewAmbiguous !== false) {
                     say('⚠ A ordem dos balões desta HQ ficou ambígua. Não salvei automaticamente; confira a prévia e ajuste manualmente antes de salvar.');
                     return false;
                 }
