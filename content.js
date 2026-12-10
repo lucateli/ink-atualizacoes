@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.26
+// @version      4.52.27
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -170,7 +170,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.26';
+    const VERSION = '4.52.27';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -5614,7 +5614,8 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
         if ($('ink-panel')) return;
         const u = document.createElement('div');
         u.id = 'ink-panel';
-        u.classList.add(innerWidth < 700 ? 'mob' : 'cmp');   // mob = celular (toque grande) · cmp = PC/tablet (compacto)
+        const touchLayout = innerWidth < 700 || !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+        u.classList.add(touchLayout ? 'mob' : 'cmp'); // Detecta celular também quando o viewport CSS é ampliado pelo navegador. (compacto)
         if (cfg.min) u.classList.add('min');
         u.innerHTML = `
 <div class="ia-head" id="ink-head">
