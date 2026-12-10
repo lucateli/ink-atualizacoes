@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.32
+// @version      4.52.33
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.32';
+    window.__inkState.version = '4.52.33';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -180,7 +180,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.32';
+    const VERSION = '4.52.33';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -1271,7 +1271,7 @@
         }
 
         let stopAsked = false, working = false, undoOrder = null;
-        const clearPreview = () => $$('.ink-prev').forEach(e => e.remove());
+        const clearPreview = () => $('.ink-prev, .ink-hq-diagnostic').forEach(e => e.remove());
 
         async function reorder(sorted, onStep) {
             // pointer capture com ponteiro sintético dá erro; engole só durante o arraste
@@ -1379,7 +1379,7 @@
                     console.info('Sequência calculada:', sorted.map(el => pts.findIndex(p => p.el === el) + 1).join(' → '));
                     console.groupEnd();
                 }
-                showPreview(sorted, say);
+                showPreview(sorted, say, mode === 'hq' ? diagnostic : null);
                 return;
             }
             const lbl = e => (e.getAttribute('aria-label') || '?').replace(/\D+/g, '');
@@ -1398,7 +1398,7 @@
         }
 
         // mostra, ao lado de cada número atual, o número que a bolha vai receber (não move nada)
-        function showPreview(sorted, say) {
+        function showPreview(sorted, say, diagnostic = null) {
             const cur = curOrder(), ov = overlayBoxes(cur.length);
             if (!ov) { say('⚠ Não achei os números na página para mostrar a prévia'); return; }
             cur.forEach((el, i) => {
@@ -1408,7 +1408,15 @@
                 d.style.cssText = `position:fixed;left:${(b.l + b.r) / 2}px;top:${b.t}px;transform:translateX(-50%);z-index:2147483647;pointer-events:none;background:#1565c0;color:#fff;border-radius:8px;padding:1px 5px;font:700 12px sans-serif;`;
                 document.body.appendChild(d);
             });
-            say('👁 Prévia em azul (nada foi movido). Toque em Prévia de novo para esconder.');
+            if (diagnostic && diagnostic.length) {
+                const panel = document.createElement('pre');
+                panel.className = 'ink-hq-diagnostic';
+                const rows = diagnostic.map(r => `#${r.atual} → ${r.destino} | x:${r.esquerda}-${r.direita} y:${r.topo}-${r.base}`);
+                panel.textContent = 'DIAGNÓSTICO AUTO HQ\nBalão atual → posição calculada\n' + rows.join('\n') + '\n\nEnvie uma captura desta caixa.';
+                panel.style.cssText = 'position:fixed;right:10px;bottom:10px;z-index:2147483647;max-width:min(360px,calc(100vw - 20px));max-height:42vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#171923;color:#fff;border:1px solid #ff69b4;border-radius:10px;padding:10px;font:11px/1.45 monospace;box-shadow:0 4px 24px #0009;pointer-events:auto;';
+                document.body.appendChild(panel);
+            }
+            say('👁 Prévia em azul (nada foi movido). O diagnóstico aparece na tela; toque em Prévia de novo para esconder.');
         }
 
         async function undo(say) {
