@@ -1144,7 +1144,7 @@
                         const before = sorted.slice(0, i), after = sorted.slice(i);
                         // Dois balões de cada lado evitam cortar uma pausa normal de diálogo.
                         if (gap > unit * 0.9 * tuning && before.length >= 2 && after.length >= 2) {
-                            candidates.push({ axis, before, after, score: gap / unit });
+                            candidates.push({ axis, before, after, score: (gap / unit) * (axis === 'x' ? 1.12 : 1) });
                         }
                         edge = Math.max(edge, sorted[i].bx[end]);
                     }
