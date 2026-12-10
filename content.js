@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.36
+// @version      4.52.37
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.36';
+    window.__inkState.version = '4.52.37';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -180,7 +180,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.36';
+    const VERSION = '4.52.37';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3905,7 +3905,7 @@
             // Ancora a declaração real: evita capturar o exemplo const VERSION dentro do comentário inicial.
             const m = /^    const VERSION = '([\d.]+)';\s*$/m.exec(t);
             if (!m) throw new Error('versão não encontrada no arquivo');
-            if (remoteVersion && remoteVersion !== m[1]) throw new Error('manifesto e content.js estão com versões diferentes; tente novamente');
+            // O content.js completo e validado é a fonte definitiva. O manifesto pode chegar por cache em outro instante; não bloqueie a verificação por divergência temporária.
             UPD.text = t; UPD.ver = m[1]; UPD.log = parseCL(t);
             newsDot(); if ($('ink-news')) renderNews();
             if (vGt(m[1], VERSION)) {
@@ -3929,6 +3929,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.52.37", "d": "2026-12-10", "t": ["Verificação de atualização não trava quando o manifesto e o arquivo completo chegam com versões diferentes por cache; usa a versão do script íntegro como referência"] },
         { "v": "4.52.36", "d": "2026-12-10", "t": ["Prévia: números azuis no formato atual→novo, sem ficar um em cima do outro, acompanhando rolagem e tamanho da janela", "Diagnóstico do Auto HQ aparece mesmo quando os números da página não são encontrados e pode ser recolhido", "Prévia usa o modo HQ/Mangá atual e avisa quando outra arrumação está em andamento"] },
         { "v": "4.52.23", "d": "2026-12-09", "t": ["Tenta recarregar imagens com CORS anônimo antes do processamento no Canvas", "Explica quando o servidor da imagem bloqueia o acesso do Canvas"] },
         { "v": "4.52.20", "d": "2026-12-09", "t": ["Corrige o retorno do botão Atualizar: não informa sucesso sem confirmação da extensão", "Se a extensão não responder, apresenta um link de download clicável pelo usuário, sem clique automático bloqueável pelo Edge", "O relatório de diagnóstico inclui status recente e erros JavaScript locais", "Preserva a ordem de leitura de mangás/HQs, o progresso e a parada no fim do capítulo"] },
