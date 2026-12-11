@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '5.0.4';
+    window.__inkState.version = '5.0.5';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
