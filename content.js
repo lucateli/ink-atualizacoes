@@ -1,5 +1,5 @@
 // ==UserScript==
-// @name         Ink Leitor 1
+// @name         Ink Leitor 
 // @namespace    ink-leitor
 // @version      1.0.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de bolhas (HQ/Marvel/BR/TMJ), preparo de capítulo, timer de sono e estatísticas — sem IA
