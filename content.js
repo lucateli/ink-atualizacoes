@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         Ink Leitor
+// @name         Ink Leitor 1
 // @namespace    ink-leitor
-// @version      5.0.1
+// @version      1.0.0
 // @description  Leitor automático, OCR, TTS, música, ordenador de bolhas (HQ/Marvel/BR/TMJ), preparo de capítulo, timer de sono e estatísticas — sem IA
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '5.0.1';
+    window.__inkState.version = '1.0.0';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -180,7 +180,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '5.0.1';
+    const VERSION = '1.0.0';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -2819,24 +2819,33 @@
         const hasNumeric = (Number.isFinite(before.p) && Number.isFinite(before.b)) ||
             Number.isFinite(before.pg) || Number.isFinite(before.pct);
         const visual0 = pageVisualSnapshot();
-        let candidate = '', stable = 0;
+        let candidate = '', stable = 0, lastVisual = null;
         while (performance.now() - t0 < maxMs) {
-            await sleep(isPerf() ? 100 : 70);
+            await sleep(isPerf() ? 110 : 80);
             if (!alive(id)) return false;
             const current = readState();
-            if (hasNumeric) {
-                // Se havia contador, só o avanço explícito desse contador confirma a página/balão.
-                if (confirmedProgress(before, current)) { _frozen = 0; return true; }
-                continue;
-            }
+            // Um contador que realmente avançou continua sendo a confirmação mais forte.
+            if (hasNumeric && confirmedProgress(before, current)) { _frozen = 0; return true; }
+
+            // Alguns leitores mantêm o contador congelado. Nesse caso, só aceitamos
+            // uma mudança visual forte, estável e posterior ao gesto (nunca só animação).
+            const elapsed = performance.now() - t0;
+            if (hasNumeric && elapsed < Math.min(1100, maxMs * 0.55)) continue;
             const visual = pageVisualSnapshot();
-            if (visualPageChanged(visual0, visual)) {
+            const mediaOrMarkerChanged = !!(visual0.media || visual0.markers || visual.media || visual.markers) &&
+                (visual0.media !== visual.media || visual0.markers !== visual.markers);
+            const scrollChanged = !visual0.media && !visual0.markers && !visual.media && !visual.markers &&
+                visualPageChanged(visual0, visual);
+            const strongChange = mediaOrMarkerChanged || scrollChanged;
+            if (strongChange) {
                 const key = visual.media + '#' + visual.markers + '#' + visual.scroll;
                 if (key === candidate) stable++; else { candidate = key; stable = 1; }
-                // Exige conteúdo/rolagem alterados e estáveis por várias leituras após a animação.
-                if (stable >= 3 && performance.now() - t0 >= 500) { _frozen = 0; return true; }
+                lastVisual = visual;
+                // Quatro amostras iguais ao longo de pelo menos 750 ms reduzem
+                // falsos positivos causados por lazy-load e transições CSS.
+                if (stable >= 4 && elapsed >= 750 && lastVisual) { _frozen = 0; return true; }
             } else {
-                candidate = ''; stable = 0;
+                candidate = ''; stable = 0; lastVisual = null;
             }
         }
         return false;
@@ -2886,7 +2895,7 @@
             if (!alive(id)) return false;
             try { if (!METHODS[name]()) continue; } catch (e) { continue; }
             // Espera um pouco mais no método aprendido (site lento / animação)
-            const waitMs = has && name === learned ? (isPerf() ? 1400 : 1200) : (isPerf() ? 800 : 650);
+            const waitMs = has && name === learned ? (isPerf() ? 2800 : 2400) : (isPerf() ? 2200 : 1900);
             const ok = await waitChange(before, id, waitMs);
             if (ok) {
                 const k = cfg.manga ? 'methodM' : 'method';
@@ -4623,6 +4632,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "1.0.0", "d": "2026-12-10", "t": ["Ink Leitor 1: leitura automática com confirmação de avanço por contador", "Confirmação visual estável como alternativa quando o contador fica congelado", "Janela de confirmação ampliada para reduzir falsos travamentos e avanços duplicados"] },
         { "v": "5.0.1", "d": "2026-12-10", "t": ["Corrige o botão Reparar bolhas desta página: agora atua somente na página atual, sem reiniciar o capítulo", "Remove módulos neurais e reparo automático legado que ainda eram executados apesar da remoção da Cltizinha", "Adiciona estado visual e bloqueio do botão durante preparo/reparo para evitar ações simultâneas"] },
         { "v": "5.0.0", "d": "2026-12-10", "t": ["Versão sem IA/Cltizinha: painel e chat de IA removidos", "Mantém leitura automática, OCR, voz, música, ordenador de bolhas (HQ, Marvel, BR, TMJ), preparo e reparo", "Botão Reparar bolhas desta página sem depender da Cltizinha"] },
         { "v": "4.52.51", "d": "2026-12-10", "t": ["HQ brasileiras: banco local (Turma da Mônica, etc.) e função orderBrasilBoxes", "Botão Auto HQ BR no painel e no organizador de bolhas", "Preparo de capítulo e detecção automática em ordem ocidental E→D", "TMJ continua com prioridade sobre HQ BR genérica"] },
