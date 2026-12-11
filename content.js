@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.48
+// @version      4.52.49
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.48';
+    window.__inkState.version = '4.52.49';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -180,7 +180,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.48';
+    const VERSION = '4.52.49';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -2120,6 +2120,9 @@
             const tmjButton = $('ink-tmj-sort');
             const tmjLabel = on ? '⏹ Parar preparo TMJ' : (s ? '▶ Continuar TMJ automático' : '⚡ TMJ automático · capítulo inteiro');
             if (tmjButton && tmjButton.textContent !== tmjLabel) tmjButton.textContent = tmjLabel;
+            const marvelButton = $('ink-marvel-sort');
+            const marvelLabel = on ? '⏹ Parar preparo Marvel' : (s ? '▶ Continuar Auto Marvel' : '🦸 Auto Marvel · capítulo inteiro');
+            if (marvelButton && marvelButton.textContent !== marvelLabel) marvelButton.textContent = marvelLabel;
             updateProgress(liveProgress ? liveProgress.page : 0, liveProgress ? liveProgress.total : (s && s.total || 0), s ? s.saved || [] : [], s ? s.empty || [] : [], s ? s.failed || [] : []);
             if (!r) return;
             if (r.parentElement.hidden !== !s) r.parentElement.hidden = !s;
@@ -2220,6 +2223,23 @@
             }
             return start(!!saved, true);
         }
+        function startMarvel() {
+            const saved = pending();
+            const isMarvel = (typeof MarvelDB !== 'undefined' && MarvelDB.isMarvel && MarvelDB.isMarvel())
+                || (BubbleSorter.isMarvelWork && BubbleSorter.isMarvelWork());
+            if (!isMarvel && !(saved && saved.tmj !== true && saved.manga === false)) {
+                // Ainda permite continuar um preparo HQ já iniciado nesta sessão.
+                if (!(saved && saved.manga === false && saved.tmj !== true)) {
+                    report('⚠ Abra um capítulo de HQ Marvel reconhecido (ex.: Guerras Secretas, Homem-Aranha)');
+                    return;
+                }
+            }
+            cfg.manga = false; cfg.vert = false;
+            try { saveCfg(); workSave(); } catch (e) { }
+            const info = (typeof MarvelDB !== 'undefined' && MarvelDB.match) ? MarvelDB.match() : null;
+            report(info ? ('🦸 Preparando ' + info.label + ' em ordem Marvel (E→D)…') : '🦸 Preparando HQ Marvel (esquerda→direita)…');
+            return start(!!saved, false);
+        }
 
         // Repara somente a página atual no Bubble Zoom, preservando página e estado do zoom.
         async function repairCurrentPage() {
@@ -2272,7 +2292,7 @@
             else if (repairing) { repairing = false; BubbleSorter.halt(); }
         }, true);
 
-        return { start, startTMJ, restartFromZero: () => { if (on) return Promise.resolve('busy'); cfg.prep = null; saveCfg(); return start(false, false); }, paint, exportReport, isZoomOn: zoomIsOn, enableZoom: async () => { const prev = allowHiddenWait; allowHiddenWait = true; try { return await setZoom(true); } finally { allowHiddenWait = prev; } }, currentPageKey: () => { const c = counter(); return c ? location.pathname + ':' + c.p + '/' + c.pt : ''; }, currentPageProgress: () => { const c = counter(); return c ? { p: c.p, pt: c.pt } : null; }, repairCurrentPage, get on() { return on || repairing; } };
+        return { start, startTMJ, startMarvel, restartFromZero: () => { if (on) return Promise.resolve('busy'); cfg.prep = null; saveCfg(); return start(false, false); }, paint, exportReport, isZoomOn: zoomIsOn, enableZoom: async () => { const prev = allowHiddenWait; allowHiddenWait = true; try { return await setZoom(true); } finally { allowHiddenWait = prev; } }, currentPageKey: () => { const c = counter(); return c ? location.pathname + ':' + c.p + '/' + c.pt : ''; }, currentPageProgress: () => { const c = counter(); return c ? { p: c.p, pt: c.pt } : null; }, repairCurrentPage, get on() { return on || repairing; } };
     })();
 
     /* ================================================================== *
@@ -2972,8 +2992,7 @@
     const isNatural = v => /natural|neural|online/i.test(v.name);
     // vozes do idioma escolhido no OCR (pt / en / ja)
     function ptVoices() {
-        const vl = curLang().vl;
-        const all = voices.filter(v => new RegExp('^' + vl + '([-_]|$)', 'i').test(v.lang));
+        const vl = curLang().vl;        const all = voices.filter(v => new RegExp('^' + vl + '([-_]|$)', 'i').test(v.lang));
         const pref = vl === 'pt' ? all.filter(v => /^pt[-_]BR$/i.test(v.lang)) : (vl === 'en' ? all.filter(v => /^en[-_]US$/i.test(v.lang)) : []);
         return (pref.length ? pref : all).slice().sort((a, b) => isNatural(b) - isNatural(a));
     }
@@ -2992,7 +3011,8 @@
         for (const x of t.split(/(?<=[.!?…。！？])\s*/)) {
             if (!x) continue;
             if (cur && (cur + ' ' + x).length > 200) { out.push(cur); cur = x; }
-            else cur = cur ? cur + ' ' + x : x;        }
+            else cur = cur ? cur + ' ' + x : x;
+        }
         if (cur) out.push(cur);
         return out;
     }
@@ -3771,6 +3791,8 @@
         if (location.pathname === WORK.path) {
             const tmjRow = $('ink-tmj-row');
             if (tmjRow) tmjRow.hidden = !BubbleSorter.isTMJWork();
+            const marvelRow = $('ink-marvel-row');
+            if (marvelRow) marvelRow.hidden = !(BubbleSorter.isMarvelWork && BubbleSorter.isMarvelWork());
             return;
         }
         WORK.path = location.pathname;
@@ -3969,8 +3991,7 @@
         const method = cfg.manga ? cfg.methodM : cfg.method;
         let history = [];
         try { history = (window.__inkState.methodHistory || []).slice(0, 4); } catch (e) { }
-        return {
-            version: VERSION,
+        return {            version: VERSION,
             running: !!running,
             status: String(window.__inkState.status || '').slice(0, 180),
             page: stateLabel(st),
@@ -3991,7 +4012,8 @@
         };
     }
     function diagPaint() {
-        const box = $('ink-diag'); if (!box) return;        const d = diagSnapshot();
+        const box = $('ink-diag'); if (!box) return;
+        const d = diagSnapshot();
         const hist = d.methodHistory && d.methodHistory.length ? d.methodHistory.join(' → ') : '—';
         const lines = [
             `${d.running ? '▶ Leitura ativa' : '⏸ Leitura parada'} · ${d.mode}${d.prepOn ? ' · Preparo ativo' : ''}`,
@@ -4234,6 +4256,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.52.49", "d": "2026-12-10", "t": ["Botão visível no painel: Auto Marvel · capítulo inteiro (vermelho)", "Aparece na aba Ler quando a obra Marvel é reconhecida", "Prepara e salva todas as páginas em ordem ocidental"] },
         { "v": "4.52.48", "d": "2026-12-10", "t": ["Ordenador de bolhas aprende HQs da Marvel: força ordem ocidental (E→D)", "Botão Auto Marvel no organizador quando a obra é reconhecida", "Preparo de capítulo não usa ordem de mangá em páginas Marvel", "Grade de balões Marvel com agrupamento um pouco mais rígido"] },
         { "v": "4.52.47", "d": "2026-12-10", "t": ["Banco Marvel: Guerras Secretas / Secret Wars e eventos (Guerra Civil, Infinity, Aranhaverso, Casa de M, etc.)"] },
         { "v": "4.52.46", "d": "2026-12-10", "t": ["Banco local de HQs da Marvel (séries e aliases PT/EN)", "Detecta Marvel no título/caminho e sugere leitura ocidental (esquerda→direita)", "Comandos locais: marvel e lista marvel na Cltizinha"] },
@@ -4968,7 +4991,6 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
 }
 
 `;
-
     function injectCSS() {
         try { document.documentElement.classList.add('ink-general-ui'); } catch (e) { }
         if ($('ink-css') && $('ink-css').dataset.v === VERSION) return;
@@ -4990,7 +5012,8 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
      *    limites contra dados ruins e aprendizado exagerado.
      *  • Mede a própria precisão: prevê o resultado ANTES de cada sessão e
      *    compara com o que aconteceu (avaliação honesta, sem dados de treino).
-     *  • Detecta problemas por estatística, investiga causas, sugere ajustes     *    de configuração, testa-os SEM mexer na leitura (simulação na rede +
+     *  • Detecta problemas por estatística, investiga causas, sugere ajustes
+     *    de configuração, testa-os SEM mexer na leitura (simulação na rede +
      *    histórico real) e só aplica com o botão "Autorizar atualização".
      *  • Não altera código nem publica. Só envia à IA a mensagem digitada explicitamente pelo usuário.
      * ================================================================== */
@@ -5966,8 +5989,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             return next;
         }
         function forward(m, x) {
-            const h = m.b1.map((b,j) => Math.tanh(b + x.reduce((sum,v,i) => sum + v*m.w1[i][j], 0)));
-            return { h, y: sigmoid(m.b2 + h.reduce((sum,v,j) => sum + v*m.w2[j], 0)) };
+            const h = m.b1.map((b,j) => Math.tanh(b + x.reduce((sum,v,i) => sum + v*m.w1[i][j], 0)));            return { h, y: sigmoid(m.b2 + h.reduce((sum,v,j) => sum + v*m.w2[j], 0)) };
         }
         function trainModel(data) {
             const samples = data.runs.filter(r => r && r.verified && Array.isArray(r.features) &&
@@ -5989,7 +6011,8 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             if (samples.length >= 32 && size < MAX_HIDDEN) {
                 const meanError = samples.reduce((sum, sample) => {
                     const x = sample.features.map(v => clamp(v, 0, 1));
-                    return sum + Math.abs(forward(m, x).y - (sample.target ? 1 : 0));                }, 0) / samples.length;
+                    return sum + Math.abs(forward(m, x).y - (sample.target ? 1 : 0));
+                }, 0) / samples.length;
                 if (meanError > 0.28) m = expandModel(m);
             }
             data.model = m;
@@ -6533,6 +6556,8 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
     <div class="ia-row"><button class="ia-chip" id="ink-upscale-open" type="button" style="width:100%;min-height:44px;border:1px solid #58bfa0;color:#d9fff2;font-weight:800">✨ Upscale · ampliar imagens</button></div>
     <div class="ia-row" id="ink-tmj-row" hidden><button class="ia-chip" id="ink-tmj-sort" title="Organiza e salva automaticamente todas as páginas do capítulo com a ordem Turma da Mônica Jovem" style="background:#168c73;color:#fff;font-weight:800">⚡ TMJ automático · capítulo inteiro</button></div>
     <div id="ink-tmj-status" style="font-size:.85em;line-height:1.35;color:#8fd9c1"></div>
+    <div class="ia-row" id="ink-marvel-row" hidden><button class="ia-chip" id="ink-marvel-sort" type="button" title="Organiza e salva o capítulo com ordem ocidental de HQ Marvel (esquerda→direita)" style="background:#e23636;color:#fff;font-weight:800">🦸 Auto Marvel · capítulo inteiro</button></div>
+    <div id="ink-marvel-status" style="font-size:.85em;line-height:1.35;color:#ffb4b4"></div>
     <div id="ink-prep-st" style="font-size:.85em;line-height:1.35"></div>
     <div id="ink-prep-progress" class="ia-statbox" hidden></div>
     <div class="ia-row ia-step">
@@ -6770,6 +6795,16 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
             // Um toque prepara o capítulo inteiro; o script organiza e salva cada página.
             Prep.startTMJ();
         };
+        $('ink-marvel-sort').onclick = () => {
+            const b = $('ink-marvel-sort');
+            if (!b || b.disabled) return;
+            const isMarvel = BubbleSorter.isMarvelWork && BubbleSorter.isMarvelWork();
+            if (!isMarvel && !(cfg.prep && cfg.prep.manga === false && cfg.prep.tmj !== true)) {
+                setStatus('⚠ Abra um capítulo Marvel (título precisa ser reconhecido pelo banco local)');
+                return;
+            }
+            Prep.startMarvel();
+        };
         $('ink-tmj-mode').onclick = () => {
             const mode = BubbleSorter.cycleTMJMode(); refreshPanel();
             const label = mode === 'on' ? 'Sim (forçado)' : mode === 'off' ? 'Não (desativado)' : 'Automático';
@@ -6953,8 +6988,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                         const developed = await cltThoughtRequest({ action: 'thought_develop', id: Number(item.id) });
                         const details = cltThoughtElement('details', 'clt-thought-flow');
                         details.appendChild(cltThoughtElement('summary', '', '🧠 Plano de desenvolvimento — salvo na nuvem'));
-                        details.appendChild(cltThoughtElement('pre', '', developed.plano || 'Plano não retornado.'));
-                        card.appendChild(details);
+                        details.appendChild(cltThoughtElement('pre', '', developed.plano || 'Plano não retornado.'));                        card.appendChild(details);
                         if (estavaPendente) {
                             const learn = cltThoughtElement('button', 'clt-thought-learn', 'Concluir e guardar aprendizado');
                             learn.type = 'button';
@@ -6988,7 +7022,8 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                         if (cltThoughtStatus) cltThoughtStatus.textContent = '✓ Plano preparado e salvo. Nenhum código foi alterado ou publicado.';
                     } catch (e) {
                         approve.disabled = false;
-                        approve.textContent = item.status === 'aprovado' ? '🧠 Tentar desenvolver' : '✓ Aprovar e desenvolver';                        if (cltThoughtStatus) cltThoughtStatus.textContent = '⚠ Não foi possível desenvolver: ' + String(e.message || e);
+                        approve.textContent = item.status === 'aprovado' ? '🧠 Tentar desenvolver' : '✓ Aprovar e desenvolver';
+                        if (cltThoughtStatus) cltThoughtStatus.textContent = '⚠ Não foi possível desenvolver: ' + String(e.message || e);
                     }
                 });
                 controls.appendChild(approve);
@@ -7952,8 +7987,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         $('ink-eyeauto').onclick = () => { cfg.eyeAuto = !cfg.eyeAuto; EYEA.last = null; saveCfg(); eyeAutoTick(); refreshPanel(); };
         const hr = (k, d) => { cfg[k] = ((cfg[k] | 0) + d + 24) % 24; EYEA.last = null; saveCfg(); eyeAutoTick(); refreshPanel(); };
         $('ink-eyef-').onclick = () => hr('eyeFrom', -1);
-        $('ink-eyef+').onclick = () => hr('eyeFrom', 1);
-        $('ink-eyet-').onclick = () => hr('eyeTo', -1);
+        $('ink-eyef+').onclick = () => hr('eyeFrom', 1);        $('ink-eyet-').onclick = () => hr('eyeTo', -1);
         $('ink-eyet+').onclick = () => hr('eyeTo', 1);
         $('ink-perwork').onclick = () => { cfg.perWork = !cfg.perWork; saveCfg(); if (cfg.perWork) workSave(); refreshPanel(); };
         $('ink-skip').onclick = () => { cfg.skipJunk = !cfg.skipJunk; saveCfg(); refreshPanel(); };
@@ -7987,7 +8021,8 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         sel.onchange = e => {
             cfg.ocrLang = e.target.value; cfg.vname = ''; saveCfg(); fillVoices(); refreshPanel();
             if (cfg.voice) ocrWorker().catch(x => setStatus('⚠ OCR: ' + (x.message || x)));
-        };        $('ink-cp').onclick = copyCantada;
+        };
+        $('ink-cp').onclick = copyCantada;
         $('ink-sharep').onclick = () => shareText(TICK.cur || '');
         $('ink-bk-ex').onclick = backupExport;
         $('ink-bk-im').onclick = backupImport;
@@ -8476,6 +8511,24 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         if (tmjRow) tmjRow.hidden = !BubbleSorter.isTMJWork();
         const tmjControls = ['ink-tmj-autostart','ink-tmj-ocr','ink-tmj-fast','ink-tmj-review'].map($).filter(Boolean);
         tmjControls.forEach(b => { b.hidden = !BubbleSorter.isTMJWork(); });
+        const marvelRow = $('ink-marvel-row');
+        const marvelOn = !!(BubbleSorter.isMarvelWork && BubbleSorter.isMarvelWork());
+        if (marvelRow) marvelRow.hidden = !marvelOn;
+        const marvelSt = $('ink-marvel-status');
+        if (marvelSt) {
+            if (marvelOn) {
+                const info = BubbleSorter.marvelInfo && BubbleSorter.marvelInfo();
+                marvelSt.textContent = info ? ('🦸 Marvel: ' + info.label + ' · ordem esquerda→direita') : '🦸 HQ Marvel reconhecida';
+            } else marvelSt.textContent = '';
+        }
+        const marvelBtn = $('ink-marvel-sort');
+        if (marvelBtn && !Prep.on) {
+            const info = marvelOn && BubbleSorter.marvelInfo && BubbleSorter.marvelInfo();
+            const base = '🦸 Auto Marvel · capítulo inteiro';
+            const next = info ? (base + ' · ' + info.label) : base;
+            if (marvelBtn.textContent.indexOf('⏹') < 0 && marvelBtn.textContent.indexOf('▶ Continuar') < 0 && marvelBtn.textContent !== next)
+                marvelBtn.textContent = next;
+        }
         const prepAut = $('ink-prep-autostart'); if (prepAut) prepAut.classList.toggle('on', !!cfg.prepAutoStart);
         const tmjAut = $('ink-tmj-autostart'); if (tmjAut) tmjAut.classList.toggle('on', !!cfg.tmjAutoStart);
         const tmjOcr = $('ink-tmj-ocr'); if (tmjOcr) tmjOcr.classList.toggle('on', !!cfg.tmjOcrAssist);
