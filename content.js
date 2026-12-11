@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor 
 // @namespace    ink-leitor
-// @version      5.0.4
+// @version      5.0.5
 // @description  Leitor automático, OCR, TTS, música, ordenador de bolhas (HQ/Marvel/BR/TMJ), preparo de capítulo, timer de sono e estatísticas — sem IA
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -180,7 +180,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '5.0.4';
+    const VERSION = '5.0.5';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -1251,100 +1251,13 @@
         // 3) Balões empilhados no mesmo eixo vertical (mesma coluna): cima → baixo.
         // 4) Grids densos (muitos balões pequenos) usam corte por coluna mais cedo.
         function orderMarvelBoxes(pts, tuning = 1, info = null) {
+            // Usa a mesma divisão espacial recursiva do Auto HQ ocidental:
+            // primeiro separa blocos/colunas com um vão claro; depois resolve
+            // a ordem dentro de cada bloco. Isso evita que uma faixa horizontal
+            // global coloque um painel inferior esquerdo depois de balões de
+            // outro painel à direita. Mangá e HQ brasileira continuam separados.
             if (pts.length <= 1) return pts.map(p => p.el);
-            const eps = 1e-6;
-            const median = values => {
-                const a = values.slice().sort((x, y) => x - y);
-                return a[Math.floor(a.length / 2)] || eps;
-            };
-            const h = p => Math.max(eps, p.bx.b - p.bx.t);
-            const w = p => Math.max(eps, p.bx.r - p.bx.l);
-            const cx = p => (p.bx.l + p.bx.r) / 2;
-            const cy = p => (p.bx.t + p.bx.b) / 2;
-            const vOverlap = (a, b) => Math.max(0, Math.min(a.bx.b, b.bx.b) - Math.max(a.bx.t, b.bx.t));
-            const xOverlap = (a, b) => Math.max(0, Math.min(a.bx.r, b.bx.r) - Math.max(a.bx.l, b.bx.l));
-            const fraction = pts.every(p => Math.abs(p.bx.l) <= 2 && Math.abs(p.bx.r) <= 2);
-            const medH = median(pts.map(h));
-            const medW = median(pts.map(w));
-            const dense = pts.length >= 8;
-
-            // Empilhados na mesma coluna: forte alinhamento horizontal + centros separados na vertical.
-            const isStacked = (a, b) => {
-                const xRatio = xOverlap(a, b) / Math.min(w(a), w(b));
-                const centerGap = Math.abs(cy(a) - cy(b));
-                const sameColumn = Math.abs(cx(a) - cx(b)) <= Math.max(medW * 0.45 * tuning, Math.min(w(a), w(b)) * 0.55);
-                return (xRatio >= 0.45 || sameColumn) && centerGap > Math.max(medH * 0.28 * tuning, Math.min(h(a), h(b)) * 0.22);
-            };
-
-            // Agrupa em faixas de leitura (rows), respeitando empilhados.
-            const byTop = pts.slice().sort((a, b) => a.bx.t - b.bx.t || a.bx.l - b.bx.l);
-            const rows = [];
-            for (const it of byTop) {
-                let best = null, bestScore = Infinity;
-                for (const row of rows) {
-                    let stacked = false, strongest = 0;
-                    for (const other of row.items) {
-                        if (isStacked(other, it)) { stacked = true; break; }
-                        strongest = Math.max(strongest, vOverlap(other, it) / Math.min(h(other), h(it)));
-                    }
-                    if (stacked) continue;
-                    const centerGap = Math.abs(cy(it) - row.cy);
-                    const sameBand = strongest >= 0.22 || centerGap <= medH * (dense ? 0.48 : 0.55) * tuning;
-                    if (!sameBand) continue;
-                    const score = centerGap / medH + (1 - Math.min(1, strongest)) * 0.12;
-                    if (score < bestScore) { best = row; bestScore = score; }
-                }
-                if (best) {
-                    const n = best.items.length;
-                    best.items.push(it);
-                    best.cy = (best.cy * n + cy(it)) / (n + 1);
-                    best.t = Math.min(best.t, it.bx.t);
-                    best.b = Math.max(best.b, it.bx.b);
-                } else {
-                    rows.push({ cy: cy(it), t: it.bx.t, b: it.bx.b, items: [it] });
-                }
-            }
-            rows.sort((a, b) => a.t - b.t || a.cy - b.cy);
-
-            // Dentro de cada faixa: E→D; empilhados na mesma coluna sobem na ordem vertical.
-            const sortRow = items => {
-                // Primeiro identifica colunas empilhadas.
-                const cols = [];
-                const ordered = items.slice().sort((a, b) => cx(a) - cx(b) || a.bx.t - b.bx.t);
-                for (const it of ordered) {
-                    let col = cols.find(c => c.some(o => isStacked(o, it) || Math.abs(cx(o) - cx(it)) <= Math.max(medW * 0.4, Math.min(w(o), w(it)) * 0.5)));
-                    if (col) col.push(it); else cols.push([it]);
-                }
-                if (cols.some(c => c.length > 1) && info) info.columns = true;
-                cols.sort((a, b) => cx(a[0]) - cx(b[0]));
-                return cols.flatMap(col => col.slice().sort((a, b) => a.bx.t - b.bx.t || cx(a) - cx(b)));
-            };
-
-            // Em páginas densas, se uma faixa misturar dois blocos lado a lado bem separados, divide.
-            const refined = [];
-            for (const row of rows) {
-                if (row.items.length < 4 || !dense) {
-                    refined.push(row.items);
-                    continue;
-                }
-                const sorted = row.items.slice().sort((a, b) => cx(a) - cx(b));
-                let bestCut = null;
-                const minGap = (fraction ? 0.18 : Math.max(medW * 0.85, 0.2 * (Math.max(...sorted.map(cx)) - Math.min(...sorted.map(cx))))) * tuning;
-                for (let i = 2; i <= sorted.length - 2; i++) {
-                    const gap = cx(sorted[i]) - cx(sorted[i - 1]);
-                    if (gap < minGap || (bestCut && gap <= bestCut.gap)) continue;
-                    const left = sorted.slice(0, i), right = sorted.slice(i);
-                    const top = Math.max(Math.min(...left.map(p => p.bx.t)), Math.min(...right.map(p => p.bx.t)));
-                    const bottom = Math.min(Math.max(...left.map(p => p.bx.b)), Math.max(...right.map(p => p.bx.b)));
-                    if (bottom > top) bestCut = { gap, left, right };
-                }
-                if (bestCut) {
-                    if (info) info.columns = true;
-                    refined.push(bestCut.left, bestCut.right);
-                } else refined.push(row.items);
-            }
-
-            return refined.flatMap(sortRow).map(p => p.el);
+            return orderHQBoxes(pts, tuning, info);
         }
 
         // HQ brasileira (Turma da Mônica clássica, gibis): ocidental E→D / C→B.
