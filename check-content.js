@@ -1,32 +1,40 @@
-// Validação do content.js antes de gerar o APK / publicar o release.
+// Validação completa do content.js antes de publicar.
 // Uso: node check-content.js [caminho]   (padrão: content.js)
 const fs = require('fs');
 const vm = require('vm');
+const path = require('path');
 
 const file = process.argv[2] || 'content.js';
 const src = fs.readFileSync(file, 'utf8');
-const erros = [];
+const errors = [];
 
-// 1. sintaxe
 try { new vm.Script(src, { filename: file }); }
-catch (e) { erros.push('Sintaxe inválida: ' + e.message); }
+catch (e) { errors.push('Sintaxe inválida: ' + e.message); }
 
-// 2. versões iguais nos dois lugares
-const vHead = (src.match(/^\/\/ @version\s+(\S+)/m) || [])[1];
-const vConst = (src.match(/^\s*const VERSION = '(\d[^']*)';/m) || [])[1];
-if (!vHead) erros.push('Não achei "// @version" no cabeçalho.');
-if (!vConst) erros.push("Não achei \"const VERSION = '…';\".");
-if (vHead && vConst && vHead !== vConst) erros.push(`Versões diferentes: @version=${vHead} / VERSION=${vConst}`);
-if (vConst && !/^\d+\.\d+\.\d+$/.test(vConst)) erros.push(`Versão fora do formato X.Y.Z: ${vConst}`);
+const header = (src.match(/^\/\/ @version\s+(\d+\.\d+\.\d+)\s*$/m) || [])[1];
+const state = (src.match(/^\s*window\.__inkState\.version\s*=\s*['"](\d+\.\d+\.\d+)['"];?\s*$/m) || [])[1];
+const runtime = (src.match(/^\s*const VERSION\s*=\s*['"](\d+\.\d+\.\d+)['"];?\s*$/m) || [])[1];
 
-// 3. marcador de fim de arquivo (arquivo cortado)
-if (!src.trimEnd().endsWith('/*' + 'INK_EOF' + '*/')) erros.push('A última linha não é o marcador INK_EOF (arquivo cortado?).');
+if (!header) errors.push('Versão ausente ou inválida no cabeçalho (@version).');
+if (!state) errors.push('Versão ausente ou inválida em window.__inkState.version.');
+if (!runtime) errors.push('Versão ausente ou inválida em const VERSION.');
+if (header && state && runtime && !(header === state && state === runtime)) {
+  errors.push('Versões divergentes: ' + JSON.stringify({ header, state, runtime }));
+}
 
-// 4. tamanho mínimo (proteção contra arquivo vazio/truncado)
-if (src.length < 100000) erros.push(`Arquivo pequeno demais (${src.length} bytes).`);
+if (!src.trimEnd().endsWith('/*INK_EOF*/')) errors.push('Marcador INK_EOF ausente no fim do arquivo.');
+if (src.length < 100000) errors.push('Arquivo pequeno demais (' + src.length + ' bytes).');
 
-if (erros.length) {
-  console.error('❌ content.js reprovado:\n - ' + erros.join('\n - '));
+const manifestPath = path.join(path.dirname(file), 'version.json');
+if (fs.existsSync(manifestPath) && header) {
+  try {
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    if (manifest.version !== header) errors.push('version.json divergente: ' + manifest.version + ' / ' + header);
+  } catch (e) { errors.push('version.json inválido: ' + e.message); }
+}
+
+if (errors.length) {
+  console.error('❌ content.js reprovado:\n - ' + errors.join('\n - '));
   process.exit(1);
 }
-console.log(`✅ content.js ok — versão ${vConst}, ${src.length} bytes`);
+console.log('✅ content.js aprovado — versão ' + runtime + ', ' + src.length + ' bytes');
