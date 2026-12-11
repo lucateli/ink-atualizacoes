@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor 
 // @namespace    ink-leitor
-// @version      1.0.0
+// @version      5.0.2
 // @description  Leitor automático, OCR, TTS, música, ordenador de bolhas (HQ/Marvel/BR/TMJ), preparo de capítulo, timer de sono e estatísticas — sem IA
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '1.0.0';
+    window.__inkState.version = '5.0.2';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -180,7 +180,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '1.0.0';
+    const VERSION = '5.0.2';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -4632,7 +4632,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
-        { "v": "1.0.0", "d": "2026-12-10", "t": ["Ink Leitor 1: leitura automática com confirmação de avanço por contador", "Confirmação visual estável como alternativa quando o contador fica congelado", "Janela de confirmação ampliada para reduzir falsos travamentos e avanços duplicados"] },
+        { "v": "5.0.2", "d": "2026-12-11", "t": ["Ink Leitor 1: leitura automática com confirmação de avanço por contador", "Confirmação visual estável como alternativa quando o contador fica congelado", "Janela de confirmação ampliada para reduzir falsos travamentos e avanços duplicados"] },
         { "v": "5.0.1", "d": "2026-12-10", "t": ["Corrige o botão Reparar bolhas desta página: agora atua somente na página atual, sem reiniciar o capítulo", "Remove módulos neurais e reparo automático legado que ainda eram executados apesar da remoção da Cltizinha", "Adiciona estado visual e bloqueio do botão durante preparo/reparo para evitar ações simultâneas"] },
         { "v": "5.0.0", "d": "2026-12-10", "t": ["Versão sem IA/Cltizinha: painel e chat de IA removidos", "Mantém leitura automática, OCR, voz, música, ordenador de bolhas (HQ, Marvel, BR, TMJ), preparo e reparo", "Botão Reparar bolhas desta página sem depender da Cltizinha"] },
         { "v": "4.52.51", "d": "2026-12-10", "t": ["HQ brasileiras: banco local (Turma da Mônica, etc.) e função orderBrasilBoxes", "Botão Auto HQ BR no painel e no organizador de bolhas", "Preparo de capítulo e detecção automática em ordem ocidental E→D", "TMJ continua com prioridade sobre HQ BR genérica"] },
