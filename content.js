@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.43
+// @version      4.52.45
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.43';
+    window.__inkState.version = '4.52.45';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -180,7 +180,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.43';
+    const VERSION = '4.52.45';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -847,7 +847,8 @@
                 const label = [el.getAttribute('aria-label'), el.getAttribute('title'),
                     el.getAttribute('data-testid'), el.className].join(' ');
                 if (/adicionar|add|\+/i.test(label) && !hasVisual(el)) return false;
-                return hasVisual(el) || /bolha|bal[aã]o|bubble/i.test(label);
+                // Aceita visual, rótulo de bolha, ou balões numerados típicos do organizador.
+                return hasVisual(el) || /bolha|bal[aã]o|bubble/i.test(label) || /\b(?:bal[aã]o|bolha)?\s*#?\d{1,2}\b/i.test(label);
             });
             if (real.length) return real;
 
@@ -996,8 +997,7 @@
             try { st = readState(); } catch (e) { }
             const page = st.p != null ? 'p' + st.p + '-' + (st.pt || '') :
                 st.pg != null ? 'p' + st.pg + '-' + (st.pgt || '') : '';
-            return page ? location.pathname + '|' + page + '|' + tiles.length : '';
-        }        function learnedOrder(tiles) {
+            return page ? location.pathname + '|' + page + '|' + tiles.length : '';        }        function learnedOrder(tiles) {
             const key = currentPageKey(tiles);
             if (!key || !Array.isArray(cfg.tmjLearned[key])) return null;
             const ids = tiles.map(tileIdentity);
@@ -1079,75 +1079,82 @@
         // porque cada novo balão pode se ligar a qualquer membro da faixa já aberta.
         function orderHQPanel(pts, tuning = 1) {
             if (pts.length <= 1) return pts.slice();
-            const height = p => Math.max(1e-6, p.bx.b - p.bx.t);
-            const overlapRatio = (a, b) => {
-                const overlap = Math.max(0, Math.min(a.bx.b, b.bx.b) - Math.max(a.bx.t, b.bx.t));
-                return overlap / Math.max(1e-6, Math.min(height(a), height(b)));
-            };
-            const threshold = 0.5 * Math.sqrt(Math.max(0.01, tuning));
+            const eps = 1e-6;
+            const h = p => Math.max(eps, p.bx.b - p.bx.t), w = p => Math.max(eps, p.bx.r - p.bx.l);
+            const cx = p => (p.bx.l + p.bx.r) / 2, cy = p => (p.bx.t + p.bx.b) / 2;
             const rows = [];
-            const ordered = pts.slice().sort((a, b) => a.bx.t - b.bx.t || a.bx.l - b.bx.l);
-            for (const item of ordered) {
-                let row = rows.find(candidate => candidate.items.some(other =>
-                    overlapRatio(item, other) > threshold
-                ));
-                if (row) {
-                    row.items.push(item);
-                    row.top = Math.min(row.top, item.bx.t);
-                } else {
-                    rows.push({ top: item.bx.t, items: [item] });
-                }
+            // Cada faixa é comparada só com o balão mais alto dela (âncora), sem encadear
+            // alturas "quase iguais" até juntar balões que estão claramente um abaixo do outro.
+            for (const item of pts.slice().sort((a, b) => cy(a) - cy(b) || cx(a) - cx(b))) {
+                const row = rows.find(r => {
+                    const o = r[0], minH = Math.min(h(item), h(o));
+                    const dy = Math.abs(cy(item) - cy(o));
+                    // mesmo eixo horizontal e algum desnível: empilhados, vale a ordem vertical
+                    const stacked = Math.abs(cx(item) - cx(o)) < 0.5 * Math.min(w(item), w(o)) && dy > 0.2 * minH;
+                    return !stacked && dy <= 0.35 * minH * tuning;
+                });
+                if (row) row.push(item); else rows.push([item]);
             }
-            rows.sort((a, b) => a.top - b.top);
-            return rows.flatMap(row => row.items.slice().sort((a, b) =>
-                a.bx.l - b.bx.l || a.bx.t - b.bx.t
-            ));
+            return rows.flatMap(row => row.sort((a, b) => cx(a) - cx(b) || cy(a) - cy(b)));
         }
 
-        // HQ: tenta separar quadros por "XY-cut": só corta onde existe um corredor
-        // vazio real entre as caixas dos balões. Exige ao menos 2 balões de cada lado
-        // para não transformar pausas normais de diálogo em falsos quadros.
-        // Em seguida lê os quadros em ordem ocidental e os balões dentro de cada quadro.
-        function orderHQBoxes(pts, tuning = 1) {
+        // HQ: separa primeiro as faixas horizontais (corredor vazio entre caixas) e depois,
+        // dentro de cada faixa, as colunas/quadros pela distância entre os CENTROS dos balões.
+        // Usar centros permite caixas que se sobrepõem ou invadem o quadro vizinho.
+        function orderHQBoxes(pts, tuning = 1, info = null) {
             if (pts.length <= 1) return pts.map(p => p.el);
             const median = values => {
                 const a = values.slice().sort((x, y) => x - y);
                 return a[Math.floor(a.length / 2)] || 1e-6;
             };
-            // XY-cut preserva a hierarquia do corte: corte horizontal = quadro de cima
-            // antes do de baixo; corte vertical = coluna da esquerda antes da direita.
-            // Não reordena as folhas depois, pois isso misturava quadros inferiores lado a lado.
-            const split = (items, depth = 0) => {
-                if (items.length < 4 || depth >= 6) return [items];
-                const hs = median(items.map(p => Math.max(1e-6, p.bx.b - p.bx.t)));
-                const ws = median(items.map(p => Math.max(1e-6, p.bx.r - p.bx.l)));
-                const candidates = [];
-                for (const axis of ['y', 'x']) {
-                    const start = axis === 'y' ? 't' : 'l';
-                    const end = axis === 'y' ? 'b' : 'r';
-                    const unit = axis === 'y' ? hs : ws;
-                    const sorted = items.slice().sort((a, b) =>
-                        a.bx[start] - b.bx[start] || a.bx[end] - b.bx[end]);
-                    let edge = sorted[0].bx[end];
-                    for (let i = 1; i < sorted.length; i++) {
-                        const gap = sorted[i].bx[start] - edge;
-                        const before = sorted.slice(0, i), after = sorted.slice(i);
-                        // Dois balões de cada lado evitam cortar uma pausa normal de diálogo.
-                        if (gap > unit * (axis === 'x' ? 0.72 : 0.9) && before.length >= 2 && after.length >= 2) {
-                            // Em HQ ocidental, sarjetas verticais separam colunas/quadros;
-                            // dar peso maior ao corte X evita misturar balões de quadros vizinhos.
-                            candidates.push({ axis, before, after, score: (gap / unit) * (axis === 'x' ? 1.8 : 1) });
-                        }
-                        edge = Math.max(edge, sorted[i].bx[end]);
-                    }
+            const cx = p => (p.bx.l + p.bx.r) / 2;
+            // Plano A usa frações da página; plano B usa pixels da tela.
+            const fraction = pts.every(p => Math.abs(p.bx.l) <= 2 && Math.abs(p.bx.r) <= 2);
+            const xs = pts.map(cx);
+            const widths = pts.map(p => p.bx.r - p.bx.l);
+            const spanX = Math.max(...xs) - Math.min(...xs);
+            // Gap mínimo entre centros: fração da página ou proporção da largura mediana dos balões.
+            // Em páginas com muitos balões estreitos, exige um pouco mais de separação horizontal.
+            const medW = median(widths);
+            const columnGap = (fraction
+                ? Math.max(0.16, Math.min(0.24, 0.14 + 0.02 * Math.min(8, pts.length)))
+                : Math.max(0.22 * spanX, 0.75 * medW, 12)) * tuning;
+
+            const rowCut = items => {
+                const minGap = 0.9 * median(items.map(p => p.bx.b - p.bx.t)) * tuning;
+                const sorted = items.slice().sort((a, b) => a.bx.t - b.bx.t);
+                let edge = sorted[0].bx.b, best = null;
+                for (let i = 1; i < sorted.length; i++) {
+                    const gap = sorted[i].bx.t - edge;
+                    if (gap > minGap && (!best || gap > best.gap)) best = { gap, before: sorted.slice(0, i), after: sorted.slice(i) };
+                    edge = Math.max(edge, sorted[i].bx.b);
                 }
-                if (!candidates.length) return [items];
-                candidates.sort((a, b) => b.score - a.score || (a.axis === 'y' ? -1 : 1));
-                const cut = candidates[0];
-                // Os dois grupos já estão na ordem de leitura do eixo do corte.
+                return best;
+            };
+            const columnCut = items => {
+                const sorted = items.slice().sort((a, b) => cx(a) - cx(b));
+                let best = null;
+                // ao menos 2 balões de cada lado, para uma resposta isolada não virar quadro
+                for (let i = 2; i <= sorted.length - 2; i++) {
+                    const gap = cx(sorted[i]) - cx(sorted[i - 1]);
+                    if (gap < columnGap || (best && gap <= best.gap)) continue;
+                    const before = sorted.slice(0, i), after = sorted.slice(i);
+                    // colunas só existem se os dois lados estiverem lado a lado
+                    const top = Math.max(Math.min(...before.map(p => p.bx.t)), Math.min(...after.map(p => p.bx.t)));
+                    const bottom = Math.min(Math.max(...before.map(p => p.bx.b)), Math.max(...after.map(p => p.bx.b)));
+                    if (bottom > top) best = { gap, before, after };
+                }
+                return best;
+            };
+            const split = (items, depth = 0) => {
+                if (items.length < 2 || depth >= 8) return items;
+                const column = columnCut(items);
+                if (column && info) info.columns = true;
+                const cut = rowCut(items) || column;
+                if (!cut) return orderHQPanel(items, tuning);
                 return [...split(cut.before, depth + 1), ...split(cut.after, depth + 1)];
             };
-            return split(pts).flatMap(panel => orderHQPanel(panel, tuning).map(p => p.el));
+            return split(pts).map(p => p.el);
         }
 
         // OCR auxiliar: mede cobertura de texto por balão; nunca decide a ordem sozinho.
@@ -1220,41 +1227,69 @@
 
         async function dragBy(el, dx, retry = false) {
             const r = el.getBoundingClientRect();
-            const x0 = r.left + r.width / 2, y = r.top + r.height / 2;
-            // O toque real cai na miniatura; o evento sobe até o quadrado.
+            // Preferir a miniatura (thumb) quando existir — o site escuta o ponteiro nela.
+            const thumb = el.querySelector('.bz-order__thumb,img,canvas') || el;
+            let x0 = r.left + r.width / 2, y = r.top + r.height / 2;
+            try {
+                const tr = thumb.getBoundingClientRect();
+                if (tr.width > 4 && tr.height > 4) {
+                    x0 = tr.left + tr.width / 2;
+                    y = tr.top + tr.height / 2;
+                }
+            } catch (e) { }
             const hit = document.elementFromPoint(x0, y);
-            const t = hit && el.contains(hit) ? hit : el;
-            // Perfil intermediário: movimento suave e pausas suficientes para o Ink registrar.
-            const steps = retry ? 16 : 12;
+            const t = hit && el.contains(hit) ? hit : (el.contains(thumb) ? thumb : el);
+            // Distância maior → mais passos; retry → ainda mais lento e com sobressinal leve.
+            const dist = Math.abs(dx);
+            const steps = retry ? Math.min(28, Math.max(16, Math.round(dist / 8))) : Math.min(18, Math.max(10, Math.round(dist / 12)));
+            const settle = retry ? 260 : (cfg.tmjFast ? 90 : 140);
+            const hold = retry ? 200 : (cfg.tmjFast ? 45 : 65);
+            const stepMs = retry ? 16 : (cfg.tmjFast ? 8 : 11);
+            // Micro-jitter vertical evita o site ignorar arrastes “perfeitos” no eixo.
             t.dispatchEvent(pev('pointerdown', x0, y));
-            await sleep(retry ? 180 : 70);
+            await sleep(hold);
             for (let i = 1; i <= steps; i++) {
-                t.dispatchEvent(pev('pointermove', x0 + dx * i / steps, y));
-                await sleep(retry ? 18 : 12);
+                const p = i / steps;
+                // Ease-out suave no final do movimento.
+                const ease = 1 - Math.pow(1 - p, 1.35);
+                const yy = y + (retry ? 0 : (Math.random() - 0.5) * 1.2);
+                t.dispatchEvent(pev('pointermove', x0 + dx * ease, yy));
+                await sleep(stepMs);
             }
-            await sleep(retry ? 80 : 50);
+            await sleep(retry ? 90 : 40);
             t.dispatchEvent(pev('pointerup', x0 + dx, y));
             // Aguarda o site processar a troca antes de conferir a posição.
-            await sleep(retry ? 230 : 150);
+            await sleep(settle);
         }
 
-        // troca a bolha com a vizinha da esquerda, em velocidade intermediária.
+        // troca a bolha com a vizinha da esquerda; tenta de novo com sobressinal se falhar.
         async function stepLeft(el) {
             const initialIndex = curOrder().indexOf(el);
-            for (let tryN = 0; tryN < 3; tryN++) {
+            for (let tryN = 0; tryN < 4; tryN++) {
+                if (stopAsked) return false;
                 const from = curOrder().indexOf(el);
                 if (from <= 0) return true;
-                el.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' });
-                await sleep(tryN ? 70 : 40);
+                try { el.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' }); } catch (e) { }
+                await sleep(tryN ? (cfg.tmjFast ? 50 : 80) : (cfg.tmjFast ? 25 : 40));
                 const current = curOrder();
                 const prev = current[from - 1];
                 if (!prev) return false;
                 const target = prev.getBoundingClientRect(), me = el.getBoundingClientRect();
-                const dx = (target.left + target.width / 2) - (me.left + me.width / 2) - (tryN ? 12 : 6);
+                // Sobressinal progressivo: ajuda quando o site exige arraste além do centro.
+                const overshoot = tryN === 0 ? 4 : tryN === 1 ? 14 : tryN === 2 ? 28 : 42;
+                const dx = (target.left + target.width / 2) - (me.left + me.width / 2) - overshoot;
                 await dragBy(el, dx, tryN > 0);
                 const now = curOrder().indexOf(el);
                 if (now === from - 1) return true;
-                if (now !== from) { console.warn('[Ink] arraste foi pra posição', now + 1, 'em vez de', from); return false; }
+                // Às vezes o arraste pula 2 posições; aceita se avançou na direção certa e corrige depois.
+                if (now >= 0 && now < from) {
+                    console.info('[Ink] arraste avançou para', now + 1, '(alvo era', from, ')');
+                    return true;
+                }
+                if (now !== from) {
+                    console.warn('[Ink] arraste foi pra posição', now + 1, 'em vez de', from);
+                    // Se recuou ou foi para o lado errado, tenta de novo.
+                }
             }
             console.warn('[Ink] a bolha na posição', initialIndex + 1, 'não se mexeu');
             return false;
@@ -1277,15 +1312,34 @@
             Element.prototype.setPointerCapture = function (id) { try { return oSet.call(this, id); } catch (e) { } };
             Element.prototype.releasePointerCapture = function (id) { try { return oRel.call(this, id); } catch (e) { } };
             try {
+                // Conta quantas já estão certas no prefixo para feedback mais útil.
+                let done = 0;
                 for (let i = 0; i < sorted.length; i++) {
                     const el = sorted[i];
                     if (stopAsked) return false;
-                    if (onStep && curOrder().indexOf(el) > i) onStep(i + 1, sorted.length);
-                    while (curOrder().indexOf(el) > i) {
-                        if (stopAsked || !await stepLeft(el)) return false;
+                    let pos = curOrder().indexOf(el);
+                    if (pos === i) { done++; continue; }
+                    if (onStep) onStep(i + 1, sorted.length);
+                    // Limite de tentativas por posição evita loop infinito se o DOM oscilar.
+                    let guards = 0;
+                    while ((pos = curOrder().indexOf(el)) > i) {
+                        if (stopAsked || !await stepLeft(el) || ++guards > sorted.length + 4) return false;
                     }
+                    // Se stepLeft pulou além do alvo, empurra de volta com swaps à esquerda do vizinho.
+                    guards = 0;
+                    while ((pos = curOrder().indexOf(el)) < i && pos >= 0) {
+                        if (stopAsked) return false;
+                        // Move o que está em `i` para a esquerda até abrir espaço — na prática
+                        // reprocessa o prefixo na próxima iteração; aqui só tenta uma correção local.
+                        const blocker = curOrder()[pos + 1];
+                        if (!blocker || blocker === el) break;
+                        if (!await stepLeft(blocker) || ++guards > 6) break;
+                    }
+                    done++;
                 }
-                return curOrder().every((e, i) => e === sorted[i]);
+                const final = curOrder();
+                if (final.length !== sorted.length) return false;
+                return final.every((e, i) => e === sorted[i]);
             } finally {
                 Element.prototype.setPointerCapture = oSet;
                 Element.prototype.releasePointerCapture = oRel;
@@ -1324,7 +1378,23 @@
             return { record, summary };
         })();
 
-        async function run(mode, say, preview) {
+        let pendingConfirm = null; // ordem ambígua aguardando o toque em "Aplicar esta ordem"
+
+        function hqDiagnostic(pts, sorted) {
+            // "atual" é o número visível na fileira (que pode diferir da ordem do DOM).
+            const cur = curOrder();
+            return pts.map(p => ({
+                atual: cur.indexOf(p.el) + 1,
+                esquerda: +p.bx.l.toFixed(4),
+                topo: +p.bx.t.toFixed(4),
+                direita: +p.bx.r.toFixed(4),
+                base: +p.bx.b.toFixed(4),
+                destino: sorted.indexOf(p.el) + 1
+            })).sort((x, y) => x.atual - y.atual);
+        }
+
+        async function run(mode, say, preview, opts = {}) {
+            pendingConfirm = null;
             lastAnalysis = { mode, confidence: 0, stability: 0, count: 0, learned: false, ocr: null, reason: 'análise ainda não concluída' };
             if (mode === 'tmj' && !isTMJWork()) {
                 say('⚠ O modo Turma da Mônica Jovem só funciona dentro dessa obra');
@@ -1382,43 +1452,40 @@
                 }
             } else {
                 const valid = pts.every(p => p.bx && [p.bx.l, p.bx.t, p.bx.r, p.bx.b].every(Number.isFinite) && p.bx.r > p.bx.l && p.bx.b > p.bx.t);
-                // A coincidência com a ordem atual não prova que a leitura geométrica está correta.
-                // Primeiro mede a estabilidade com dois ajustes; só depois permite aprendizado positivo.
+                // Coincidir com a ordem atual não prova que a leitura está certa: primeiro vem a proteção.
                 const current = curOrder();
-                const alreadyCorrect = valid && current.length === sorted.length &&
-                    current.every((el, i) => el === sorted[i]);
+                const alreadyCorrect = valid && current.length === sorted.length && current.every((el, i) => el === sorted[i]);
                 const tight = orderHQBoxes(pts, 0.85), loose = orderHQBoxes(pts, 1.15);
-                const rank = new Map(sorted.map((el, i) => [el, i]));
-                const measure = other => {
-                    if (other.length !== sorted.length) return { maxDisp: Infinity, inversions: Infinity };
-                    const positions = other.map(el => rank.has(el) ? rank.get(el) : -1);
-                    let maxDisp = 0, inversions = 0;
-                    for (let i = 0; i < positions.length; i++) {
-                        if (positions[i] < 0) return { maxDisp: Infinity, inversions: Infinity };
-                        maxDisp = Math.max(maxDisp, Math.abs(positions[i] - i));
-                        for (let j = i + 1; j < positions.length; j++) if (positions[i] > positions[j]) inversions++;
-                    }
-                    return { maxDisp, inversions };
-                };
-                const tightMetrics = measure(tight), looseMetrics = measure(loose);
-                const maxDisp = Math.max(tightMetrics.maxDisp, looseMetrics.maxDisp);
-                const maxInv = Math.max(tightMetrics.inversions, looseMetrics.inversions);
-                const n = sorted.length, dispTol = Math.max(1, Math.ceil(n * 0.25));
-                const totalPairs = n * (n - 1) / 2, invTol = Math.max(2, Math.ceil(totalPairs * 0.25));
-                const stable = valid && maxDisp <= dispTol && maxInv <= invTol;
-                const stability = stable ? 1 : 0;
-                lastAnalysis = { mode, confidence: stability, stability, count: tiles.length, learned: false, ocr: null,
-                    reason: !valid ? 'caixas geométricas inválidas' : !stable ? 'ordem dos balões ambígua' : 'ordem geométrica estável',
-                    maxDisp, dispTol, maxInv, invTol };
-                if (!stable && !preview && cfg.hqReviewAmbiguous !== false) {
+                const match = other => other.reduce((n, el, i) => n + (sorted[i] === el ? 1 : 0), 0) / Math.max(1, sorted.length);
+                const stability = (match(tight) + match(loose)) / 2;
+                lastAnalysis = { mode, confidence: valid ? stability : 0, stability, count: tiles.length, learned: false, ocr: null,
+                    reason: !valid ? 'caixas geométricas inválidas' : stability < 0.82 ? 'ordem dos balões ambígua' : 'ordem geométrica estável' };
+                // o toque em "Aplicar" só vale para exatamente a mesma ordem que foi mostrada
+                const confirmed = opts.confirmed && opts.confirmed.length === sorted.length &&
+                    opts.confirmed.every((el, i) => el === sorted[i]);
+                if ((!valid || stability < 0.82) && !preview && !confirmed && cfg.hqReviewAmbiguous !== false) {
                     HQOrderLearning.record('ambiguous', { count: tiles.length });
-                    say('⚠ A ordem dos balões desta HQ ficou ambígua. Não salvei automaticamente; confira a prévia e ajuste manualmente antes de salvar.');
+                    if (valid && opts.manual) {
+                        pendingConfirm = sorted.slice();
+                        showPreview(sorted, say, hqDiagnostic(pts, sorted));
+                        say('⚠ A ordem ficou ambígua e nada foi movido. Confira a prévia; se estiver certa, toque em “Aplicar esta ordem”.');
+                    } else say('⚠ A ordem dos balões desta HQ ficou ambígua. Não salvei automaticamente; confira a prévia e ajuste manualmente antes de salvar.');
                     return false;
                 }
-                if (alreadyCorrect && stable && !preview) {
-                    lastAnalysis.reason = 'ordem atual coincide e a análise geométrica é estável';
+                // Preparo/reparo automático salva sozinho: se a ordem depende de deduzir quadros, deixa para revisão.
+                const info = {};
+                orderHQBoxes(pts, 1, info);
+                const rowsOnly = orderHQPanel(pts).map(p => p.el);
+                if (!preview && !opts.manual && cfg.hqReviewAmbiguous !== false &&
+                    info.columns && rowsOnly.some((el, i) => el !== sorted[i])) {
+                    lastAnalysis.reason = 'ordem depende de deduzir quadros';
+                    say('⚠ A ordem desta HQ depende de deduzir os quadros. Deixei para revisão: abra a página, toque em Prévia e depois em Auto HQ.');
+                    return false;
+                }
+                if (alreadyCorrect && !preview) {
                     HQOrderLearning.record('already_correct', { count: tiles.length });
-                    say('✓ Já estava na ordem certa (HQ; análise estável)');
+                    const confPct = Math.round((lastAnalysis.stability || 0) * 100);
+                    say(`✓ Já estava na ordem calculada (HQ)${confPct ? ' · confiança ' + confPct + '%' : ''}. Confira antes de salvar.`);
                     return true;
                 }
             }
@@ -1427,16 +1494,8 @@
             if (preview) {
                 // Diagnóstico temporário: coordenadas reais usadas pelo Auto HQ e ordem calculada.
                 if (mode === 'hq') {
-                    // "atual" é o número visível na fileira (que pode diferir da ordem do DOM).
                     const cur = curOrder();
-                    diagnostic = pts.map(p => ({
-                        atual: cur.indexOf(p.el) + 1,
-                        esquerda: +p.bx.l.toFixed(4),
-                        topo: +p.bx.t.toFixed(4),
-                        direita: +p.bx.r.toFixed(4),
-                        base: +p.bx.b.toFixed(4),
-                        destino: sorted.indexOf(p.el) + 1
-                    })).sort((x, y) => x.atual - y.atual);
+                    diagnostic = hqDiagnostic(pts, sorted);
                     console.group('[Ink Auto HQ] diagnóstico da prévia');
                     console.table(diagnostic);
                     console.info('Sequência calculada:', sorted.map(el => cur.indexOf(el) + 1).join(' → '));
@@ -1455,7 +1514,9 @@
             if (stopAsked) say('⏹ Parado. Toque em Desfazer para voltar à ordem anterior.');
             else if (ok) {
                 const extra = mode === 'tmj' && lastAnalysis.ocr && lastAnalysis.ocr.available ? ` · OCR reconheceu texto em ${lastAnalysis.ocr.recognized}/${lastAnalysis.ocr.total} balões` : '';
-                say(`✓ ${tiles.length} balões arrumados (${modeLabel})${extra}. Confira e toque em Salvar.`);
+                const conf = lastAnalysis && Number.isFinite(lastAnalysis.stability)
+                    ? ` · confiança ${Math.round(lastAnalysis.stability * 100)}%` : '';
+                say(`✓ ${tiles.length} balões arrumados (${modeLabel})${conf}${extra}. Confira e toque em Salvar.`);
             }
             else say('⚠ Não consegui arrastar tudo. Confira os números antes de Salvar.');
             return ok && !stopAsked;
@@ -1593,10 +1654,16 @@
             const learn = tmjBtn ? mk('📚 Aprender ordem', 'Memoriza a ordem manual desta página usando IDs estáveis') : null;
             const halt = mk('⏹ Parar', 'Interrompe o arraste');
             halt.hidden = true;
+            const apply = mk('✓ Aplicar esta ordem', 'Move as bolhas para a ordem mostrada na prévia (não salva)');
+            apply.id = 'ink-hq-apply';
+            apply.style.background = '#168c73';
+            apply.style.flexBasis = '100%';
+            apply.hidden = true;
             // só uma operação por vez
             const job = async fn => {
                 if (working) return;
                 working = true; stopAsked = false; clearPreview();
+                apply.hidden = true;
                 const controls = [btn, tog, prev, und];
                 if (tmjBtn) controls.push(tmjBtn);
                 if (learn) controls.push(learn);
@@ -1606,12 +1673,13 @@
                 working = false; stopAsked = false;
                 controls.forEach(b => b.disabled = false);
                 halt.hidden = true;
+                apply.hidden = !pendingConfirm;
                 paint();
                 if (tmjBtn) tmjBtn.textContent = '↔ Auto Turma da Mônica Jovem';
             };
             const mode = () => cfg.manga ? 'manga' : 'hq';
             let lastMode = mode();
-            btn.onclick = e => { e.preventDefault(); lastMode = mode(); job(() => { btn.textContent = '⏳ Arrumando…'; return run(lastMode, say); }); };
+            btn.onclick = e => { e.preventDefault(); lastMode = mode(); job(() => { btn.textContent = '⏳ Arrumando…'; return run(lastMode, say, false, { manual: true }); }); };
             if (tmjBtn) tmjBtn.onclick = e => {
                 e.preventDefault();
                 lastMode = 'tmj';
@@ -1620,22 +1688,28 @@
             prev.onclick = e => {
                 e.preventDefault();
                 if (working) { say('⏳ Aguarde: o Ink ainda está arrumando as bolhas.'); return; }
-                if ($$('.ink-prev, .ink-hq-diagnostic').length) { clearPreview(); say(''); return; }
+                if ($$('.ink-prev, .ink-hq-diagnostic').length) { clearPreview(); apply.hidden = true; pendingConfirm = null; say(''); return; }
                 // HQ/Mangá pode ter mudado fora desta barra; a prévia TMJ continua como antes.
                 if (lastMode !== 'tmj') lastMode = mode();
                 job(() => run(lastMode, say, true));
             };
+            apply.onclick = e => {
+                e.preventDefault();
+                const confirmed = pendingConfirm;
+                if (!confirmed) { apply.hidden = true; return; }
+                job(() => run('hq', say, false, { manual: true, confirmed }));
+            };
             und.onclick = e => { e.preventDefault(); job(() => undo(say)); };
             if (learn) learn.onclick = e => { e.preventDefault(); const ok = rememberCurrentOrder(); say(ok ? '📚 Ordem memorizada para esta página. Agora você pode salvar.' : '⚠ Não há identificadores estáveis dos balões; a ordem não foi memorizada.'); };
             halt.onclick = e => { e.preventDefault(); stopAsked = true; say('⏹ Parando…'); };
-            tog.addEventListener('click', clearPreview);
+            tog.addEventListener('click', () => { clearPreview(); apply.hidden = true; pendingConfirm = null; });
             const extra = document.createElement('div');
             extra.style.cssText = 'display:flex;gap:8px;flex:1 1 100%;';
             extra.append(prev, und, halt);
             row.append(btn);
             if (tmjBtn) row.append(tmjBtn);
             if (learn) row.append(learn);
-            row.append(tog, extra, msg);
+            row.append(tog, apply, extra, msg);
             const hint = $$('p,div,span', modal).find(e => e.childElementCount === 0 && /arraste pra mudar/i.test(e.textContent || ''));
             const re = $$('button', modal).find(b => /^reescanear$/i.test(txt(b)));
             if (hint) hint.insertAdjacentElement('afterend', row);
@@ -1922,8 +1996,7 @@
             if (!ok) { await closeModal(/^cancelar$/i); return 'falhou'; }
             if (tmjForChapter && cfg.tmjReviewAmbiguous !== false && analysis.confidence < 0.82 && !analysis.learned) {
                 await closeModal(/^cancelar$/i); return 'falhou';
-            }
-            await closeModal(/^salvar$/i);
+            }            await closeModal(/^salvar$/i);
             const savedState = await waitFor(() => {
                 const c = counter();
                 return !BubbleSorter.findModal() && location.pathname.startsWith('/ler/') && c && c.p === page ? c : null;
@@ -2922,8 +2995,7 @@
         OCR.promise = (async () => {
             if (typeof Tesseract === 'undefined') throw new Error('Tesseract não carregou (precisa da extensão).');
             setStatus('⏳ Carregando OCR…');
-            const base = ocrBase();
-            const opts = { logger: () => { }, errorHandler: e => console.warn('[Ink-OCR]', e) };
+            const base = ocrBase();            const opts = { logger: () => { }, errorHandler: e => console.warn('[Ink-OCR]', e) };
             if (base) { opts.workerPath = base + '/worker.min.js'; opts.corePath = base; opts.langPath = base; opts.gzip = true; }
             const w = await Tesseract.createWorker(lang, 1, opts);
             await w.setParameters({ tessedit_pageseg_mode: '11', preserve_interword_spaces: '1', user_defined_dpi: '300' });
@@ -3922,8 +3994,7 @@
         if (typeof t !== 'string' || t.length < 20000) return false;
         if (!t.trimEnd().endsWith('/*' + 'INK_EOF' + '*/')) return false;
         try { new Function(t); } catch (e) { if (e instanceof SyntaxError) return false; }   // CSP pode bloquear Function: aí só vale o marcador
-        return true;
-    }
+        return true;    }
     async function checkUpdate(manual) {
         try {
             if (manual) setStatus('🔄 Verificando atualização…');
@@ -3983,6 +4054,8 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.52.45", "d": "2026-12-10", "t": ["Modo bolha: arraste mais confiável (mira na miniatura, sobressinal progressivo e mais tentativas)", "Reordenação evita trabalho desnecessário e recupera melhor quando um arraste pula posições", "Detecção de balões empilhados e de colunas de HQ um pouco mais sensível", "Feedback de confiança (%) ao concluir Auto HQ / Mangá / TMJ"] },
+        { "v": "4.52.44", "d": "2026-12-10", "t": ["Auto HQ: nova separação de faixas e quadros pelo centro dos balões, tolerando balões sobrepostos ou em alturas próximas", "Restaura a proteção de ambiguidade e mostra o botão Aplicar esta ordem quando houver dúvida", "O preparo automático não salva sozinho páginas de HQ em que a ordem depende de deduzir quadros", "Corrige o chat da Cltizinha, que não exibia respostas nem os diagnósticos"] },
         { "v": "4.52.37", "d": "2026-12-10", "t": ["Verificação de atualização não trava quando o manifesto e o arquivo completo chegam com versões diferentes por cache; usa a versão do script íntegro como referência"] },
         { "v": "4.52.36", "d": "2026-12-10", "t": ["Prévia: números azuis no formato atual→novo, sem ficar um em cima do outro, acompanhando rolagem e tamanho da janela", "Diagnóstico do Auto HQ aparece mesmo quando os números da página não são encontrados e pode ser recolhido", "Prévia usa o modo HQ/Mangá atual e avisa quando outra arrumação está em andamento"] },
         { "v": "4.52.23", "d": "2026-12-09", "t": ["Tenta recarregar imagens com CORS anônimo antes do processamento no Canvas", "Explica quando o servidor da imagem bloqueia o acesso do Canvas"] },
@@ -4920,8 +4993,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             if (same >= 0) { B.mem.splice(same, 1); log('Avaliação repetida: substituí a anterior em vez de contar duas vezes.'); }
             remember(s); train(s);
             log(`Você avaliou ${ctxKey(s.ctx)} como ${target ? '👍 funcionou' : '👎 não funcionou'}. Treinei a rede (peso 2).`);
-            analyze(true); save(); paint();
-        };
+            analyze(true); save(); paint();        };
 
         /* ---------- precisão ---------- */
         const accuracy = () => {
@@ -5920,8 +5992,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
         u.innerHTML = `
 <div class="ia-head" id="ink-head">
   <div class="ia-title" id="ink-title">Ink ${VERSION}</div>
-  <button class="ia-ib" id="ink-news-btn" title="Novidades">🆕<i class="ia-dot" id="ink-news-dot" hidden></i></button>
-  <button class="ia-ib" id="ink-upd-chk" title="Verificar atualização">🔄</button>
+  <button class="ia-ib" id="ink-news-btn" title="Novidades">🆕<i class="ia-dot" id="ink-news-dot" hidden></i></button>  <button class="ia-ib" id="ink-upd-chk" title="Verificar atualização">🔄</button>
   <button class="ia-ib" id="ink-mini-go" title="Ler">${ICO.play}</button>
   <button class="ia-ib" id="ink-min" title="minimizar">${ICO.min}</button>
 </div>
@@ -5997,7 +6068,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
     </div>
     <button class="ia-chip" id="ink-clt-hq-learning" type="button" style="width:100%;margin:8px 0 10px;padding:11px;font-weight:800">🧠 Ver aprendizado do Auto HQ</button>
     <button class="ia-chip" id="ink-clt-neural-report" type="button" style="width:100%;margin:0 0 10px;padding:11px;font-weight:800">📊 Diagnóstico da rede neural</button>
-    <div class="ia-statbox" id="ink-clt-command-result role="log" aria-live="polite" aria-label="Conversa com a Cltizinha"><div class="clt-chat-message system">Olá! Sou a Cltizinha. Pode conversar comigo por texto. 💜</div></div>
+    <div class="ia-statbox" id="ink-clt-command-result" role="log" aria-live="polite" aria-label="Conversa com a Cltizinha"><div class="clt-chat-message system">Olá! Sou a Cltizinha. Pode conversar comigo por texto. 💜</div></div>
     </div>
     <div class="clt-chat-card" style="margin-top:12px">
       <div class="ia-sec" style="margin-top:0">🩺 Análise do site aberto</div>
@@ -6920,8 +6991,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                 await cltThoughtLoad();
             } catch (e) {
                 if (cltThoughtStatus) cltThoughtStatus.textContent = '⚠ Não consegui guardar o pensamento: ' + String(e.message || e);
-                logErr('cltizinha.thoughts.save', e);
-            } finally {
+                logErr('cltizinha.thoughts.save', e);            } finally {
                 cltThoughtSave.disabled = false;
             }
         };
@@ -7920,8 +7990,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         "Não sei sua composição corporal, mas chutaria lítio, neodímio, oxigênio e carbono. Sabe por quê? Porque você é Li-Nd-O-NA.",
         "Nosso amor é de outro mundo, porque mesmo fora da gravidade da Terra, eu ainda ficaria caidinho por você.",
         "Gata, entre Star Wars e Star Trek, eu queria mesmo era star com você.",
-        "Se você fosse um algoritmo, seria o mais eficiente em roubar meu coração",
-        "Gata, você é a senha do meu wi-fi, porque, sempre que te vejo, minha conexão fica mais forte.",
+        "Se você fosse um algoritmo, seria o mais eficiente em roubar meu coração",        "Gata, você é a senha do meu wi-fi, porque, sempre que te vejo, minha conexão fica mais forte.",
         "Você não é o Google, mas tem tudo o que eu procuro, sua linda!",
         "Desculpa, não te ouvi. Ah, você não falou nada? E não quer começar a falar comigo agora?",
         "Sempre fui bom em língua portuguesa, mas depois que te conheci notei que o dicionário ainda não tem uma palavra que defina com exatidão a tua perfeição.",
