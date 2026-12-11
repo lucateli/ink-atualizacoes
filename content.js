@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor 
 // @namespace    ink-leitor
-// @version      5.0.3
+// @version      5.0.4
 // @description  Leitor automático, OCR, TTS, música, ordenador de bolhas (HQ/Marvel/BR/TMJ), preparo de capítulo, timer de sono e estatísticas — sem IA
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -180,7 +180,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '5.0.3';
+    const VERSION = '5.0.4';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -1184,7 +1184,10 @@
                 if (items.length < 2 || depth >= 8) return items;
                 const column = columnCut(items);
                 if (column && info) info.columns = true;
-                const cut = rowCut(items) || column;
+                // Em layouts com colunas/painéis lado a lado, conclua primeiro
+                // a leitura vertical da coluna esquerda antes de passar à direita.
+                // Só use faixas horizontais quando não houver separação clara em colunas.
+                const cut = column || rowCut(items);
                 if (!cut) return orderHQPanel(items, tuning);
                 return [...split(cut.before, depth + 1), ...split(cut.after, depth + 1)];
             };
