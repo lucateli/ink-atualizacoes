@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor 
 // @namespace    ink-leitor
-// @version      5.0.2
+// @version      5.0.3
 // @description  Leitor automático, OCR, TTS, música, ordenador de bolhas (HQ/Marvel/BR/TMJ), preparo de capítulo, timer de sono e estatísticas — sem IA
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '5.0.2';
+    window.__inkState.version = '5.0.3';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -180,7 +180,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '5.0.2';
+    const VERSION = '5.0.3';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -1110,21 +1110,25 @@
         function orderHQPanel(pts, tuning = 1) {
             if (pts.length <= 1) return pts.slice();
             const eps = 1e-6;
-            const h = p => Math.max(eps, p.bx.b - p.bx.t), w = p => Math.max(eps, p.bx.r - p.bx.l);
+            const h = p => Math.max(eps, p.bx.b - p.bx.t);
             const cx = p => (p.bx.l + p.bx.r) / 2, cy = p => (p.bx.t + p.bx.b) / 2;
+            const verticalOverlap = (a, b) => Math.max(0, Math.min(a.bx.b, b.bx.b) - Math.max(a.bx.t, b.bx.t));
             const rows = [];
-            // Cada faixa é comparada só com o balão mais alto dela (âncora), sem encadear
-            // alturas "quase iguais" até juntar balões que estão claramente um abaixo do outro.
+            // HQs podem ter balões grandes e sobrepostos em alturas diferentes.
+            // Agrupa pela sobreposição vertical com a âncora da faixa, não só pela
+            // proximidade dos centros; isso evita separar uma mesma linha de leitura.
             for (const item of pts.slice().sort((a, b) => cy(a) - cy(b) || cx(a) - cx(b))) {
                 const row = rows.find(r => {
-                    const o = r[0], minH = Math.min(h(item), h(o));
-                    const dy = Math.abs(cy(item) - cy(o));
-                    // mesmo eixo horizontal e algum desnível: empilhados, vale a ordem vertical
-                    const stacked = Math.abs(cx(item) - cx(o)) < 0.5 * Math.min(w(item), w(o)) && dy > 0.2 * minH;
-                    return !stacked && dy <= 0.35 * minH * tuning;
+                    const anchor = r[0];
+                    const minH = Math.min(h(item), h(anchor));
+                    const overlap = verticalOverlap(item, anchor) / minH;
+                    const centerNear = Math.abs(cy(item) - cy(anchor)) <= 0.35 * minH * tuning;
+                    return overlap >= 0.35 * tuning || centerNear;
                 });
                 if (row) row.push(item); else rows.push([item]);
             }
+            // Leitura ocidental: esquerda→direita dentro da mesma faixa;
+            // faixas distintas continuam de cima para baixo.
             return rows.flatMap(row => row.sort((a, b) => cx(a) - cx(b) || cy(a) - cy(b)));
         }
 
