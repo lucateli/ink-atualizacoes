@@ -843,10 +843,13 @@
                 });
             };
             const real = t.filter(el => {
-                if (!el || el.matches('button,[role="button"]')) return false;
+                if (!el) return false;
                 const label = [el.getAttribute('aria-label'), el.getAttribute('title'),
                     el.getAttribute('data-testid'), el.className].join(' ');
-                if (/adicionar|add|\+/i.test(label) && !hasVisual(el)) return false;
+                if (/adicionar|add|\+/i.test(label)) return false;
+                // Algumas versões do leitor renderizam cada miniatura como botão.
+                // Só aceitamos esses elementos quando possuem imagem/miniatura real.
+                if (el.matches('button,[role="button"]') && !hasVisual(el)) return false;
                 // Aceita visual, rótulo de bolha, ou balões numerados típicos do organizador.
                 return hasVisual(el) || /bolha|bal[aã]o|bubble/i.test(label) || /\b(?:bal[aã]o|bolha)?\s*#?\d{1,2}\b/i.test(label);
             });
