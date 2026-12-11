@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor 
 // @namespace    ink-leitor
-// @version      5.0.5
+// @version      5.0.6
 // @description  Leitor automático, OCR, TTS, música, ordenador de bolhas (HQ/Marvel/BR/TMJ), preparo de capítulo, timer de sono e estatísticas — sem IA
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '5.0.5';
+    window.__inkState.version = '5.0.6';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -180,7 +180,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '5.0.5';
+    const VERSION = '5.0.6';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -3914,11 +3914,20 @@
             ] },
             { id: 'marvel-geral', label: 'Marvel', aliases: ['marvel', 'marvel comics', 'universo marvel', 'terra 616', 'earth 616', 'mcu', 'what if'] }
         ];
-        const compiled = SERIES.map(s => ({
-            id: s.id,
-            label: s.label,
-            rx: new RegExp('\\b(?:' + s.aliases.map(a => a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '[\\s_-]+')).join('|') + ')\\b', 'i')
-        }));
+        const GENERIC = new Set(['storm','tempestade','rogue','vampira','cable','gambit','coisa','the thing',
+            'falcon','falcao','vision','visao','wong','blade','cacador de vampiros','morbius','empire','empyre',
+            'what if','mcu','loki','asgard','groot','nebula','drax','gamora','logan','wasp','vespa','mercurio',
+            'quicksilver','shuri','wakanda','elektra','punisher','justiceiro','defenders','defensores',
+            'eternals','eternos','incursion','incursoes','annihilation','aniquilacao']);
+        const compiled = SERIES.map(s => {
+            const aliases = s.aliases.filter(a => !GENERIC.has(a));
+            if (!aliases.length) return null;
+            return {
+                id: s.id,
+                label: s.label,
+                rx: new RegExp('\\b(?:' + aliases.map(a => a.replace(/[.*+?^\${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '[\\s_-]+')).join('|') + ')\\b', 'i')
+            };
+        }).filter(Boolean);;
 
         function norm(value) {
             let v = String(value || '');
@@ -3947,6 +3956,7 @@
             const now = Date.now();
             if (!force && blob === cacheKey && now - cacheAt < 1200) return cacheHit;
             cacheKey = blob; cacheAt = now;
+            if (/\b(?:manga|manhwa|manhua|webtoons?|seinen|shoujo|shounen|josei)\b/i.test(blob)) { cacheHit = null; return null; }
             // Ordem: séries específicas antes do "marvel" genérico
             for (const s of compiled) {
                 if (s.rx.test(blob)) {
@@ -3998,11 +4008,16 @@
             ] },
             { id: 'brasil-geral', label: 'HQ brasileira', aliases: ['hq nacional', 'quadrinho nacional', 'revista em quadrinhos'] }
         ];
-        const compiled = SERIES.map(s => ({
-            id: s.id,
-            label: s.label,
-            rx: new RegExp('\\b(?:' + s.aliases.map(a => a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '[\\s_-]+')).join('|') + ')\\b', 'i')
-        }));
+        const GENERIC = new Set(['louco','sansao','horacio','astronauta','gibi','gibis','mingau','bidu','dorinha','xaveco','penadinho','msp']);
+        const compiled = SERIES.map(s => {
+            const aliases = s.aliases.filter(a => !GENERIC.has(a));
+            if (!aliases.length) return null;
+            return {
+                id: s.id,
+                label: s.label,
+                rx: new RegExp('\\b(?:' + aliases.map(a => a.replace(/[.*+?^\${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '[\\s_-]+')).join('|') + ')\\b', 'i')
+            };
+        }).filter(Boolean);;
         function norm(value) {
             let v = String(value || '');
             try { v = decodeURIComponent(v); } catch (e) { }
@@ -4555,6 +4570,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "5.0.6", "d": "2026-12-11", "t": ["Detecção Marvel e HQ brasileira ignora apelidos genéricos que confundem mangás", "Obras identificadas como mangá/manhwa/manhua/webtoon não são classificadas pelos bancos Marvel ou HQ BR"] },
         { "v": "5.0.2", "d": "2026-12-11", "t": ["Ink Leitor 1: leitura automática com confirmação de avanço por contador", "Confirmação visual estável como alternativa quando o contador fica congelado", "Janela de confirmação ampliada para reduzir falsos travamentos e avanços duplicados"] },
         { "v": "5.0.1", "d": "2026-12-10", "t": ["Corrige o botão Reparar bolhas desta página: agora atua somente na página atual, sem reiniciar o capítulo", "Remove módulos neurais e reparo automático legado que ainda eram executados apesar da remoção da Cltizinha", "Adiciona estado visual e bloqueio do botão durante preparo/reparo para evitar ações simultâneas"] },
         { "v": "5.0.0", "d": "2026-12-10", "t": ["Versão sem IA/Cltizinha: painel e chat de IA removidos", "Mantém leitura automática, OCR, voz, música, ordenador de bolhas (HQ, Marvel, BR, TMJ), preparo e reparo", "Botão Reparar bolhas desta página sem depender da Cltizinha"] },
