@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.45
+// @version      4.52.48
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.45';
+    window.__inkState.version = '4.52.48';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -180,7 +180,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.45';
+    const VERSION = '4.52.48';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -984,6 +984,20 @@
             return (tmjCacheValue = candidates.some(v => RX_TMJ.test(normTitle(v))));
         }
 
+        // Marvel: HQ ocidental (E→D, C→B). Nunca usa ordem de mangá.
+        function isMarvelWork() {
+            try { return !!(typeof MarvelDB !== 'undefined' && MarvelDB.isMarvel && MarvelDB.isMarvel()); }
+            catch (e) { return false; }
+        }
+        function marvelInfo() {
+            try { return (typeof MarvelDB !== 'undefined' && MarvelDB.match) ? MarvelDB.match() : null; }
+            catch (e) { return null; }
+        }
+        // Prioridade: TMJ explícito > Marvel (HQ) > preferência manga/HQ do usuário
+        function preferredBubbleMode() {
+            if (isTMJWork()) return 'tmj';
+            if (isMarvelWork()) return 'hq';
+            return cfg.manga ? 'manga' : 'hq';        }
 
         function tileIdentity(el) {
             for (const attr of ['data-bubble-id', 'data-id', 'data-key', 'id']) {
@@ -997,7 +1011,8 @@
             try { st = readState(); } catch (e) { }
             const page = st.p != null ? 'p' + st.p + '-' + (st.pt || '') :
                 st.pg != null ? 'p' + st.pg + '-' + (st.pgt || '') : '';
-            return page ? location.pathname + '|' + page + '|' + tiles.length : '';        }        function learnedOrder(tiles) {
+            return page ? location.pathname + '|' + page + '|' + tiles.length : '';
+        }        function learnedOrder(tiles) {
             const key = currentPageKey(tiles);
             if (!key || !Array.isArray(cfg.tmjLearned[key])) return null;
             const ids = tiles.map(tileIdentity);
@@ -1074,9 +1089,6 @@
             )).map(p => p.el);
         }
 
-        // Ordena os balões dentro de um mesmo quadro por faixas verticais.
-        // A associação usa sobreposição real entre caixas; a transitividade é preservada
-        // porque cada novo balão pode se ligar a qualquer membro da faixa já aberta.
         function orderHQPanel(pts, tuning = 1) {
             if (pts.length <= 1) return pts.slice();
             const eps = 1e-6;
@@ -1211,7 +1223,9 @@
         function orderBoxes(pts, mode) {
             if (mode === 'tmj') return orderTMJBoxes(pts, 1, 1);
             if (mode === 'manga') return orderMangaBoxes(pts, 1);
-            // HQ ocidental usa função exclusiva; a rotina TMJ fica intocada.
+            // HQ Marvel: grids de quadrinhos americanos — faixas um pouco mais rígidas.
+            if (isMarvelWork()) return orderHQBoxes(pts, 0.92);
+            // HQ ocidental / brasileira genérica.
             return orderHQBoxes(pts, 1);
         }
 
@@ -1395,7 +1409,17 @@
 
         async function run(mode, say, preview, opts = {}) {
             pendingConfirm = null;
-            lastAnalysis = { mode, confidence: 0, stability: 0, count: 0, learned: false, ocr: null, reason: 'análise ainda não concluída' };
+            // Marvel nunca usa ordem de mangá: corrige o modo antes de analisar.
+            if (mode === 'manga' && isMarvelWork()) {
+                mode = 'hq';
+                if (!preview) say('🦸 HQ Marvel detectada — usando ordem ocidental (esquerda→direita)');
+            }
+            if (mode === 'hq' && isMarvelWork() && !opts._marvelNoted && !preview) {
+                const info = marvelInfo();
+                if (info) say('🦸 Arrumando como ' + info.label + ' (Marvel · E→D)');
+                opts = { ...opts, _marvelNoted: true };
+            }
+            lastAnalysis = { mode, confidence: 0, stability: 0, count: 0, learned: false, ocr: null, reason: 'análise ainda não concluída', marvel: isMarvelWork() };
             if (mode === 'tmj' && !isTMJWork()) {
                 say('⚠ O modo Turma da Mônica Jovem só funciona dentro dessa obra');
                 return false;
@@ -1645,9 +1669,31 @@
             tog.textContent = '⇄';
             tog.title = 'Trocar entre HQ (← →) e Mangá (→ ←)';
             const say = t => { msg.textContent = t; setStatus(t); };
-            const paint = () => { btn.textContent = cfg.manga ? '↔ Auto Mangá (→ ←)' : '↔ Auto HQ (← →)'; btn.style.background = cfg.manga ? '#e8573f' : '#ff69b4'; };
+            const paint = () => {
+                const marvel = isMarvelWork();
+                if (marvel) {
+                    const info = marvelInfo();
+                    btn.textContent = '↔ Auto Marvel (← →)' + (info ? ' · ' + info.label : '');
+                    btn.style.background = '#e23636'; // vermelho Marvel
+                    btn.title = 'HQ Marvel: ordem ocidental esquerda→direita, cima→baixo';
+                } else {
+                    btn.textContent = cfg.manga ? '↔ Auto Mangá (→ ←)' : '↔ Auto HQ (← →)';
+                    btn.style.background = cfg.manga ? '#e8573f' : '#ff69b4';
+                    btn.title = cfg.manga ? 'Mangá: direita→esquerda' : 'HQ: esquerda→direita';
+                }
+            };
             paint();
-            tog.onclick = e => { e.preventDefault(); cfg.manga = !cfg.manga; lastMode = cfg.manga ? 'manga' : 'hq'; saveCfg(); workSave(); paint(); refreshPanel(); };
+            tog.onclick = e => {
+                e.preventDefault();
+                if (isMarvelWork()) {
+                    // Em Marvel, o toggle não deve ir para mangá; só confirma HQ.
+                    cfg.manga = false; cfg.vert = false; lastMode = 'hq';
+                    saveCfg(); workSave(); paint(); refreshPanel();
+                    say('🦸 Marvel permanece em HQ (esquerda→direita)');
+                    return;
+                }
+                cfg.manga = !cfg.manga; lastMode = cfg.manga ? 'manga' : 'hq'; saveCfg(); workSave(); paint(); refreshPanel();
+            };
             const mk = (label, title) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.title = title; b.style.cssText = css + 'flex:1;background:rgba(255,255,255,.14);'; return b; };
             const prev = mk('👁 Prévia', 'Mostra a nova ordem sem mover nada');
             const und = mk('↶ Desfazer', 'Volta à ordem de antes do último Auto');
@@ -1677,9 +1723,19 @@
                 paint();
                 if (tmjBtn) tmjBtn.textContent = '↔ Auto Turma da Mônica Jovem';
             };
-            const mode = () => cfg.manga ? 'manga' : 'hq';
+            const mode = () => preferredBubbleMode() === 'tmj' ? (cfg.manga ? 'manga' : 'hq') : preferredBubbleMode();
             let lastMode = mode();
-            btn.onclick = e => { e.preventDefault(); lastMode = mode(); job(() => { btn.textContent = '⏳ Arrumando…'; return run(lastMode, say, false, { manual: true }); }); };
+            btn.onclick = e => {
+                e.preventDefault();
+                lastMode = preferredBubbleMode() === 'tmj' ? 'hq' : preferredBubbleMode();
+                // TMJ tem botão próprio; o botão principal em Marvel/HQ/Mangá:
+                if (isMarvelWork()) lastMode = 'hq';
+                else lastMode = cfg.manga ? 'manga' : 'hq';
+                job(() => {
+                    btn.textContent = isMarvelWork() ? '⏳ Arrumando Marvel…' : '⏳ Arrumando…';
+                    return run(lastMode, say, false, { manual: true });
+                });
+            };
             if (tmjBtn) tmjBtn.onclick = e => {
                 e.preventDefault();
                 lastMode = 'tmj';
@@ -1735,7 +1791,7 @@
         }
         const halt = () => { if (working) stopAsked = true; };
 
-        return { start, findModal, getTiles, arrange, isTMJWork, tmjMode, cycleTMJMode, rememberCurrentOrder, lastAnalysis: () => ({ ...lastAnalysis }), halt, get isOpen() { return isOpen; } };
+        return { start, findModal, getTiles, arrange, isTMJWork, isMarvelWork, marvelInfo, preferredBubbleMode, tmjMode, cycleTMJMode, rememberCurrentOrder, lastAnalysis: () => ({ ...lastAnalysis }), halt, get isOpen() { return isOpen; } };
     })();
 
     /* ================================================================== *
@@ -1937,8 +1993,7 @@
         const modalBtn = (m, rx) => $$('button', m).find(b => rx.test(txt(b)));
         async function closeModal(rx) {
             const m = BubbleSorter.findModal();
-            if (!m) return;
-            const b = modalBtn(m, rx);
+            if (!m) return;            const b = modalBtn(m, rx);
             if (!b) throw new Error('não achei o botão para fechar as bolhas');
             b.click();
             if (!await waitFor(() => !BubbleSorter.findModal(), 8000)) throw new Error('a tela das bolhas não fechou');
@@ -1978,7 +2033,10 @@
                 throw new Error('o Zoom abriu, mas os balões da página ' + page + ' não carregaram mesmo após reescaneamento; não avancei');
             }
             check();
-            const orderMode = tmjForChapter ? 'tmj' : (cfg.manga ? 'manga' : 'hq');
+            // Marvel força HQ ocidental mesmo se a preferência global estiver em mangá.
+            const marvelChapter = !tmjForChapter && (typeof MarvelDB !== 'undefined' && MarvelDB.isMarvel && MarvelDB.isMarvel());
+            const orderMode = tmjForChapter ? 'tmj' : (marvelChapter ? 'hq' : (cfg.manga ? 'manga' : 'hq'));
+            if (marvelChapter && cfg.manga) { cfg.manga = false; cfg.vert = false; try { saveCfg(); workSave(); } catch (e) { } }
             let ok = await BubbleSorter.arrange(orderMode, m => say('Pág ' + page + ': ' + m));
             let analysis = BubbleSorter.lastAnalysis();
             if (!ok && orderMode === 'tmj' && !['ordem geométrica ambígua', 'caixas geométricas inválidas'].includes(analysis.reason)) {
@@ -1996,7 +2054,8 @@
             if (!ok) { await closeModal(/^cancelar$/i); return 'falhou'; }
             if (tmjForChapter && cfg.tmjReviewAmbiguous !== false && analysis.confidence < 0.82 && !analysis.learned) {
                 await closeModal(/^cancelar$/i); return 'falhou';
-            }            await closeModal(/^salvar$/i);
+            }
+            await closeModal(/^salvar$/i);
             const savedState = await waitFor(() => {
                 const c = counter();
                 return !BubbleSorter.findModal() && location.pathname.startsWith('/ler/') && c && c.p === page ? c : null;
@@ -2933,8 +2992,7 @@
         for (const x of t.split(/(?<=[.!?…。！？])\s*/)) {
             if (!x) continue;
             if (cur && (cur + ' ' + x).length > 200) { out.push(cur); cur = x; }
-            else cur = cur ? cur + ' ' + x : x;
-        }
+            else cur = cur ? cur + ' ' + x : x;        }
         if (cur) out.push(cur);
         return out;
     }
@@ -2995,7 +3053,8 @@
         OCR.promise = (async () => {
             if (typeof Tesseract === 'undefined') throw new Error('Tesseract não carregou (precisa da extensão).');
             setStatus('⏳ Carregando OCR…');
-            const base = ocrBase();            const opts = { logger: () => { }, errorHandler: e => console.warn('[Ink-OCR]', e) };
+            const base = ocrBase();
+            const opts = { logger: () => { }, errorHandler: e => console.warn('[Ink-OCR]', e) };
             if (base) { opts.workerPath = base + '/worker.min.js'; opts.corePath = base; opts.langPath = base; opts.gzip = true; }
             const w = await Tesseract.createWorker(lang, 1, opts);
             await w.setParameters({ tessedit_pageseg_mode: '11', preserve_interword_spaces: '1', user_defined_dpi: '300' });
@@ -3574,6 +3633,116 @@
         setMode(m);
     }
 
+
+    /* ================================================================== *
+     *  BANCO LOCAL DE HQs DA MARVEL
+     *  Detecta obras Marvel pelo título/caminho e sugere leitura ocidental
+     *  (esquerda→direita). Não baixa nada da internet; só padrões locais.
+     * ================================================================== */
+    const MarvelDB = (() => {
+        // aliases em PT-BR e EN (sem acento, minúsculas após normTitle)
+        const SERIES = [
+            { id: 'spider-man', label: 'Homem-Aranha', aliases: ['homem aranha', 'spider man', 'spiderman', 'amazing spider man', 'ultimate spider man', 'miles morales', 'spider gwen', 'ghost spider', 'venom', 'carnage', 'simbionte'] },
+            { id: 'avengers', label: 'Vingadores', aliases: ['vingadores', 'avengers', 'os vingadores', 'new avengers', 'secret avengers', 'young avengers', 'dark avengers'] },
+            { id: 'x-men', label: 'X-Men', aliases: ['x men', 'xmen', 'x force', 'x factor', 'new mutants', 'novos mutantes', 'wolverine', 'logan', 'jean grey', 'ciclope', 'storm', 'tempestade', 'magneto', 'deadpool', 'cable', 'gambit', 'rogue', 'vampira', 'nightcrawler'] },
+            { id: 'iron-man', label: 'Homem de Ferro', aliases: ['homem de ferro', 'iron man', 'tony stark', 'war machine', 'maquina de combate'] },
+            { id: 'captain-america', label: 'Capitão América', aliases: ['capitao america', 'captain america', 'steve rogers', 'sam wilson', 'falcao', 'falcon', 'winter soldier', 'soldado invernal', 'bucky barnes'] },
+            { id: 'thor', label: 'Thor', aliases: ['thor', 'odinson', 'jane foster', 'asgard', 'loki'] },
+            { id: 'hulk', label: 'Hulk', aliases: ['hulk', 'bruce banner', 'she hulk', 'mulher hulk', 'immortal hulk'] },
+            { id: 'doctor-strange', label: 'Doutor Estranho', aliases: ['doutor estranho', 'doctor strange', 'dr strange', 'sorcerer supreme', 'feiticeiro supremo', 'wong'] },
+            { id: 'black-panther', label: 'Pantera Negra', aliases: ['pantera negra', 'black panther', 'tchalla', 'wakanda', 'shuri'] },
+            { id: 'guardians', label: 'Guardiões da Galáxia', aliases: ['guardioes da galaxia', 'guardians of the galaxy', 'star lord', 'senhor das estrelas', 'gamora', 'drax', 'rocket raccoon', 'groot', 'nebula'] },
+            { id: 'daredevil', label: 'Demolidor', aliases: ['demolidor', 'daredevil', 'matt murdock', 'elektra', 'punisher', 'justiceiro', 'jessica jones', 'luke cage', 'iron fist', 'punho de ferro', 'defenders', 'defensores'] },
+            { id: 'fantastic-four', label: 'Quarteto Fantástico', aliases: ['quarteto fantastico', 'fantastic four', 'reed richards', 'sue storm', 'johnny storm', 'ben grimm', 'coisa', 'the thing', 'sr fantastico', 'tocha humana', 'mulher invisivel'] },
+            { id: 'captain-marvel', label: 'Capitã Marvel', aliases: ['capita marvel', 'captain marvel', 'carol danvers', 'ms marvel', 'kamala khan', 'monica rambeau'] },
+            { id: 'ant-man', label: 'Homem-Formiga', aliases: ['homem formiga', 'ant man', 'scott lang', 'hank pym', 'vespa', 'wasp', 'hope van dyne'] },
+            { id: 'scarlet-witch', label: 'Feiticeira Escarlate', aliases: ['feiticeira escarlate', 'scarlet witch', 'wanda maximoff', 'visao', 'vision', 'quicksilver', 'mercurio'] },
+            { id: 'black-widow', label: 'Viúva Negra', aliases: ['viuva negra', 'black widow', 'natasha romanoff', 'yelena belova', 'hawkeye', 'gaviao arqueiro', 'clint barton', 'kate bishop'] },
+            { id: 'moon-knight', label: 'Cavaleiro da Lua', aliases: ['cavaleiro da lua', 'moon knight', 'marc spector', 'steven grant'] },
+            { id: 'blade', label: 'Blade', aliases: ['blade', 'cacador de vampiros', 'morbius'] },
+            { id: 'ghost-rider', label: 'Motoqueiro Fantasma', aliases: ['motoqueiro fantasma', 'ghost rider', 'johnny blaze', 'robbie reyes'] },
+            { id: 'silver-surfer', label: 'Surfista Prateado', aliases: ['surfista prateado', 'silver surfer', 'galactus', 'thanos', 'eternals', 'eternos'] },
+            { id: 'secret-wars', label: 'Guerras Secretas', aliases: [
+                'guerras secretas', 'guerra secreta', 'secret wars', 'secret war',
+                'guerras secretas 2015', 'secret wars 2015', 'secret wars 1984', 'guerras secretas 1984',
+                'battleworld', 'mundo de batalha', 'mundo batalha',
+                'beyonder', 'doutor destroi', 'doctor doom', 'god emperor doom',
+                'time runs out', 'o tempo esgota', 'incursion', 'incursoes',
+                'house of m', 'casa de m', 'dinastia m',
+                'civil war', 'guerra civil', 'guerra civil marvel',
+                'infinity gauntlet', 'joias do infinito', 'manopla do infinito', 'infinity war', 'guerra infinita',
+                'aniquilacao', 'annihilation', 'annihilation conquest',
+                'age of apocalypse', 'era do apocalipse', 'dias de um futuro esquecido', 'days of future past',
+                'dark phoenix', 'fenix negra', 'fenix sombria',
+                'king in black', 'rei em preto', 'empyre', 'empire',
+                'absolute carnage', 'carnificina absoluta', 'spider verse', 'aranhaverso', 'spidergeddon'
+            ] },
+            { id: 'marvel-geral', label: 'Marvel', aliases: ['marvel', 'marvel comics', 'universo marvel', 'terra 616', 'earth 616', 'mcu', 'what if'] }
+        ];
+        const compiled = SERIES.map(s => ({
+            id: s.id,
+            label: s.label,
+            rx: new RegExp('\\b(?:' + s.aliases.map(a => a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '[\\s_-]+')).join('|') + ')\\b', 'i')
+        }));
+
+        function norm(value) {
+            let v = String(value || '');
+            try { v = decodeURIComponent(v); } catch (e) { }
+            return v.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+                .replace(/[-_./]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+        }
+
+        function gatherText() {
+            const parts = [location.pathname, document.title || ''];
+            try { parts.push(sessionStorage.getItem('ink_work_title') || ''); } catch (e) { }
+            try { parts.push(sessionStorage.getItem('ink_work') || ''); } catch (e) { }
+            if (location.pathname.startsWith('/ler/')) {
+                for (const el of $$('h1,h2,[data-title]').slice(0, 8)) {
+                    if (!el || el.closest('#ink-panel,#ink-news,nav,footer,aside')) continue;
+                    const t = txt(el);
+                    if (t && t.length <= 120) parts.push(t);
+                }
+            }
+            return norm(parts.join(' | '));
+        }
+
+        let cacheKey = '', cacheAt = 0, cacheHit = null;
+        function match(force = false) {
+            const blob = gatherText();
+            const now = Date.now();
+            if (!force && blob === cacheKey && now - cacheAt < 1200) return cacheHit;
+            cacheKey = blob; cacheAt = now;
+            // Ordem: séries específicas antes do "marvel" genérico
+            for (const s of compiled) {
+                if (s.rx.test(blob)) {
+                    cacheHit = { id: s.id, label: s.label, publisher: 'Marvel' };
+                    return cacheHit;
+                }
+            }
+            cacheHit = null;
+            return null;
+        }
+
+        function isMarvel() { return !!match(); }
+
+        function info() {
+            const m = match();
+            if (!m) return 'Nenhuma HQ da Marvel reconhecida nesta página.';
+            return 'HQ Marvel detectada: ' + m.label + ' (leitura ocidental sugerida: esquerda → direita).';
+        }
+
+        function list(q) {
+            const n = norm(q || '');
+            const rows = n
+                ? SERIES.filter(s => norm(s.label + ' ' + s.aliases.join(' ')).includes(n) || s.id.includes(n))
+                : SERIES.filter(s => s.id !== 'marvel-geral');
+            return rows.slice(0, 40).map(s => s.label + ' — ' + s.aliases.slice(0, 4).join(', '));
+        }
+
+        return { match, isMarvel, info, list, SERIES };
+    })();
+    try { window.__inkMarvel = MarvelDB; } catch (e) { }
+
     /* ---- Por obra ---- */
     const WORK = { path: '', key: '' };
     function applyWork(k) {
@@ -3591,9 +3760,11 @@
         let blob = location.pathname + ' ';
         try { blob += (sessionStorage.getItem('ink_work_title') || '') + ' '; } catch (e) { }
         blob += (document.title || '');
+        const marvel = MarvelDB.match();
         return {
-            manga: RX_MANGA.test(blob),
-            vert: RX_VERT.test(blob)
+            manga: !marvel && RX_MANGA.test(blob),
+            vert: !marvel && RX_VERT.test(blob),
+            marvel: marvel
         };
     }
     function workTick() {
@@ -3623,9 +3794,18 @@
             // se ainda não há preferência salva desta obra, tenta detectar
             if (cfg.perWork && k && !cfg.works[k]) {
                 const d = detectWorkKind();
-                if (d.vert) { cfg.vert = true; cfg.manga = true; }
-                else if (d.manga) { cfg.manga = true; cfg.vert = false; }
-                if (d.manga || d.vert) { workSave(); refreshPanel(); setStatus(d.vert ? '↕ Webtoon/manhwa detectado' : '📖 Mangá detectado'); }
+                if (d.marvel) {
+                    cfg.manga = false; cfg.vert = false;
+                    workSave(); refreshPanel();
+                    setStatus('🦸 Marvel: ' + d.marvel.label + ' · HQ (esquerda→direita)');
+                } else if (d.vert) { cfg.vert = true; cfg.manga = true; workSave(); refreshPanel(); setStatus('↕ Webtoon/manhwa detectado'); }
+                else if (d.manga) { cfg.manga = true; cfg.vert = false; workSave(); refreshPanel(); setStatus('📖 Mangá detectado'); }
+            } else if (k && location.pathname.startsWith('/ler/')) {
+                // Só avisa se reconhecer Marvel e a direção atual estiver em mangá por engano.
+                const m = MarvelDB.match();
+                if (m && cfg.manga && !cfg.vert) {
+                    // não força se o usuário já salvou preferência manga nesta obra
+                }
             }
         }
     }
@@ -3811,8 +3991,7 @@
         };
     }
     function diagPaint() {
-        const box = $('ink-diag'); if (!box) return;
-        const d = diagSnapshot();
+        const box = $('ink-diag'); if (!box) return;        const d = diagSnapshot();
         const hist = d.methodHistory && d.methodHistory.length ? d.methodHistory.join(' → ') : '—';
         const lines = [
             `${d.running ? '▶ Leitura ativa' : '⏸ Leitura parada'} · ${d.mode}${d.prepOn ? ' · Preparo ativo' : ''}`,
@@ -3994,7 +4173,8 @@
         if (typeof t !== 'string' || t.length < 20000) return false;
         if (!t.trimEnd().endsWith('/*' + 'INK_EOF' + '*/')) return false;
         try { new Function(t); } catch (e) { if (e instanceof SyntaxError) return false; }   // CSP pode bloquear Function: aí só vale o marcador
-        return true;    }
+        return true;
+    }
     async function checkUpdate(manual) {
         try {
             if (manual) setStatus('🔄 Verificando atualização…');
@@ -4054,6 +4234,9 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.52.48", "d": "2026-12-10", "t": ["Ordenador de bolhas aprende HQs da Marvel: força ordem ocidental (E→D)", "Botão Auto Marvel no organizador quando a obra é reconhecida", "Preparo de capítulo não usa ordem de mangá em páginas Marvel", "Grade de balões Marvel com agrupamento um pouco mais rígido"] },
+        { "v": "4.52.47", "d": "2026-12-10", "t": ["Banco Marvel: Guerras Secretas / Secret Wars e eventos (Guerra Civil, Infinity, Aranhaverso, Casa de M, etc.)"] },
+        { "v": "4.52.46", "d": "2026-12-10", "t": ["Banco local de HQs da Marvel (séries e aliases PT/EN)", "Detecta Marvel no título/caminho e sugere leitura ocidental (esquerda→direita)", "Comandos locais: marvel e lista marvel na Cltizinha"] },
         { "v": "4.52.45", "d": "2026-12-10", "t": ["Modo bolha: arraste mais confiável (mira na miniatura, sobressinal progressivo e mais tentativas)", "Reordenação evita trabalho desnecessário e recupera melhor quando um arraste pula posições", "Detecção de balões empilhados e de colunas de HQ um pouco mais sensível", "Feedback de confiança (%) ao concluir Auto HQ / Mangá / TMJ"] },
         { "v": "4.52.44", "d": "2026-12-10", "t": ["Auto HQ: nova separação de faixas e quadros pelo centro dos balões, tolerando balões sobrepostos ou em alturas próximas", "Restaura a proteção de ambiguidade e mostra o botão Aplicar esta ordem quando houver dúvida", "O preparo automático não salva sozinho páginas de HQ em que a ordem depende de deduzir quadros", "Corrige o chat da Cltizinha, que não exibia respostas nem os diagnósticos"] },
         { "v": "4.52.37", "d": "2026-12-10", "t": ["Verificação de atualização não trava quando o manifesto e o arquivo completo chegam com versões diferentes por cache; usa a versão do script íntegro como referência"] },
@@ -4807,8 +4990,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
      *    limites contra dados ruins e aprendizado exagerado.
      *  • Mede a própria precisão: prevê o resultado ANTES de cada sessão e
      *    compara com o que aconteceu (avaliação honesta, sem dados de treino).
-     *  • Detecta problemas por estatística, investiga causas, sugere ajustes
-     *    de configuração, testa-os SEM mexer na leitura (simulação na rede +
+     *  • Detecta problemas por estatística, investiga causas, sugere ajustes     *    de configuração, testa-os SEM mexer na leitura (simulação na rede +
      *    histórico real) e só aplica com o botão "Autorizar atualização".
      *  • Não altera código nem publica. Só envia à IA a mensagem digitada explicitamente pelo usuário.
      * ================================================================== */
@@ -4993,7 +5175,8 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             if (same >= 0) { B.mem.splice(same, 1); log('Avaliação repetida: substituí a anterior em vez de contar duas vezes.'); }
             remember(s); train(s);
             log(`Você avaliou ${ctxKey(s.ctx)} como ${target ? '👍 funcionou' : '👎 não funcionou'}. Treinei a rede (peso 2).`);
-            analyze(true); save(); paint();        };
+            analyze(true); save(); paint();
+        };
 
         /* ---------- precisão ---------- */
         const accuracy = () => {
@@ -5316,7 +5499,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             if (/^clt$/.test(q)) { cltCodeMode = true; return '💻 Modo código da Cltizinha ativado. Envie sua tarefa ou trecho de código. Vou priorizar análise e correções, sem publicar alterações.'; }
             if (/^clt\s+(sair|off|desativar)$/.test(q)) { cltCodeMode = false; return 'Modo código desativado. Voltei ao modo normal.'; }
             if (/^(ajuda|help|comandos|\?)$/.test(q))
-                return 'Comandos locais: ajuda · status · analisar · ordem HQ · relatorio · versao · CLT (ativar modo código) · CLT sair. “ordem HQ” mostra experiências confirmadas do Auto HQ. No modo código, perguntas seguintes priorizam análise, correção e explicação do código; não publicam alterações.';
+                return 'Comandos locais: ajuda · status · analisar · ordem HQ · marvel · lista marvel · relatorio · versao · CLT (ativar modo código) · CLT sair. “marvel” identifica a HQ Marvel da página; “lista marvel homem-aranha” busca no banco local.';
             if (/^(status|como esta|situacao)$/.test(q)) {
                 const st = window.__inkState || {};
                 return 'Ink ' + VERSION + ' · leitura automática: ' + (st.running ? 'em execução' : 'parada') +
@@ -5338,6 +5521,21 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
                 return 'Preparei o relatório e tentei copiá-lo para a área de transferência. Nenhum dado foi enviado.';
             }
             if (/^(versao|versao atual)$/.test(q)) return 'Você está usando o Ink ' + VERSION + '.';
+            if (/^(marvel|hq marvel|banco marvel)$/.test(q)) {
+                const m = MarvelDB.match(true);
+                return m
+                    ? ('🦸 ' + MarvelDB.info() + '\nSérie reconhecida: ' + m.label + ' (id: ' + m.id + ').')
+                    : 'Nenhuma HQ da Marvel reconhecida nesta página. O banco local cobre Vingadores, X-Men, Homem-Aranha, Demolidor e outras séries clássicas.';
+            }
+            {
+                const listM = /^(?:lista\s+marvel|marvel\s+lista|buscar\s+marvel)\s*(.*)$/.exec(q);
+                if (listM) {
+                    const rows = MarvelDB.list(listM[1] || '');
+                    return rows.length
+                        ? ('📚 Banco Marvel (' + rows.length + '):\n• ' + rows.join('\n• '))
+                        : 'Nenhuma série encontrada com esse filtro no banco local.';
+                }
+            }
             return 'Não reconheci esse comando. Digite "ajuda" para ver os comandos disponíveis.';
         };
         return { learn, reset, paint, begin, ev, end, mission, command, neuralReport, isCodeMode: () => cltCodeMode, scan: () => { analyze(false); paint(); setStatus(`🔎 Cltizinha analisou ${autoMem().length} leitura(s): ${problems.length} problema(s) recorrente(s).`); }, report };
@@ -5791,8 +5989,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             if (samples.length >= 32 && size < MAX_HIDDEN) {
                 const meanError = samples.reduce((sum, sample) => {
                     const x = sample.features.map(v => clamp(v, 0, 1));
-                    return sum + Math.abs(forward(m, x).y - (sample.target ? 1 : 0));
-                }, 0) / samples.length;
+                    return sum + Math.abs(forward(m, x).y - (sample.target ? 1 : 0));                }, 0) / samples.length;
                 if (meanError > 0.28) m = expandModel(m);
             }
             data.model = m;
@@ -5992,7 +6189,8 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
         u.innerHTML = `
 <div class="ia-head" id="ink-head">
   <div class="ia-title" id="ink-title">Ink ${VERSION}</div>
-  <button class="ia-ib" id="ink-news-btn" title="Novidades">🆕<i class="ia-dot" id="ink-news-dot" hidden></i></button>  <button class="ia-ib" id="ink-upd-chk" title="Verificar atualização">🔄</button>
+  <button class="ia-ib" id="ink-news-btn" title="Novidades">🆕<i class="ia-dot" id="ink-news-dot" hidden></i></button>
+  <button class="ia-ib" id="ink-upd-chk" title="Verificar atualização">🔄</button>
   <button class="ia-ib" id="ink-mini-go" title="Ler">${ICO.play}</button>
   <button class="ia-ib" id="ink-min" title="minimizar">${ICO.min}</button>
 </div>
@@ -6790,8 +6988,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                         if (cltThoughtStatus) cltThoughtStatus.textContent = '✓ Plano preparado e salvo. Nenhum código foi alterado ou publicado.';
                     } catch (e) {
                         approve.disabled = false;
-                        approve.textContent = item.status === 'aprovado' ? '🧠 Tentar desenvolver' : '✓ Aprovar e desenvolver';
-                        if (cltThoughtStatus) cltThoughtStatus.textContent = '⚠ Não foi possível desenvolver: ' + String(e.message || e);
+                        approve.textContent = item.status === 'aprovado' ? '🧠 Tentar desenvolver' : '✓ Aprovar e desenvolver';                        if (cltThoughtStatus) cltThoughtStatus.textContent = '⚠ Não foi possível desenvolver: ' + String(e.message || e);
                     }
                 });
                 controls.appendChild(approve);
@@ -6991,7 +7188,8 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                 await cltThoughtLoad();
             } catch (e) {
                 if (cltThoughtStatus) cltThoughtStatus.textContent = '⚠ Não consegui guardar o pensamento: ' + String(e.message || e);
-                logErr('cltizinha.thoughts.save', e);            } finally {
+                logErr('cltizinha.thoughts.save', e);
+            } finally {
                 cltThoughtSave.disabled = false;
             }
         };
@@ -7789,8 +7987,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         sel.onchange = e => {
             cfg.ocrLang = e.target.value; cfg.vname = ''; saveCfg(); fillVoices(); refreshPanel();
             if (cfg.voice) ocrWorker().catch(x => setStatus('⚠ OCR: ' + (x.message || x)));
-        };
-        $('ink-cp').onclick = copyCantada;
+        };        $('ink-cp').onclick = copyCantada;
         $('ink-sharep').onclick = () => shareText(TICK.cur || '');
         $('ink-bk-ex').onclick = backupExport;
         $('ink-bk-im').onclick = backupImport;
@@ -7990,7 +8187,8 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         "Não sei sua composição corporal, mas chutaria lítio, neodímio, oxigênio e carbono. Sabe por quê? Porque você é Li-Nd-O-NA.",
         "Nosso amor é de outro mundo, porque mesmo fora da gravidade da Terra, eu ainda ficaria caidinho por você.",
         "Gata, entre Star Wars e Star Trek, eu queria mesmo era star com você.",
-        "Se você fosse um algoritmo, seria o mais eficiente em roubar meu coração",        "Gata, você é a senha do meu wi-fi, porque, sempre que te vejo, minha conexão fica mais forte.",
+        "Se você fosse um algoritmo, seria o mais eficiente em roubar meu coração",
+        "Gata, você é a senha do meu wi-fi, porque, sempre que te vejo, minha conexão fica mais forte.",
         "Você não é o Google, mas tem tudo o que eu procuro, sua linda!",
         "Desculpa, não te ouvi. Ah, você não falou nada? E não quer começar a falar comigo agora?",
         "Sempre fui bom em língua portuguesa, mas depois que te conheci notei que o dicionário ainda não tem uma palavra que defina com exatidão a tua perfeição.",
