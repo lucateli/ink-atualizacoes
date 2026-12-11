@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      4.52.49
+// @version      4.52.50
 // @description  Leitor automático, OCR, TTS, música, ordenador de capítulos, auto-arrumar bolhas, timer de sono, estatísticas e mais
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '4.52.49';
+    window.__inkState.version = '4.52.50';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -180,7 +180,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '4.52.49';
+    const VERSION = '4.52.50';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -996,8 +996,9 @@
         // Prioridade: TMJ explícito > Marvel (HQ) > preferência manga/HQ do usuário
         function preferredBubbleMode() {
             if (isTMJWork()) return 'tmj';
-            if (isMarvelWork()) return 'hq';
-            return cfg.manga ? 'manga' : 'hq';        }
+            if (isMarvelWork()) return 'marvel';
+            return cfg.manga ? 'manga' : 'hq';
+        }
 
         function tileIdentity(el) {
             for (const attr of ['data-bubble-id', 'data-id', 'data-key', 'id']) {
@@ -1062,7 +1063,10 @@
                         const centerGap = Math.abs(centerY(other) - cy);
                         strongestOverlap = Math.max(strongestOverlap, vRatio);
                         // Mesmo eixo horizontal e centros afastados: são balões empilhados.
-                        if (xRatio >= 0.56 && centerGap > Math.max(medianH * 0.48 * tuning, Math.min(height(other), height(it)) * 0.34 * tuning)) {
+                        // Empilhados: forte sobreposição horizontal + centros verticalmente separados.
+                        // Limiar um pouco mais sensível em páginas com muitos balões altos.
+                        const stackGap = Math.max(medianH * 0.42 * tuning, Math.min(height(other), height(it)) * 0.30 * tuning);
+                        if (xRatio >= 0.52 && centerGap > stackGap) {
                             stacked = true;
                         }
                     }
@@ -1220,11 +1224,114 @@
             return orderTMJBoxes(pts, tuning, -1);
         }
 
+        // Marvel / HQ americana: leitura ocidental estrita.
+        // 1) Faixas de cima para baixo (corredor horizontal vazio ou centros alinhados).
+        // 2) Dentro da faixa: esquerda → direita.
+        // 3) Balões empilhados no mesmo eixo vertical (mesma coluna): cima → baixo.
+        // 4) Grids densos (muitos balões pequenos) usam corte por coluna mais cedo.
+        function orderMarvelBoxes(pts, tuning = 1, info = null) {
+            if (pts.length <= 1) return pts.map(p => p.el);
+            const eps = 1e-6;
+            const median = values => {
+                const a = values.slice().sort((x, y) => x - y);
+                return a[Math.floor(a.length / 2)] || eps;
+            };
+            const h = p => Math.max(eps, p.bx.b - p.bx.t);
+            const w = p => Math.max(eps, p.bx.r - p.bx.l);
+            const cx = p => (p.bx.l + p.bx.r) / 2;
+            const cy = p => (p.bx.t + p.bx.b) / 2;
+            const vOverlap = (a, b) => Math.max(0, Math.min(a.bx.b, b.bx.b) - Math.max(a.bx.t, b.bx.t));
+            const xOverlap = (a, b) => Math.max(0, Math.min(a.bx.r, b.bx.r) - Math.max(a.bx.l, b.bx.l));
+            const fraction = pts.every(p => Math.abs(p.bx.l) <= 2 && Math.abs(p.bx.r) <= 2);
+            const medH = median(pts.map(h));
+            const medW = median(pts.map(w));
+            const dense = pts.length >= 8;
+
+            // Empilhados na mesma coluna: forte alinhamento horizontal + centros separados na vertical.
+            const isStacked = (a, b) => {
+                const xRatio = xOverlap(a, b) / Math.min(w(a), w(b));
+                const centerGap = Math.abs(cy(a) - cy(b));
+                const sameColumn = Math.abs(cx(a) - cx(b)) <= Math.max(medW * 0.45 * tuning, Math.min(w(a), w(b)) * 0.55);
+                return (xRatio >= 0.45 || sameColumn) && centerGap > Math.max(medH * 0.28 * tuning, Math.min(h(a), h(b)) * 0.22);
+            };
+
+            // Agrupa em faixas de leitura (rows), respeitando empilhados.
+            const byTop = pts.slice().sort((a, b) => a.bx.t - b.bx.t || a.bx.l - b.bx.l);
+            const rows = [];
+            for (const it of byTop) {
+                let best = null, bestScore = Infinity;
+                for (const row of rows) {
+                    let stacked = false, strongest = 0;
+                    for (const other of row.items) {
+                        if (isStacked(other, it)) { stacked = true; break; }
+                        strongest = Math.max(strongest, vOverlap(other, it) / Math.min(h(other), h(it)));
+                    }
+                    if (stacked) continue;
+                    const centerGap = Math.abs(cy(it) - row.cy);
+                    const sameBand = strongest >= 0.22 || centerGap <= medH * (dense ? 0.48 : 0.55) * tuning;
+                    if (!sameBand) continue;
+                    const score = centerGap / medH + (1 - Math.min(1, strongest)) * 0.12;
+                    if (score < bestScore) { best = row; bestScore = score; }
+                }
+                if (best) {
+                    const n = best.items.length;
+                    best.items.push(it);
+                    best.cy = (best.cy * n + cy(it)) / (n + 1);
+                    best.t = Math.min(best.t, it.bx.t);
+                    best.b = Math.max(best.b, it.bx.b);
+                } else {
+                    rows.push({ cy: cy(it), t: it.bx.t, b: it.bx.b, items: [it] });
+                }
+            }
+            rows.sort((a, b) => a.t - b.t || a.cy - b.cy);
+
+            // Dentro de cada faixa: E→D; empilhados na mesma coluna sobem na ordem vertical.
+            const sortRow = items => {
+                // Primeiro identifica colunas empilhadas.
+                const cols = [];
+                const ordered = items.slice().sort((a, b) => cx(a) - cx(b) || a.bx.t - b.bx.t);
+                for (const it of ordered) {
+                    let col = cols.find(c => c.some(o => isStacked(o, it) || Math.abs(cx(o) - cx(it)) <= Math.max(medW * 0.4, Math.min(w(o), w(it)) * 0.5)));
+                    if (col) col.push(it); else cols.push([it]);
+                }
+                if (cols.some(c => c.length > 1) && info) info.columns = true;
+                cols.sort((a, b) => cx(a[0]) - cx(b[0]));
+                return cols.flatMap(col => col.slice().sort((a, b) => a.bx.t - b.bx.t || cx(a) - cx(b)));
+            };
+
+            // Em páginas densas, se uma faixa misturar dois blocos lado a lado bem separados, divide.
+            const refined = [];
+            for (const row of rows) {
+                if (row.items.length < 4 || !dense) {
+                    refined.push(row.items);
+                    continue;
+                }
+                const sorted = row.items.slice().sort((a, b) => cx(a) - cx(b));
+                let bestCut = null;
+                const minGap = (fraction ? 0.18 : Math.max(medW * 0.85, 0.2 * (Math.max(...sorted.map(cx)) - Math.min(...sorted.map(cx))))) * tuning;
+                for (let i = 2; i <= sorted.length - 2; i++) {
+                    const gap = cx(sorted[i]) - cx(sorted[i - 1]);
+                    if (gap < minGap || (bestCut && gap <= bestCut.gap)) continue;
+                    const left = sorted.slice(0, i), right = sorted.slice(i);
+                    const top = Math.max(Math.min(...left.map(p => p.bx.t)), Math.min(...right.map(p => p.bx.t)));
+                    const bottom = Math.min(Math.max(...left.map(p => p.bx.b)), Math.max(...right.map(p => p.bx.b)));
+                    if (bottom > top) bestCut = { gap, left, right };
+                }
+                if (bestCut) {
+                    if (info) info.columns = true;
+                    refined.push(bestCut.left, bestCut.right);
+                } else refined.push(row.items);
+            }
+
+            return refined.flatMap(sortRow).map(p => p.el);
+        }
+
         function orderBoxes(pts, mode) {
             if (mode === 'tmj') return orderTMJBoxes(pts, 1, 1);
             if (mode === 'manga') return orderMangaBoxes(pts, 1);
-            // HQ Marvel: grids de quadrinhos americanos — faixas um pouco mais rígidas.
-            if (isMarvelWork()) return orderHQBoxes(pts, 0.92);
+            if (mode === 'marvel' || (mode === 'hq' && isMarvelWork())) {
+                return orderMarvelBoxes(pts, 1);
+            }
             // HQ ocidental / brasileira genérica.
             return orderHQBoxes(pts, 1);
         }
@@ -1409,17 +1516,17 @@
 
         async function run(mode, say, preview, opts = {}) {
             pendingConfirm = null;
-            // Marvel nunca usa ordem de mangá: corrige o modo antes de analisar.
-            if (mode === 'manga' && isMarvelWork()) {
-                mode = 'hq';
-                if (!preview) say('🦸 HQ Marvel detectada — usando ordem ocidental (esquerda→direita)');
+            // Marvel nunca usa ordem de mangá: entra no modo dedicado de quadrinhos americanos.
+            if ((mode === 'manga' || mode === 'hq') && isMarvelWork()) {
+                if (mode === 'manga' && !preview) say('🦸 HQ Marvel detectada — usando ordem ocidental (esquerda→direita)');
+                mode = 'marvel';
             }
-            if (mode === 'hq' && isMarvelWork() && !opts._marvelNoted && !preview) {
+            if (mode === 'marvel' && !opts._marvelNoted && !preview) {
                 const info = marvelInfo();
-                if (info) say('🦸 Arrumando como ' + info.label + ' (Marvel · E→D)');
+                say(info ? ('🦸 Arrumando ' + info.label + ' com lógica de quadrinhos Marvel (E→D, C→B)') : '🦸 Arrumando com lógica de quadrinhos Marvel (E→D, C→B)');
                 opts = { ...opts, _marvelNoted: true };
             }
-            lastAnalysis = { mode, confidence: 0, stability: 0, count: 0, learned: false, ocr: null, reason: 'análise ainda não concluída', marvel: isMarvelWork() };
+            lastAnalysis = { mode, confidence: 0, stability: 0, count: 0, learned: false, ocr: null, reason: 'análise ainda não concluída', marvel: mode === 'marvel' || isMarvelWork() };
             if (mode === 'tmj' && !isTMJWork()) {
                 say('⚠ O modo Turma da Mônica Jovem só funciona dentro dessa obra');
                 return false;
@@ -1474,6 +1581,33 @@
                     say('⚠ A página de mangá permite mais de uma ordem geométrica. Não movi os balões; confira a prévia ou ajuste manualmente antes de salvar.');
                     return false;
                 }
+            } else if (mode === 'marvel') {
+                const valid = pts.every(p => p.bx && [p.bx.l, p.bx.t, p.bx.r, p.bx.b].every(Number.isFinite) && p.bx.r > p.bx.l && p.bx.b > p.bx.t);
+                const current = curOrder();
+                const alreadyCorrect = valid && current.length === sorted.length && current.every((el, i) => el === sorted[i]);
+                const tight = orderMarvelBoxes(pts, 0.88), loose = orderMarvelBoxes(pts, 1.12);
+                const match = other => other.reduce((n, el, i) => n + (sorted[i] === el ? 1 : 0), 0) / Math.max(1, sorted.length);
+                const stability = (match(tight) + match(loose)) / 2;
+                lastAnalysis = { mode: 'marvel', confidence: valid ? stability : 0, stability, count: tiles.length, learned: false, ocr: null, marvel: true,
+                    reason: !valid ? 'caixas geométricas inválidas' : stability < 0.80 ? 'ordem Marvel ambígua' : 'ordem Marvel estável' };
+                const confirmed = opts.confirmed && opts.confirmed.length === sorted.length &&
+                    opts.confirmed.every((el, i) => el === sorted[i]);
+                if ((!valid || stability < 0.80) && !preview && !confirmed && cfg.hqReviewAmbiguous !== false) {
+                    HQOrderLearning.record('ambiguous', { count: tiles.length });
+                    if (valid && opts.manual) {
+                        pendingConfirm = sorted.slice();
+                        showPreview(sorted, say, hqDiagnostic(pts, sorted));
+                        say('⚠ Ordem Marvel ambígua — nada foi movido. Confira a prévia; se estiver certa, toque em “Aplicar esta ordem”.');
+                    } else say('⚠ Ordem dos balões Marvel ambígua. Não salvei automaticamente; use Prévia e ajuste se precisar.');
+                    return false;
+                }
+                if (alreadyCorrect && !preview) {
+                    HQOrderLearning.record('already_correct', { count: tiles.length });
+                    const confPct = Math.round((lastAnalysis.stability || 0) * 100);
+                    const m = marvelInfo();
+                    say('✓ Já estava na ordem Marvel' + (m ? ' (' + m.label + ')' : '') + (confPct ? ' · confiança ' + confPct + '%' : '') + '. Confira antes de salvar.');
+                    return true;
+                }
             } else {
                 const valid = pts.every(p => p.bx && [p.bx.l, p.bx.t, p.bx.r, p.bx.b].every(Number.isFinite) && p.bx.r > p.bx.l && p.bx.b > p.bx.t);
                 // Coincidir com a ordem atual não prova que a leitura está certa: primeiro vem a proteção.
@@ -1513,7 +1647,7 @@
                     return true;
                 }
             }
-            const modeLabel = mode === 'manga' ? 'mangá' : mode === 'tmj' ? 'Turma da Mônica Jovem' : 'HQ';
+            const modeLabel = mode === 'manga' ? 'mangá' : mode === 'tmj' ? 'Turma da Mônica Jovem' : mode === 'marvel' ? 'Marvel' : 'HQ';
             let diagnostic = null;
             if (preview) {
                 // Diagnóstico temporário: coordenadas reais usadas pelo Auto HQ e ordem calculada.
@@ -1727,9 +1861,7 @@
             let lastMode = mode();
             btn.onclick = e => {
                 e.preventDefault();
-                lastMode = preferredBubbleMode() === 'tmj' ? 'hq' : preferredBubbleMode();
-                // TMJ tem botão próprio; o botão principal em Marvel/HQ/Mangá:
-                if (isMarvelWork()) lastMode = 'hq';
+                if (isMarvelWork()) lastMode = 'marvel';
                 else lastMode = cfg.manga ? 'manga' : 'hq';
                 job(() => {
                     btn.textContent = isMarvelWork() ? '⏳ Arrumando Marvel…' : '⏳ Arrumando…';
@@ -1746,14 +1878,14 @@
                 if (working) { say('⏳ Aguarde: o Ink ainda está arrumando as bolhas.'); return; }
                 if ($$('.ink-prev, .ink-hq-diagnostic').length) { clearPreview(); apply.hidden = true; pendingConfirm = null; say(''); return; }
                 // HQ/Mangá pode ter mudado fora desta barra; a prévia TMJ continua como antes.
-                if (lastMode !== 'tmj') lastMode = mode();
+                if (lastMode !== 'tmj') lastMode = isMarvelWork() ? 'marvel' : mode();
                 job(() => run(lastMode, say, true));
             };
             apply.onclick = e => {
                 e.preventDefault();
                 const confirmed = pendingConfirm;
                 if (!confirmed) { apply.hidden = true; return; }
-                job(() => run('hq', say, false, { manual: true, confirmed }));
+                job(() => run(isMarvelWork() ? 'marvel' : 'hq', say, false, { manual: true, confirmed }));
             };
             und.onclick = e => { e.preventDefault(); job(() => undo(say)); };
             if (learn) learn.onclick = e => { e.preventDefault(); const ok = rememberCurrentOrder(); say(ok ? '📚 Ordem memorizada para esta página. Agora você pode salvar.' : '⚠ Não há identificadores estáveis dos balões; a ordem não foi memorizada.'); };
@@ -1993,7 +2125,8 @@
         const modalBtn = (m, rx) => $$('button', m).find(b => rx.test(txt(b)));
         async function closeModal(rx) {
             const m = BubbleSorter.findModal();
-            if (!m) return;            const b = modalBtn(m, rx);
+            if (!m) return;
+            const b = modalBtn(m, rx);
             if (!b) throw new Error('não achei o botão para fechar as bolhas');
             b.click();
             if (!await waitFor(() => !BubbleSorter.findModal(), 8000)) throw new Error('a tela das bolhas não fechou');
@@ -2033,9 +2166,9 @@
                 throw new Error('o Zoom abriu, mas os balões da página ' + page + ' não carregaram mesmo após reescaneamento; não avancei');
             }
             check();
-            // Marvel força HQ ocidental mesmo se a preferência global estiver em mangá.
+            // Marvel usa a função dedicada orderMarvelBoxes (modo 'marvel').
             const marvelChapter = !tmjForChapter && (typeof MarvelDB !== 'undefined' && MarvelDB.isMarvel && MarvelDB.isMarvel());
-            const orderMode = tmjForChapter ? 'tmj' : (marvelChapter ? 'hq' : (cfg.manga ? 'manga' : 'hq'));
+            const orderMode = tmjForChapter ? 'tmj' : (marvelChapter ? 'marvel' : (cfg.manga ? 'manga' : 'hq'));
             if (marvelChapter && cfg.manga) { cfg.manga = false; cfg.vert = false; try { saveCfg(); workSave(); } catch (e) { } }
             let ok = await BubbleSorter.arrange(orderMode, m => say('Pág ' + page + ': ' + m));
             let analysis = BubbleSorter.lastAnalysis();
@@ -2992,7 +3125,8 @@
     const isNatural = v => /natural|neural|online/i.test(v.name);
     // vozes do idioma escolhido no OCR (pt / en / ja)
     function ptVoices() {
-        const vl = curLang().vl;        const all = voices.filter(v => new RegExp('^' + vl + '([-_]|$)', 'i').test(v.lang));
+        const vl = curLang().vl;
+        const all = voices.filter(v => new RegExp('^' + vl + '([-_]|$)', 'i').test(v.lang));
         const pref = vl === 'pt' ? all.filter(v => /^pt[-_]BR$/i.test(v.lang)) : (vl === 'en' ? all.filter(v => /^en[-_]US$/i.test(v.lang)) : []);
         return (pref.length ? pref : all).slice().sort((a, b) => isNatural(b) - isNatural(a));
     }
@@ -3991,7 +4125,8 @@
         const method = cfg.manga ? cfg.methodM : cfg.method;
         let history = [];
         try { history = (window.__inkState.methodHistory || []).slice(0, 4); } catch (e) { }
-        return {            version: VERSION,
+        return {
+            version: VERSION,
             running: !!running,
             status: String(window.__inkState.status || '').slice(0, 180),
             page: stateLabel(st),
@@ -4256,6 +4391,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "4.52.50", "d": "2026-12-10", "t": ["Função orderMarvelBoxes: lógica dedicada de quadrinhos Marvel (faixas C→B, balões E→D, empilhados na coluna)", "Modo 'marvel' no ordenador, preparo e prévia", "Teste de estabilidade próprio para páginas Marvel"] },
         { "v": "4.52.49", "d": "2026-12-10", "t": ["Botão visível no painel: Auto Marvel · capítulo inteiro (vermelho)", "Aparece na aba Ler quando a obra Marvel é reconhecida", "Prepara e salva todas as páginas em ordem ocidental"] },
         { "v": "4.52.48", "d": "2026-12-10", "t": ["Ordenador de bolhas aprende HQs da Marvel: força ordem ocidental (E→D)", "Botão Auto Marvel no organizador quando a obra é reconhecida", "Preparo de capítulo não usa ordem de mangá em páginas Marvel", "Grade de balões Marvel com agrupamento um pouco mais rígido"] },
         { "v": "4.52.47", "d": "2026-12-10", "t": ["Banco Marvel: Guerras Secretas / Secret Wars e eventos (Guerra Civil, Infinity, Aranhaverso, Casa de M, etc.)"] },
@@ -4991,6 +5127,7 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
 }
 
 `;
+
     function injectCSS() {
         try { document.documentElement.classList.add('ink-general-ui'); } catch (e) { }
         if ($('ink-css') && $('ink-css').dataset.v === VERSION) return;
@@ -5989,7 +6126,8 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
             return next;
         }
         function forward(m, x) {
-            const h = m.b1.map((b,j) => Math.tanh(b + x.reduce((sum,v,i) => sum + v*m.w1[i][j], 0)));            return { h, y: sigmoid(m.b2 + h.reduce((sum,v,j) => sum + v*m.w2[j], 0)) };
+            const h = m.b1.map((b,j) => Math.tanh(b + x.reduce((sum,v,i) => sum + v*m.w1[i][j], 0)));
+            return { h, y: sigmoid(m.b2 + h.reduce((sum,v,j) => sum + v*m.w2[j], 0)) };
         }
         function trainModel(data) {
             const samples = data.runs.filter(r => r && r.verified && Array.isArray(r.features) &&
@@ -6988,7 +7126,8 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
                         const developed = await cltThoughtRequest({ action: 'thought_develop', id: Number(item.id) });
                         const details = cltThoughtElement('details', 'clt-thought-flow');
                         details.appendChild(cltThoughtElement('summary', '', '🧠 Plano de desenvolvimento — salvo na nuvem'));
-                        details.appendChild(cltThoughtElement('pre', '', developed.plano || 'Plano não retornado.'));                        card.appendChild(details);
+                        details.appendChild(cltThoughtElement('pre', '', developed.plano || 'Plano não retornado.'));
+                        card.appendChild(details);
                         if (estavaPendente) {
                             const learn = cltThoughtElement('button', 'clt-thought-learn', 'Concluir e guardar aprendizado');
                             learn.type = 'button';
@@ -7987,7 +8126,8 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         $('ink-eyeauto').onclick = () => { cfg.eyeAuto = !cfg.eyeAuto; EYEA.last = null; saveCfg(); eyeAutoTick(); refreshPanel(); };
         const hr = (k, d) => { cfg[k] = ((cfg[k] | 0) + d + 24) % 24; EYEA.last = null; saveCfg(); eyeAutoTick(); refreshPanel(); };
         $('ink-eyef-').onclick = () => hr('eyeFrom', -1);
-        $('ink-eyef+').onclick = () => hr('eyeFrom', 1);        $('ink-eyet-').onclick = () => hr('eyeTo', -1);
+        $('ink-eyef+').onclick = () => hr('eyeFrom', 1);
+        $('ink-eyet-').onclick = () => hr('eyeTo', -1);
         $('ink-eyet+').onclick = () => hr('eyeTo', 1);
         $('ink-perwork').onclick = () => { cfg.perWork = !cfg.perWork; saveCfg(); if (cfg.perWork) workSave(); refreshPanel(); };
         $('ink-skip').onclick = () => { cfg.skipJunk = !cfg.skipJunk; saveCfg(); refreshPanel(); };
