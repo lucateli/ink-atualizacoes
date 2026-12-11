@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ink Leitor
 // @namespace    ink-leitor
-// @version      5.0.0
+// @version      5.0.1
 // @description  Leitor automático, OCR, TTS, música, ordenador de bolhas (HQ/Marvel/BR/TMJ), preparo de capítulo, timer de sono e estatísticas — sem IA
 // @match        https://www.ink.app.br/*
 // @match        https://ink.app.br/*
@@ -40,7 +40,7 @@
     window.__inkErrs = ERRS;
     // Estado central simples para painel, diagnóstico e integrações futuras.
     window.__inkState = window.__inkState || { version: '4.30.0', status: '', running: false, page: '', method: '', lastAction: '', lastRecovery: 0, methodHistory: [] };
-    window.__inkState.version = '5.0.0';
+    window.__inkState.version = '5.0.1';
     const guard = (onde, f) => function () {
         try {
             const r = f.apply(this, arguments);
@@ -180,7 +180,7 @@
     })();
     /* O bloco legado foi removido: SAFE_STATE e a recuperação limitada acima são a única implementação. */
 
-    const VERSION = '5.0.0';
+    const VERSION = '5.0.1';
     try { window.__inkState.version = VERSION; } catch (e) { }
     const IS_MOBILE = (() => {
         try { return matchMedia('(pointer:coarse)').matches || innerWidth < 700; }
@@ -2370,6 +2370,14 @@
             report('📄 Relatório do preparo exportado');
         }
         function paint() {
+            const repairButton = $('ink-repair-page');
+            if (repairButton) {
+                repairButton.disabled = on || repairing || running;
+                repairButton.textContent = repairing ? '⏳ Reparando esta página…' :
+                    (on ? '⏳ Aguarde o preparo terminar…' :
+                    (running ? '⏸ Pause a leitura para reparar' : '🔧 Reparar bolhas desta página'));
+                repairButton.setAttribute('aria-busy', String(!!repairing));
+            }
             const b = $('ink-prep'), r = $('ink-prep-go');
             const s = on ? null : pending();
             const label = on ? '⏹ Parar preparo' : (s ? (Date.now() < confirmUntil ? '⚠ Toque de novo pra recomeçar' : '↺ Recomeçar do zero') : '🧰 Preparar capítulo');
@@ -2517,6 +2525,7 @@
         // Repara somente a página atual no Bubble Zoom, preservando página e estado do zoom.
         async function repairCurrentPage() {
             if (on || repairing) { report('⚠ Já existe uma organização em andamento'); return 'busy'; }
+            if (running) { report('⚠ Pause a leitura automática antes de reparar esta página.'); return 'busy'; }
             if (!location.pathname.startsWith('/ler/')) { report('📚 Abra um capítulo primeiro'); return 'unavailable'; }
             if (BubbleSorter.findModal()) { report('⚠ Feche “Arrumar as bolhas” antes de iniciar'); return 'busy'; }
             const previousHiddenMode = allowHiddenWait;
@@ -4614,6 +4623,7 @@
      * ================================================================== */
     /*CL_START*/
     const CHANGELOG = [
+        { "v": "5.0.1", "d": "2026-12-10", "t": ["Corrige o botão Reparar bolhas desta página: agora atua somente na página atual, sem reiniciar o capítulo", "Remove módulos neurais e reparo automático legado que ainda eram executados apesar da remoção da Cltizinha", "Adiciona estado visual e bloqueio do botão durante preparo/reparo para evitar ações simultâneas"] },
         { "v": "5.0.0", "d": "2026-12-10", "t": ["Versão sem IA/Cltizinha: painel e chat de IA removidos", "Mantém leitura automática, OCR, voz, música, ordenador de bolhas (HQ, Marvel, BR, TMJ), preparo e reparo", "Botão Reparar bolhas desta página sem depender da Cltizinha"] },
         { "v": "4.52.51", "d": "2026-12-10", "t": ["HQ brasileiras: banco local (Turma da Mônica, etc.) e função orderBrasilBoxes", "Botão Auto HQ BR no painel e no organizador de bolhas", "Preparo de capítulo e detecção automática em ordem ocidental E→D", "TMJ continua com prioridade sobre HQ BR genérica"] },
         { "v": "4.52.50", "d": "2026-12-10", "t": ["Função orderMarvelBoxes: lógica dedicada de quadrinhos Marvel (faixas C→B, balões E→D, empilhados na coluna)", "Modo 'marvel' no ordenador, preparo e prévia", "Teste de estabilidade próprio para páginas Marvel"] },
@@ -5372,231 +5382,8 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
     };
 
 
-    /* Base de conhecimento editorial: regras de leitura e formatos de quadrinhos.
-       Serve como orientação conservadora; não substitui metadados explícitos nem a ordem escolhida pelo leitor. */
-    const ComicKnowledge = (() => {
-        const norm = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-        function profile() {
-            let title = '';
-            try { title = sessionStorage.getItem('ink_work_title') || ''; } catch (e) { }
-            const evidence = norm([title, document.title, location.pathname].join(' '));
-            if (/webtoon|web comic vertical/.test(evidence)) return 'webtoon';
-            if (/manhwa|korean comic|coreano/.test(evidence)) return 'manhwa';
-            if (/manhua|chinese comic|chines/.test(evidence)) return 'manhua';
-            if (/turma da monica jovem/.test(evidence)) return 'tmj';
-            if (/manga|manga japonesa|japanese manga/.test(evidence)) return 'manga';
-            return cfg.manga ? 'manga' : 'comic';
-        }
-        const rules = {
-            manga: ['Mangá (modo japonês)', 'Direção convencional: direita para esquerda; de cima para baixo.', 'A ordem dos quadros e dos balões deve respeitar a composição da página; páginas espelhadas e páginas duplas exigem cuidado.'],
-            manhwa: ['Manhwa (quadrinhos coreanos)', 'Muitos títulos digitais usam leitura da esquerda para a direita e rolagem vertical; obras impressas podem variar.', 'Não inverter automaticamente: seguir a direção configurada e a ordem fornecida pelo leitor.'],
-            manhua: ['Manhua (quadrinhos chineses)', 'A direção varia conforme época, publicação e adaptação digital.', 'Não presumir direção pelo país: respeitar a configuração e os sinais explícitos da obra.'],
-            webtoon: ['Webtoon (formato de rolagem)', 'A narrativa costuma fluir de cima para baixo em uma faixa vertical.', 'Espaços grandes entre cenas podem ser pausas narrativas, não páginas ausentes.'],
-            tmj: ['Turma da Mônica Jovem', 'A leitura costuma seguir o padrão ocidental: esquerda para direita e de cima para baixo.', 'Balões, quadros sobrepostos e composição da página podem alterar a sequência geométrica simples.'],
-            comic: ['HQ / quadrinhos ocidentais', 'Convenção comum: esquerda para direita e de cima para baixo.', 'A composição pode usar quadros sobrepostos, páginas duplas e balões fora da grade; não forçar uma grade rígida.']
-        };
-        function summary() {
-            const item = rules[profile()] || rules.comic;
-            return item[0] + ' — ' + item[1] + ' ' + item[2];
-        }
-        function principles() {
-            return [
-                'Quadros e balões: seguir primeiro a composição visual e a direção da obra; proximidade geométrica é apenas uma pista.',
-                'Onomatopeias, efeitos sonoros e caixas de narração não são necessariamente balões de diálogo.',
-                'Páginas em preto e branco, páginas coloridas, páginas duplas, capas e páginas de créditos não são defeitos por si só.',
-                'Só declarar página faltando ou duplicada com evidência verificável; não inventar páginas nem inferir sequência apenas pela quantidade.',
-                'Uma imagem muito larga pode ser página dupla; uma imagem muito alta pode ser tira vertical. Proporção é pista de formato, nunca prova de erro.',
-                'Uma URL repetida pode ser repetição intencional do leitor ou prévia duplicada; não apagar nem reorganizar por esse sinal isolado.',
-                'A ordem de leitura depende da composição e da edição; país de origem e gênero não bastam para inverter páginas automaticamente.'
-            ];
-        }
-        function analyze(scan) {
-            const title = (() => { try { return sessionStorage.getItem('ink_work_title') || document.title || ''; } catch (e) { return document.title || ''; } })();
-            const evidence = norm([title, location.pathname].join(' '));
-            const explicit = [
-                ['webtoon', /webtoon|web comic vertical/],
-                ['manhwa', /manhwa|korean comic|coreano/],
-                ['manhua', /manhua|chinese comic|chines/],
-                ['tmj', /turma da monica jovem/],
-                ['manga', /manga|manga japonesa|japanese manga/]
-            ].find(([, rx]) => rx.test(evidence));
-            const chosen = explicit ? explicit[0] : (cfg.manga ? 'manga' : 'comic');
-            const confidence = explicit ? 'alta (nome/formato identificado no título ou endereço)' :
-                cfg.manga ? 'média (modo Mangá selecionado no Ink)' : 'baixa (formato genérico; não há identificação explícita)';
-            const dimensions = (scan.loaded || []).map(img => ({
-                w: img.naturalWidth || 0, h: img.naturalHeight || 0,
-                ratio: img.naturalHeight > 0 ? img.naturalWidth / img.naturalHeight : 0
-            })).filter(x => x.w > 0 && x.h > 0);
-            const vertical = dimensions.filter(x => x.ratio <= 0.55).length;
-            const wide = dimensions.filter(x => x.ratio >= 1.35).length;
-            const portrait = dimensions.filter(x => x.ratio > 0.55 && x.ratio < 0.85).length;
-            let layout = 'formato ainda indeterminado pelas imagens visíveis';
-            if (dimensions.length) {
-                if (vertical && wide) layout = 'formato misto: imagens verticais e largas; pode haver páginas especiais ou composição variada';
-                else if (vertical >= 2 && vertical / dimensions.length >= 0.6) layout = 'predomínio de tiras/imagens verticais, compatível com leitura por rolagem';
-                else if (wide >= 1 && wide / dimensions.length >= 0.35) layout = 'há imagens largas, possivelmente páginas duplas ou quadros panorâmicos';
-                else if (portrait / dimensions.length >= 0.6) layout = 'predomínio de páginas em retrato';
-                else layout = 'proporções variadas, sem um padrão dominante seguro';
-            }
-            const item = rules[chosen] || rules.comic;
-            const lines = [
-                'Perfil provável: ' + item[0] + ' — confiança ' + confidence + '.',
-                'Formato observado: ' + layout + (dimensions.length ? ' (' + dimensions.length + ' imagem(ns) carregada(s) analisada(s)).' : '.'),
-                'Convenção de leitura: ' + item[1],
-                'Cuidado editorial: ' + item[2],
-                'Quadros/balões: a sequência deve considerar posição, continuidade do diálogo, caudas dos balões e composição; coordenadas isoladas não bastam.'
-            ];
-            if (scan.pageNumbers && scan.pageNumbers.length >= 3) lines.push('Sequência: há ' + scan.pageNumbers.length + ' números explícitos; lacunas só são apontadas entre números observados.');
-            else lines.push('Sequência: sem numeração explícita suficiente; não é possível afirmar que faltem páginas.');
-            if (scan.duplicates && scan.duplicates.length) lines.push('Repetição: ' + scan.duplicates.length + ' grupo(s) de URL repetida; isso é suspeita para revisão, não duplicata confirmada.');
-            if (scan.broken && scan.broken.length) lines.push('Falha real de carregamento: ' + scan.broken.length + ' imagem(ns) concluída(s) sem dimensão válida.');
-            if (scan.pending && scan.pending.length) lines.push('Carregamento pendente: ' + scan.pending.length + ' imagem(ns); diagnóstico parcial até terminarem.');
-            return lines;
-        }
-        return { profile, summary, principles, analyze };
-    })();
-
-    /* ---- Diagnóstico e reparo manual de mangás/HQs ---- */
-    function inspectComicPages() {
-        const stage = stageRect();
-        const images = [...document.images].filter(img => {
-            if (!img.isConnected || !(img.currentSrc || img.src)) return false;
-            const r = img.getBoundingClientRect();
-            const largeEnough = r.width >= 120 && r.height >= 120;
-            const overlapsReader = r.right > stage.left && r.left < stage.left + stage.width &&
-                r.bottom > stage.top && r.top < stage.top + stage.height;
-            return largeEnough && overlapsReader;
-        });
-        const broken = images.filter(img => img.complete && img.naturalWidth === 0);
-        const pending = images.filter(img => !img.complete);
-        const loaded = images.filter(img => img.complete && img.naturalWidth > 0);
-        const byUrl = new Map();
-        for (const img of images) {
-            const url = img.currentSrc || img.src;
-            if (!byUrl.has(url)) byUrl.set(url, []);
-            byUrl.get(url).push(img);
-        }
-        const duplicates = [...byUrl.entries()].filter(([, list]) => list.length > 1);
-        const explicitPages = images.map(img => {
-            const raw = img.getAttribute('data-page-number') || img.getAttribute('data-page') ||
-                img.getAttribute('aria-label') || img.getAttribute('alt') || '';
-            const m = String(raw).match(/^(?:p(?:á|a)gina\s*)?(\d{1,4})$/i);
-            return m ? Number(m[1]) : null;
-        }).filter(n => Number.isInteger(n) && n > 0);
-        const pageNumbers = [...new Set(explicitPages)].sort((a, b) => a - b);
-        const gaps = [];
-        if (pageNumbers.length >= 3) {
-            for (let i = 1; i < pageNumbers.length; i++) {
-                const gap = pageNumbers[i] - pageNumbers[i - 1];
-                if (gap > 1 && gap <= 10) {
-                    for (let n = pageNumbers[i - 1] + 1; n < pageNumbers[i]; n++) gaps.push(n);
-                }
-            }
-        }
-        return { images, broken, pending, loaded, duplicates, pageNumbers, gaps };
-    }
-
-    // Só reorganiza quando a própria página fornece numeração explícita e a lista é inequívoca.
-    function reorderExplicitComicPages(scan) {
-        const imgs = scan.images;
-        if (imgs.length < 3) return { status: 'insufficient', text: 'Ordem: não reorganizada (menos de 3 páginas identificáveis).' };
-        const parent = imgs[0].parentElement;
-        if (!parent || imgs.some(img => img.parentElement !== parent) ||
-            parent.children.length !== imgs.length || [...parent.children].some(el => el.tagName !== 'IMG' || !imgs.includes(el))) {
-            return { status: 'unsafe', text: 'Ordem: não reorganizada (o leitor não expôs uma lista isolada de páginas).' };
-        }
-        const numbered = imgs.map(img => {
-            const raw = img.getAttribute('data-page-number') || img.getAttribute('data-page') ||
-                img.getAttribute('aria-label') || img.getAttribute('alt') || '';
-            const match = String(raw).match(/^(?:p(?:á|a)gina\s*)?(\d{1,4})$/i);
-            return { img, number: match ? Number(match[1]) : null };
-        });
-        if (numbered.some(x => !Number.isInteger(x.number) || x.number < 1) ||
-            new Set(numbered.map(x => x.number)).size !== numbered.length) {
-            return { status: 'unidentified', text: 'Ordem: não reorganizada (numeração ausente ou repetida).' };
-        }
-        const sorted = numbered.slice().sort((a, b) => a.number - b.number);
-        if (sorted.every((x, i) => x.img === numbered[i].img)) {
-            return { status: 'already', text: 'Ordem: as páginas já estão em sequência.' };
-        }
-        const preview = sorted.map(x => x.number).join(' → ');
-        if (!window.confirm('Foi encontrada uma sequência numérica explícita nas páginas.\n\nPrévia: ' + preview +
-            '\n\nReorganizar somente estas imagens nesta página?')) {
-            return { status: 'cancelled', text: 'Ordem: reorganização cancelada por você.' };
-        }
-        const fragment = document.createDocumentFragment();
-        sorted.forEach(x => fragment.appendChild(x.img));
-        parent.appendChild(fragment);
-        return { status: 'done', text: 'Ordem: páginas reorganizadas pela numeração explícita (' + preview + ').' };
-    }
-
-    async function repairComicImages() {
-        if (!location.pathname.startsWith('/ler/')) { setStatus('📚 Abra um capítulo de mangá ou HQ para usar o reparo.'); return; }
-        const button = $('ink-repair-page');
-        if (button && button.dataset.busy === '1') return;
-        if (Prep.on) { setStatus('⏳ Já existe um reparo/preparo em andamento. Aguarde terminar.'); return; }
-        if (button) { button.dataset.busy = '1'; button.disabled = true; button.textContent = '🧠 Percorrendo capítulo…'; }
-        try {
-            setStatus('🧠 Cltizinha começando do início: vai avançar por todas as páginas e voltar à primeira…');
-            await Prep.restartFromZero();
-
-            let scan = inspectComicPages();
-            let orderResult = reorderExplicitComicPages(scan);
-            if (orderResult.status === 'done') scan = inspectComicPages();
-            if (scan.pending.length) {
-                setStatus('⏳ Aguardando imagens terminarem de carregar para concluir o diagnóstico…');
-                await Promise.race([Promise.all(scan.pending.map(img => new Promise(resolve => {
-                    if (img.complete) return resolve();
-                    const done = () => { img.removeEventListener('load', done); img.removeEventListener('error', done); resolve(); };
-                    img.addEventListener('load', done, { once: true });
-                    img.addEventListener('error', done, { once: true });
-                }))), sleep(5000)]);
-                scan = inspectComicPages();
-            }
-
-            let recovered = 0, failed = 0;
-            if (scan.broken.length) {
-                await Promise.all(scan.broken.map(async img => {
-                    const src = img.currentSrc || img.src;
-                    try {
-                        const probe = new Image();
-                        if (img.crossOrigin) probe.crossOrigin = img.crossOrigin;
-                        if (img.referrerPolicy) probe.referrerPolicy = img.referrerPolicy;
-                        probe.src = src;
-                        await Promise.race([probe.decode(), sleep(8000).then(() => { throw new Error('tempo esgotado'); })]);
-                        img.src = src;
-                        recovered++;
-                    } catch (e) { failed++; }
-                }));
-                await sleep(250);
-                scan = inspectComicPages();
-            }
-
-            const zoomText = 'Percurso do capítulo: preparo página por página executado; retorno à primeira página solicitado.';
-            const lines = [
-                '🩺 Diagnóstico inteligente do capítulo (evidências da região visível do leitor)',
-                ...ComicKnowledge.analyze(scan),
-                ...ComicKnowledge.principles(),
-                'Imagens de página: ' + scan.images.length + ' · carregadas: ' + scan.loaded.length +
-                    ' · quebradas: ' + scan.broken.length + ' · carregando: ' + scan.pending.length,
-                'Tentativas de recuperação: ' + recovered + ' recuperada(s) · ' + failed + ' sem recuperação confirmada.',
-                'Possíveis duplicatas: ' + scan.duplicates.length + ' grupo(s) com URL idêntica.',
-                scan.gaps.length ? 'Possíveis lacunas indicadas pelos metadados: página(s) ' + scan.gaps.join(', ') + '.' :
-                    (scan.pageNumbers.length >= 3 ? 'Metadados de página: nenhuma lacuna identificada.' : 'Numeração de páginas insuficiente para verificar lacunas.'),
-                zoomText,
-                orderResult.text,
-                'Duplicatas e lacunas são alertas; nenhuma página foi apagada ou criada.'
-            ].filter(Boolean);
-            const report = lines.join('\n');
-            window.__inkComicRepairReport = report;
-            setStatus(report);
-        } catch (e) {
-            logErr("reparo-manga-hq", e);
-            setStatus("⚠ Não consegui concluir o diagnóstico: " + (e.message || e));
-        } finally {
-            if (button) { button.dataset.busy = '0'; button.disabled = false; button.textContent = '🔧 Reparar bolhas desta página'; }
-        }
-    }
+    /* O reparo de bolhas é executado pelo Prep.repairCurrentPage().
+       Mantemos uma única implementação para não haver dois fluxos concorrentes. */
 
     /* Upscale local: amplia a imagem do Bubble Zoom e aplica o resultado no próprio leitor.
        Processamento no navegador; não envia imagens a servidores nem oferece download. */
@@ -5738,275 +5525,8 @@ padding:8px;border:1px solid var(--ib-line);border-radius:16px;background:var(--
         row.append(run,restore,close);panel.append(h,p,dimensions,label,scale,status,row);overlay.appendChild(panel);document.body.appendChild(overlay);scale.focus();
     }
 
-    /* ================================================================== *
-     * 13a. CLTIZINHA NEURAL — MLP local treinável + ponte híbrida opcional
-     * Rede neural real (6 entradas, 8 neurônios ocultos, 1 saída), treino supervisionado local.
-     * A nuvem só recebe pesos agregados após clique e confirmação; depende do suporte do Worker.
-     * ================================================================== */
-    (() => {
-        const KEY = 'ink_clt_repair_learning_v1';
-        const load = () => {
-            try {
-                const v = JSON.parse(localStorage.getItem(KEY) || '{}');
-                return v && typeof v === 'object' && Array.isArray(v.runs) ? v : { runs: [] };
-            } catch (e) { return { runs: [] }; }
-        };
-        const save = data => { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) { } };
-        const INPUTS = 6, START_HIDDEN = 100, MAX_HIDDEN = 256;
-        const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Number(v) || 0));
-        const sigmoid = x => 1 / (1 + Math.exp(-clamp(x, -30, 30)));
-        const architecture = size => 'clt-mlp-6x' + size + 'x1-v1';
-        const hiddenSize = m => m && Array.isArray(m.w1) && Array.isArray(m.w1[0]) ? m.w1[0].length : 0;
-        function freshModel(size = START_HIDDEN) {
-            let seed = 49731 + size;
-            const rand = () => { seed = (seed * 16807) % 2147483647; return (seed / 2147483647 - 0.5) * 0.4; };
-            return { arch: architecture(size), w1: Array.from({length: INPUTS}, () => Array.from({length: size}, rand)),
-                b1: Array(size).fill(0), w2: Array.from({length: size}, rand), b2: 0, trainedSamples: 0 };
-        }
-        function validModel(m) {
-            const size = hiddenSize(m);
-            return !!(m && size >= START_HIDDEN && size <= MAX_HIDDEN &&
-                m.arch === architecture(size) && Array.isArray(m.w1) && m.w1.length === INPUTS &&
-                m.w1.every(row => Array.isArray(row) && row.length === size) &&
-                Array.isArray(m.b1) && m.b1.length === size &&
-                Array.isArray(m.w2) && m.w2.length === size && Number.isFinite(m.b2) &&
-                [...m.w1.flat(), ...m.b1, ...m.w2].every(Number.isFinite));
-        }
-        function migrateModel(m) {
-            if (!m || m.arch !== 'clt-mlp-6x8x1-v1' || !Array.isArray(m.w1) ||
-                m.w1.length !== INPUTS || !m.w1.every(row => Array.isArray(row) && row.length === 8) ||
-                !Array.isArray(m.b1) || m.b1.length !== 8 ||
-                !Array.isArray(m.w2) || m.w2.length !== 8 || !Number.isFinite(m.b2)) return null;
-            const next = freshModel();
-            next.w2.fill(0);
-            for (let i=0;i<INPUTS;i++) for (let j=0;j<8;j++) next.w1[i][j] = m.w1[i][j];
-            for (let j=0;j<8;j++) { next.b1[j] = m.b1[j]; next.w2[j] = m.w2[j]; }
-            next.b2 = m.b2;
-            next.trainedSamples = Number.isSafeInteger(m.trainedSamples) ? m.trainedSamples : 0;
-            return next;
-        }
-        function expandModel(m) {
-            const oldSize = hiddenSize(m), newSize = Math.min(MAX_HIDDEN, oldSize + 16);
-            if (newSize <= oldSize) return m;
-            const next = freshModel(newSize);
-            next.w2.fill(0);
-            for (let i=0;i<INPUTS;i++) for (let j=0;j<oldSize;j++) next.w1[i][j] = m.w1[i][j];
-            for (let j=0;j<oldSize;j++) { next.b1[j] = m.b1[j]; next.w2[j] = m.w2[j]; }
-            next.b2 = m.b2;
-            next.trainedSamples = m.trainedSamples || 0;
-            return next;
-        }
-        function forward(m, x) {
-            const h = m.b1.map((b,j) => Math.tanh(b + x.reduce((sum,v,i) => sum + v*m.w1[i][j], 0)));
-            return { h, y: sigmoid(m.b2 + h.reduce((sum,v,j) => sum + v*m.w2[j], 0)) };
-        }
-        function trainModel(data) {
-            const samples = data.runs.filter(r => r && r.verified && Array.isArray(r.features) &&
-                r.features.length === INPUTS && Number.isFinite(r.target));
-            let m = validModel(data.model) ? data.model : (migrateModel(data.model) || freshModel());
-            const size = hiddenSize(m);
-            for (let epoch=0; epoch<18; epoch++) for (const sample of samples) {
-                const x = sample.features.map(v => clamp(v, 0, 1));
-                const {h,y} = forward(m,x), target = sample.target ? 1 : 0;
-                const deltaOut = y - target, lr = 0.035;
-                const deltaHidden = h.map((v,j) => deltaOut*m.w2[j]*(1-v*v));
-                for (let j=0;j<size;j++) m.w2[j] -= lr*deltaOut*h[j];
-                m.b2 -= lr*deltaOut;
-                for (let i=0;i<INPUTS;i++) for (let j=0;j<size;j++) m.w1[i][j] -= lr*deltaHidden[j]*x[i];
-                for (let j=0;j<size;j++) m.b1[j] -= lr*deltaHidden[j];
-            }
-            m.trainedSamples = samples.length;
-            // Só amplia após pelo menos 32 exemplos verificados e erro médio ainda elevado.
-            if (samples.length >= 32 && size < MAX_HIDDEN) {
-                const meanError = samples.reduce((sum, sample) => {
-                    const x = sample.features.map(v => clamp(v, 0, 1));
-                    return sum + Math.abs(forward(m, x).y - (sample.target ? 1 : 0));
-                }, 0) / samples.length;
-                if (meanError > 0.28) m = expandModel(m);
-            }
-            data.model = m;
-            return m;
-        }
-        function makeFeatures(snap, priorRuns) {
-            const total = Math.max(1, snap.images);
-            const prior = priorRuns.filter(r => r && r.verified);
-            const successRate = prior.length ? prior.filter(r => r.improved).length/prior.length : 0;
-            return [clamp(snap.broken/total,0,1), clamp(snap.pending/total,0,1),
-                clamp(snap.loaded/total,0,1), clamp(snap.images/100,0,1),
-                clamp(snap.broken/20,0,1), clamp(successRate,0,1)];
-        }
-        const snapshot = () => {
-            try {
-                const x = inspectComicPages();
-                return { path: location.pathname, at: Date.now(), images: x.images.length,
-                    loaded: x.loaded.length, broken: x.broken.length, pending: x.pending.length };
-            } catch (e) { return null; }
-        };
-        const original = repairComicImages;
-        repairComicImages = async function () {
-            const before = snapshot();
-            const started = Date.now();
-            await original.apply(this, arguments);
-            const after = snapshot();
-            if (!before || !after || before.path !== after.path) {
-                setStatus('🧠 Comparação não concluída: a página mudou ou o diagnóstico não ficou disponível.');
-                return;
-            }
-            const verified = after.broken < before.broken ||
-                (before.broken === 0 && after.broken === 0 && after.pending <= before.pending &&
-                 after.loaded >= before.loaded && after.images === before.images);
-            const improved = after.broken < before.broken ||
-                (after.pending < before.pending && after.loaded >= before.loaded);
-            const data = load();
-            const features = makeFeatures(before, data.runs);
-            const record = {
-                at: Date.now(), path: before.path, duration: Date.now() - started,
-                before: { images: before.images, loaded: before.loaded, broken: before.broken, pending: before.pending },
-                after: { images: after.images, loaded: after.loaded, broken: after.broken, pending: after.pending },
-                features, target: improved ? 1 : 0,
-                improved, verified, outcome: improved ? 'melhorou' : verified ? 'estável' : 'não confirmado'
-            };
-            data.runs.unshift(record);
-            data.runs = data.runs.slice(0, 120);
-            data.stats = {
-                total: data.runs.length,
-                improved: data.runs.filter(x => x.improved).length,
-                verified: data.runs.filter(x => x.verified).length
-            };
-            const model = trainModel(data);
-            const prediction = forward(model, features).y;
-            save(data);
-            const priorWins = data.runs.slice(1).filter(x => x.improved).length;
-            const neuralText = model.trainedSamples >= 8
-                ? ' Rede neural (' + hiddenSize(model) + ' neurônios): ' + Math.round(prediction*100) + '% de chance estimada de melhora.'
-                : ' Rede neural (' + hiddenSize(model) + ' neurônios) treinando: ' + model.trainedSamples + '/8 exemplos verificados.';
-            const result = improved ? '✓ Comparação: houve melhora observável.' :
-                verified ? '✓ Comparação: estado permaneceu estável; não havia falha para corrigir.' :
-                '⚠ Comparação: não consegui confirmar que a correção funcionou.';
-            setStatus(result + ' Antes: ' + before.broken + ' imagem(ns) quebrada(s), ' +
-                before.pending + ' carregando. Depois: ' + after.broken + ' quebrada(s), ' +
-                after.pending + ' carregando. Aprendizado local: ' + data.stats.total +
-                ' reparo(s), ' + data.stats.improved + ' com melhora observada.' +
-                (priorWins ? ' Histórico usado para comparar resultados anteriores.' : ' Ainda reunindo histórico.') + neuralText);
-            window.__inkCltRepairLearning = { latest: record, stats: data.stats, history: data.runs };
-            window.__inkCltNeural = { arch: model.arch, hiddenNeurons: hiddenSize(model), trainedSamples: model.trainedSamples, prediction: model.trainedSamples >= 8 ? prediction : null, model };
-        };
-        const initial = load();
-        const initialModel = validModel(initial.model) ? initial.model : (migrateModel(initial.model) || freshModel());
-        if (!validModel(initial.model) && migrateModel(initial.model)) { initial.model = initialModel; save(initial); }
-        window.__inkCltNeural = { arch: initialModel.arch, hiddenNeurons: hiddenSize(initialModel), trainedSamples: initialModel.trainedSamples || 0, prediction: null, model: initialModel };
-        window.__inkCltRepairLearning = { stats: initial.stats || { total: initial.runs.length, improved: 0, verified: 0 } };
-        document.addEventListener('click', async event => {
-            const button = event.target && event.target.closest ? event.target.closest('#ink-clt-neural-sync') : null;
-            if (!button) return;
-            const current = load(), model = validModel(current.model) ? current.model : (migrateModel(current.model) || freshModel());
-            if (!model.trainedSamples) { setStatus('🧠 Ainda não há exemplos suficientes para sincronizar o modelo.'); return; }
-            if (!window.confirm('Enviar somente os pesos da rede neural e a quantidade de exemplos para o servidor Cltizinha? Nenhum histórico bruto será enviado.')) return;
-            const endpoint = window.__INK_CLTIZINHA_API;
-            if (!endpoint) { setStatus('☁️ Servidor neural ainda não configurado nesta versão.'); return; }
-            button.disabled = true;
-            try {
-                const response = await fetch(endpoint, { method:'POST', headers:{'Content-Type':'application/json'},
-                    body: JSON.stringify({ action:'neural_sync', architecture:model.arch, model:{w1:model.w1,b1:model.b1,w2:model.w2,b2:model.b2}, sample_count:model.trainedSamples }) });
-                const payload = await response.json().catch(() => ({}));
-                if (!response.ok || payload.neural_sync !== true)
-                    throw new Error(payload.erro || 'O servidor ainda não confirmou suporte ao protocolo neural.');
-                setStatus('☁️ Pesos enviados; servidor confirmou o recebimento. O modelo local foi preservado.');
-            } catch (error) {
-                setStatus('☁️ Sincronização indisponível: ' + String(error.message || error) + ' O cérebro local continua funcionando.');
-            } finally { button.disabled = false; }
-        });
-    })();
-
-    /* ================================================================== *
-     * 13b. CLTIZINHA AUTOMÁTICA — Bubble Zoom em uma única guia do Ink
-     * ================================================================== */
-    const ComicAutoRepair = (() => {
-        const CHANNEL = 'ink-cltizinha-single-tab-v1';
-        const tabId = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() :
-            'tab-' + Date.now() + '-' + Math.random().toString(36).slice(2);
-        let channel = null, startedAt = Date.now(), busy = false, lastPageKey = '', activeChapterKey = '', completedChapterKey = '';
-        const peers = new Map();
-
-        function start() {
-            if (!('BroadcastChannel' in window)) return;
-            try {
-                channel = new BroadcastChannel(CHANNEL);
-                channel.addEventListener('message', e => {
-                    const msg = e.data || {};
-                    if (!msg.id || msg.id === tabId) return;
-                    if (msg.type === 'bye') { peers.delete(msg.id); return; }
-                    if (msg.type !== 'ping') return;
-                    const firstSeen = !peers.has(msg.id);
-                    peers.set(msg.id, Date.now());
-                    if (firstSeen) channel.postMessage({ type: 'ping', id: tabId });
-                });
-                channel.postMessage({ type: 'ping', id: tabId });
-                window.addEventListener('pagehide', () => {
-                    try { channel && channel.postMessage({ type: 'bye', id: tabId }); } catch (e) { }
-                }, { once: true });
-                setInterval(tick, 1500);
-            } catch (e) { logErr('cltizinha-guia-unica', e); channel = null; }
-        }
-
-        async function tick() {
-            if (!channel || busy) return;
-            if (SAFE) return; // modo seguro pausa reparos automáticos até a próxima inicialização estável.
-            const now = Date.now();
-            for (const [id, seen] of peers) if (now - seen > 6500) peers.delete(id);
-            channel.postMessage({ type: 'ping', id: tabId });
-            const singleTab = now - startedAt > 1800 && peers.size === 0;
-            if (!location.pathname.startsWith('/ler/')) {
-                activeChapterKey = '';
-                completedChapterKey = '';
-                lastPageKey = '';
-                return;
-            }
-            const chapterKey = location.pathname;
-            if (chapterKey !== activeChapterKey) {
-                activeChapterKey = chapterKey;
-                completedChapterKey = '';
-                lastPageKey = '';
-            }
-            if (!singleTab || completedChapterKey === chapterKey) return;
-            const pageKey = Prep.currentPageKey();
-            if (!pageKey || pageKey === lastPageKey) return;
-            busy = true;
-            try {
-                setStatus('🔧 Ativando Bubble Zoom e verificando esta página…');
-                const enabled = await Prep.enableZoom();
-                if (!enabled || !Prep.isZoomOn()) {
-                    setStatus('⚠ Não consegui confirmar a ativação do Bubble Zoom nesta página.');
-                    return;
-                }
-                lastPageKey = pageKey;
-                await sleep(300);
-                if (peers.size === 0 && location.pathname.startsWith('/ler/')) {
-                    const result = await Prep.repairCurrentPage();
-                    if (result === 'ok' || result === 'vazia') {
-                        const progress = Prep.currentPageProgress();
-                        if (progress && progress.p >= progress.pt) {
-                            completedChapterKey = chapterKey;
-                            setStatus('✓ Capítulo concluído no reparo. Parei a correção e vou aguardar você pedir novamente.');
-                        } else {
-                            setStatus(result === 'ok' ? '✓ Bubble Zoom: balões desta página organizados.' :
-                                '✓ Bubble Zoom: nenhum balão para organizar nesta página.');
-                        }
-                    }
-                }
-            } catch (e) {
-                if (e && (e.name === 'AbortError' || e.message === 'parado')) {
-                    setStatus('⏹ Reparo automático interrompido; nenhuma falha de sistema foi registrada.');
-                } else {
-                    logErr('cltizinha-reparo-automatico', e);
-                }
-            }
-            finally { busy = false; }
-        }
-
-        start();
-        return { get available() { return !!channel; } };
-    })();
+    /* Recursos neurais e automação legada da Cltizinha removidos.
+       O reparo atual é explícito, limitado à página e supervisionado pelo leitor. */
 
     /* ================================================================== *
      * 14. PAINEL
@@ -6288,7 +5808,7 @@ Alt+Shift+ponto / vírgula: mais / menos velocidade</div>
         // ---- Handlers ----
         $('ink-go').onclick = () => { if (Prep.on) setStatus('⚠ Espere o preparo terminar ou pare-o'); else if (running) stop('Parado.'); else mainLoop(); };
         $('ink-mini-go').onclick = $('ink-go').onclick;
-        $('ink-repair-page').onclick = guard('repair.comic', repairComicImages);
+        $('ink-repair-page').onclick = guard('repair.current-page', () => Prep.repairCurrentPage());
         $('ink-upscale-open').onclick = guard('ink.upscale-open', openUpscaleDialog);
         $('ink-tmj-sort').onclick = () => {
             const b = $('ink-tmj-sort');
