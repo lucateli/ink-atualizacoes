@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "content.js"
+      - "version.json"
       - "workers/cltizinha-privada.js"
       - ".github/workflows/validate-content.yml"
   push:
@@ -11,6 +12,7 @@ on:
       - main
     paths:
       - "content.js"
+      - "version.json"
       - "workers/cltizinha-privada.js"
       - ".github/workflows/validate-content.yml"
 
